@@ -36,7 +36,8 @@ function verificationFailureMessage(error: unknown) {
 /** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
 export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): boolean {
   const block = findTextBlock(container, selected.blockPointer);
-  if (!block) return false;
+  const selection = container.ownerDocument.getSelection();
+  if (!block || block.closest("[hidden]") || !selection) return false;
   const nodes: Text[] = [];
   const walk = (node: Node) => {
     if (node.nodeType === 1 && (node as Element).getAttribute("data-selection-ignore") === "true") return;
@@ -60,8 +61,7 @@ export function revealPublicSelection(container: HTMLElement, selected: PublicSe
     if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
   }
   block.scrollIntoView?.({ block: "center" });
-  const selection = container.ownerDocument.defaultView?.getSelection();
-  selection?.removeAllRanges(); selection?.addRange(range);
+  selection.removeAllRanges(); selection.addRange(range);
   return true;
 }
 
@@ -92,6 +92,8 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const quote = useRef<HTMLQuoteElement>(null);
   const [compactStyle, setCompactStyle] = useState<CSSProperties>();
   const [originalHidden, setOriginalHidden] = useState(false);
+  const [locationUnavailable, setLocationUnavailable] = useState(false);
+  const locationRetry = useRef<{ schedule: () => void; cancel: () => void } | null>(null);
   const [fadingContent, setFadingContent] = useState<{
     selection: PublicSelection | null; message: string; busy: boolean;
   } | null>(null);
@@ -142,12 +144,18 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     const timer = window.setTimeout(() => setFadingContent(null), 180);
     return () => window.clearTimeout(timer);
   }, [toolsOpen, active, message, busy]);
+  const cancelLocationRetry = useCallback(() => {
+    locationRetry.current?.cancel();
+    locationRetry.current = null;
+  }, []);
   const resetSelection = useCallback(() => {
+    cancelLocationRetry();
     if (root.current) selectionIn(root.current)?.removeAllRanges();
     generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
     setCompactExpanded(false);
+    setLocationUnavailable(false);
     callbacks.current.onSelectionChange?.(null);
-  }, [api]);
+  }, [api, cancelLocationRetry]);
   useLayoutEffect(() => {
     const clear = () => {
       resetSelection();
@@ -157,22 +165,51 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     clear();
     const unsubscribe = state?.onClearMemory?.(clear);
     const token = generation.current;
-    const frame = enabled && anchor !== null && root.current ? requestAnimationFrame(() => {
-      if (token !== generation.current) return;
+    const content = body.current;
+    if (enabled && anchor !== null && content) {
       try {
         const restored = resolvePublicSelection(source, blocks, { dailyReportId: identity, anchor });
-        if (!root.current || !revealPublicSelection(root.current, restored, blocks)) throw new Error("原文暂不可见，请清除筛选或展开正文后重试");
-        setSelected(restored); setMessage("已定位到该版本的原文");
-        callbacks.current.onSelectionChange?.(restored);
+        let frame: number | null = null;
+        let observer: MutationObserver | null = null;
+        const schedule = () => {
+          if (frame !== null || token !== generation.current) return;
+          frame = requestAnimationFrame(() => {
+            frame = null;
+            if (token !== generation.current) return;
+            if (revealPublicSelection(content, restored, blocks)) {
+              cancelLocationRetry();
+              setLocationUnavailable(false);
+              setSelected(restored); setMessage("已定位到该版本的原文");
+              callbacks.current.onSelectionChange?.(restored);
+              return;
+            }
+            setLocationUnavailable(true);
+            setMessage("原文暂不可见，请清除筛选或展开正文后重试");
+            if (!observer) {
+              // Filters can remove an entire block without changing the version or the link.
+              observer = new MutationObserver(schedule);
+              observer.observe(content, { subtree: true, childList: true, characterData: true,
+                attributes: true, attributeFilter: ["hidden", "open"] });
+            }
+          });
+        };
+        locationRetry.current = {
+          schedule,
+          cancel() {
+            if (frame !== null) cancelAnimationFrame(frame);
+            observer?.disconnect();
+          },
+        };
+        schedule();
       } catch (error) { setMessage(error instanceof Error ? error.message : "无法定位原文"); }
-    }) : null;
+    }
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
+      cancelLocationRetry();
       unsubscribe?.();
       generation.current++;
       api?.cancelPending();
     };
-  }, [identity, anchor, blocks, enabled, api, resetSelection, state?.onClearMemory]);
+  }, [identity, anchor, blocks, enabled, api, resetSelection, cancelLocationRetry, state?.onClearMemory]);
 
   const collapse = useCallback(() => {
     setCompactExpanded(false);
@@ -269,11 +306,15 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     // Touch selection handles also fire selectionchange after reveal or pointerup.
     if (nativeChange && next?.target.anchor === active?.target.anchor && next?.highlightText === active?.highlightText
       && (next || feedback === message)) return;
+    // Clicking a filter or expanding a section should leave a pending link eligible for replay.
+    if (locationRetry.current && !next && !feedback) return;
+    cancelLocationRetry();
+    setLocationUnavailable(false);
     generation.current++; api?.cancelPending(); setBusy(false);
     setCompactExpanded(false);
     setSelected(next); callbacks.current.onSelectionChange?.(next);
     setMessage(feedback);
-  }, [active, api, blocks, enabled, message, source]);
+  }, [active, api, blocks, enabled, message, source, cancelLocationRetry]);
 
   useEffect(() => {
     const touchCapable = navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches;
@@ -344,6 +385,8 @@ export default function PublicContentSelection({ source, blocks, children, onSel
               <button type="button" disabled={previewOnly || !panelOpen || busy} onClick={() => void verify()}>核验原文</button>
               <button type="button" aria-label="复制原文定位链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制定位</button>
             </>}
+            {locationUnavailable && <button type="button" disabled={!panelOpen}
+              onClick={() => locationRetry.current?.schedule()}>重新定位</button>}
             {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
             <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
           </div>

@@ -147,6 +147,7 @@ it("clears the previous quote on an invalid location or a history entry without 
   await screen.findByText("原文位置无效");
   fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
   expect(screen.queryByRole("button", { name: "复制原文定位链接" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "重新定位" })).toBeNull();
   expect(window.getSelection()!.toString()).toBe("");
   expect(changed.mock.lastCall![0]).toBeNull();
 
@@ -157,6 +158,78 @@ it("clears the previous quote on an invalid location or a history entry without 
   expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
   expect(window.getSelection()!.toString()).toBe("");
   expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it.each(["removed", "hidden"] as const)("restores a valid link once the %s paragraph becomes visible", async (filter) => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const changed = vi.fn();
+  const reader = (visible: boolean) => <MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+      <input aria-label="报告筛选" />
+      {(visible || filter === "hidden") && <p data-report-pointer="/abstract" hidden={!visible}>摘要😀</p>}
+    </PublicContentSelection>
+  </MemoryRouter>;
+  const { rerender } = render(reader(false));
+  await screen.findByText("原文暂不可见，请清除筛选或展开正文后重试");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  expect(screen.getByRole("button", { name: "重新定位" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "复制原文定位链接" })).toBeNull();
+  fireEvent.pointerUp(screen.getByRole("textbox", { name: "报告筛选" }));
+  expect(screen.getByRole("button", { name: "重新定位" })).toBeTruthy();
+  rerender(reader(true));
+
+  await screen.findByText("已定位到该版本的原文");
+  expect(window.getSelection()!.toString()).toBe("😀");
+  expect(screen.queryByRole("button", { name: "重新定位" })).toBeNull();
+  expect(changed.mock.calls.flat().filter(Boolean)).toEqual([expect.objectContaining({ target: emojiTarget })]);
+});
+
+it("can manually retry a valid link without a reader DOM change", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const selection = vi.spyOn(document, "getSelection").mockReturnValue(null);
+  render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("原文暂不可见，请清除筛选或展开正文后重试");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  selection.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "重新定位" }));
+  await screen.findByText("已定位到该版本的原文");
+  expect(window.getSelection()!.toString()).toBe("😀");
+});
+
+it.each(["cancel", "session clear", "navigation"] as const)("abandons a pending location on %s", async (action) => {
+  const clearListeners = stubWorkbenchSession();
+  const changed = vi.fn();
+  const path = publicSelectionPath(emojiTarget);
+  const router = createMemoryRouter([{ path: "/topics/:id", element:
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+      <p data-report-pointer="/abstract" hidden>摘要😀</p>
+    </PublicContentSelection>,
+  }], { initialEntries: [path] });
+  const { container } = render(<RouterProvider router={router} />);
+  await screen.findByText("原文暂不可见，请清除筛选或展开正文后重试");
+  if (action === "cancel") {
+    fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  } else if (action === "session clear") {
+    act(() => clearListeners.forEach(clear => clear()));
+  } else {
+    await act(() => router.navigate(path.split("?")[0]));
+  }
+  await act(async () => {
+    container.querySelector<HTMLElement>("[data-report-pointer]")!.hidden = false;
+    // Flush both the observer and any frame it could have scheduled.
+    await Promise.resolve();
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  });
+  expect(changed.mock.calls.flat().filter(Boolean)).toEqual([]);
+  expect(window.getSelection()!.toString()).toBe("");
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
 });
 
 it("cancels verification when another anchor in the same version is opened", async () => {
