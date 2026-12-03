@@ -308,6 +308,88 @@ it.each([
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "核验原文" }).disabled).toBe(false);
 });
 
+it.each(["copy", "verify"] as const)("keeps both outcomes when %s starts first and verification fails", async (first) => {
+  stubWorkbenchSession();
+  let finishCopy!: () => void;
+  let finishVerification!: (response: Response) => void;
+  const clipboard = new Promise<void>(resolve => { finishCopy = resolve; });
+  const request = new Promise<Response>(resolve => { finishVerification = resolve; });
+  vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockReturnValue(clipboard) } });
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(request));
+  render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  const copy = screen.getByRole("button", { name: "复制原文定位链接" });
+  const verify = screen.getByRole("button", { name: "核验原文" });
+  fireEvent.click(first === "copy" ? copy : verify);
+  fireEvent.click(first === "copy" ? verify : copy);
+
+  await act(async () => { finishVerification(new Response(null, { status: 503 })); });
+  await screen.findByText("核验服务暂时不可用，请稍后重试。");
+  await act(async () => { finishCopy(); });
+  expect(screen.getByText("原文定位链接已复制")).toBeTruthy();
+  expect(screen.getByText("核验服务暂时不可用，请稍后重试。")).toBeTruthy();
+});
+
+it("discards clipboard feedback after switching to another selection", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  let finishCopy!: () => void;
+  const clipboard = new Promise<void>(resolve => { finishCopy = resolve; });
+  vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockReturnValue(clipboard) } });
+  const nextTarget = { ...emojiTarget, anchor: encodePublicAnchor("/abstract", 0, 1) };
+  const router = createMemoryRouter([{ path: "/topics/:id", element:
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>,
+  }], { initialEntries: [publicSelectionPath(emojiTarget)] });
+  render(<RouterProvider router={router} />);
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  fireEvent.click(screen.getByRole("button", { name: "复制原文定位链接" }));
+  await act(() => router.navigate(publicSelectionPath(nextTarget)));
+  await waitFor(() => expect(window.getSelection()!.toString()).toBe("摘"));
+  await act(async () => { finishCopy(); });
+  expect(screen.queryByText("原文定位链接已复制")).toBeNull();
+});
+
+it("times out a stalled verification and ignores its late response after a retry", async () => {
+  stubWorkbenchSession();
+  let finishFirst!: (response: Response) => void;
+  const stalled = new Promise<Response>(resolve => { finishFirst = resolve; });
+  const fetcher = vi.fn().mockReturnValueOnce(stalled).mockResolvedValueOnce(publicSourceResponse());
+  vi.stubGlobal("fetch", fetcher);
+  const verified = vi.fn();
+  render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onVerifiedSelection={verified}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "核验原文" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(button);
+    expect(button.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByText("原文核验超时，请稍后重试。")).toBeTruthy();
+    expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(button.disabled).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+  fireEvent.click(button);
+  await waitFor(() => expect(verified).toHaveBeenCalledOnce());
+  await act(async () => { finishFirst(publicSourceResponse()); });
+  expect(verified).toHaveBeenCalledOnce();
+  expect(screen.getByText("原文及固定版本核验通过")).toBeTruthy();
+});
+
 it("keeps compact selections reachable, preserves them on collapse, and clears them on cancel", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   const changed = vi.fn();

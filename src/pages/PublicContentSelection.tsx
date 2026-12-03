@@ -10,6 +10,7 @@ import { capturePublicSelection, publicSelectionPath, resolvePublicSelection, so
 import "./public-content-selection.css";
 
 const LOCATED_MESSAGE = "已定位到该版本的原文";
+const VERIFY_TIMEOUT_MS = 15_000;
 
 function isSelectionControl(target: EventTarget | null): boolean {
   const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
@@ -113,6 +114,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const api = useMemo(() => state ? new WorkbenchNotesApi(state.api) : null, [state?.api]);
   const [selected, setSelected] = useState<PublicSelection | null>(null);
   const [message, setMessage] = useState("");
+  const [copyMessage, setCopyMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [railWidth, setRailWidth] = useState<number | null>(null);
   const [compactExpanded, setCompactExpanded] = useState(false);
@@ -126,9 +128,10 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const [locationUnavailable, setLocationUnavailable] = useState(false);
   const locationRetry = useRef<{ schedule: () => void; cancel: () => void } | null>(null);
   const [fadingContent, setFadingContent] = useState<{
-    selection: PublicSelection | null; message: string; busy: boolean;
+    selection: PublicSelection | null; message: string; copyMessage: string; busy: boolean;
   } | null>(null);
   const generation = useRef(0);
+  const copyAttempt = useRef(0);
   const callbacks = useRef({ onSelectionChange, onVerifiedSelection });
   callbacks.current = { onSelectionChange, onVerifiedSelection };
   const workbenchEnabled = import.meta.env.VITE_WORKBENCH_MODE === "enabled";
@@ -137,7 +140,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const active = selected?.target.dailyReportId === identity ? selected : null;
   const toolsOpen = enabled && Boolean(active || message);
   const panelOpen = toolsOpen && (railWidth !== null || compactExpanded);
-  const toolsContent = toolsOpen ? { selection: active, message, busy } : fadingContent;
+  const toolsContent = toolsOpen ? { selection: active, message, copyMessage, busy } : fadingContent;
   useLayoutEffect(() => {
     if (!active || !body.current) return;
     const content = body.current;
@@ -190,10 +193,10 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }, [enabled, identity]);
   // Retain the last frame while fading out; version/session resets clear it immediately.
   useEffect(() => {
-    if (toolsOpen) { setFadingContent({ selection: active, message, busy }); return; }
+    if (toolsOpen) { setFadingContent({ selection: active, message, copyMessage, busy }); return; }
     const timer = window.setTimeout(() => setFadingContent(null), 180);
     return () => window.clearTimeout(timer);
-  }, [toolsOpen, active, message, busy]);
+  }, [toolsOpen, active, message, copyMessage, busy]);
   const cancelLocationRetry = useCallback(() => {
     locationRetry.current?.cancel();
     locationRetry.current = null;
@@ -202,7 +205,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     cancelLocationRetry();
     readerPointer.current = null;
     if (root.current) selectionIn(root.current)?.removeAllRanges();
-    generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
+    generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setCopyMessage(""); setBusy(false);
     setCompactExpanded(false);
     setLocationUnavailable(false);
     callbacks.current.onSelectionChange?.(null);
@@ -365,6 +368,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     setCompactExpanded(false);
     setSelected(next); callbacks.current.onSelectionChange?.(next);
     setMessage(feedback);
+    setCopyMessage("");
   }, [active, api, blocks, enabled, message, source, cancelLocationRetry]);
 
   useEffect(() => {
@@ -418,27 +422,40 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     };
   }, [capture, enabled]);
   async function verify() {
-    if (!workbenchEnabled) return;
+    if (!workbenchEnabled || busy) return;
     if (!active || !api || !state?.session) { setMessage("请先登录工作台再核验原文"); return; }
-    const token = ++generation.current;
+    const token = generation.current;
+    const timeout = new AbortController();
+    const timer = window.setTimeout(() => timeout.abort(), VERIFY_TIMEOUT_MS);
     setBusy(true); setMessage("");
     try {
-      const result = await api.resolvePublicSource(active.target);
+      const result = await api.resolvePublicSource(active.target, timeout.signal);
       if (token !== generation.current) return;
       const checked = resolvePublicSelection(source, blocks, result.target, result.highlightText);
       if (checked.highlightText !== active.highlightText) throw new Error("服务端原文与选区不一致");
       setMessage("原文及固定版本核验通过"); callbacks.current.onVerifiedSelection?.(checked);
-    } catch (error) { if (token === generation.current) setMessage(verificationFailureMessage(error)); }
-    finally { if (token === generation.current) setBusy(false); }
+    } catch (error) {
+      if (token === generation.current) {
+        setMessage(timeout.signal.aborted ? "原文核验超时，请稍后重试。" : verificationFailureMessage(error));
+      }
+    } finally {
+      window.clearTimeout(timer);
+      if (token === generation.current) setBusy(false);
+    }
   }
   async function copy(target: PublicTarget) {
     const token = generation.current;
+    const attempt = ++copyAttempt.current;
+    setCopyMessage("");
+    setMessage(current => current === LOCATED_MESSAGE ? "" : current);
     try {
       const url = new URL(window.location.href);
       url.hash = publicSelectionPath(target); url.search = "";
       await navigator.clipboard.writeText(url.href);
-      if (token === generation.current) setMessage("原文定位链接已复制");
-    } catch { if (token === generation.current) setMessage("复制失败，请允许剪贴板访问后重试"); }
+      if (token === generation.current && attempt === copyAttempt.current) setCopyMessage("原文定位链接已复制");
+    } catch {
+      if (token === generation.current && attempt === copyAttempt.current) setCopyMessage("复制失败，请允许剪贴板访问后重试");
+    }
   }
   const login = workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN);
   const mirrorHref = login ? `${new URL(login).origin}/#/${source.kind === "daily" ? "reports" : "topics"}/${source.id}?version=${source.version}${source.kind === "topic" ? "&view=report" : ""}` : undefined;
@@ -476,6 +493,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
           {previewOnly && <p>选文预览：可复制定位链接；后台核验与保存暂不可用。</p>}
           {active && originalHidden && <p>原文暂不在当前可见正文中。定位链接仍指向此报告版本。</p>}
           <p role="status">{toolsContent?.busy ? "正在核验原文…" : toolsContent?.message}</p>
+          {toolsContent?.copyMessage && <p role="status">{toolsContent.copyMessage}</p>}
         </div>
       </aside>
     </div>}
