@@ -73,6 +73,10 @@
 .public-selection-tools p { margin: 6px 0 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .public-selection-tools p:empty { display: none; }
 .public-content-selection [data-report-pointer] { white-space: pre-wrap; }
+::highlight(workbench-public-selection) {
+  background-color: Highlight;
+  color: HighlightText;
+}
 
 /* Use only measured outer whitespace, without reserving an internal column. */
 .public-selection-rail[data-placement="right"] {

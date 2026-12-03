@@ -367,6 +367,40 @@ it("handles Escape after a mouse selection even when focus stayed outside the re
   expect(changed.mock.lastCall![0]).toBeNull();
 });
 
+it("captures a reader drag released on the page gutter without treating outside clicks as selections", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const changed = vi.fn();
+  const { container } = render(<MemoryRouter>
+    <main aria-label="阅读页面">
+      <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+        <p data-report-pointer="/abstract">摘要😀</p>
+      </PublicContentSelection>
+    </main>
+  </MemoryRouter>);
+  const gutter = screen.getByRole("main", { name: "阅读页面" });
+  const block = container.querySelector("p[data-report-pointer]")!;
+  const text = block.firstChild!;
+  const pointer = (target: Element, type: string) => fireEvent(target,
+    Object.assign(new MouseEvent(type, { bubbles: true, button: 0 }), { pointerType: "mouse", pointerId: 1 }));
+
+  pointer(block, "pointerdown");
+  pointer(block, "pointercancel");
+  select(text, 0, text, 2);
+  pointer(gutter, "pointerup");
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
+
+  pointer(gutter, "pointerdown");
+  pointer(gutter, "pointerup");
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
+
+  pointer(block, "pointerdown");
+  pointer(gutter, "pointerup");
+  fireEvent.click(await screen.findByRole("button", { name: "展开选文面板" }));
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
+  expect(changed.mock.calls.flat().filter(Boolean)).toHaveLength(1);
+});
+
 it("captures delayed touch selection changes without reopening or clearing a matching selection", async () => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "public");
   vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
@@ -401,6 +435,11 @@ it("captures delayed touch selection changes without reopening or clearing a mat
 it.each(["manual", "link"] as const)("preserves a %s selection while filtering and restores its highlight without moving focus", async (origin) => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "public");
   vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const highlights = new Map<string, Set<Range>>();
+  if (origin === "link") {
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal("Highlight", Set);
+  }
   const changed = vi.fn(), scrollIntoView = vi.fn();
   const attachScrollSpy = (node: HTMLParagraphElement | null) => { if (node) node.scrollIntoView = scrollIntoView; };
   const reader = (visible: boolean) => <MemoryRouter initialEntries={[origin === "link" ? publicSelectionPath(emojiTarget) : "/"]}>
@@ -437,10 +476,18 @@ it.each(["manual", "link"] as const)("preserves a %s selection while filtering a
   scrollIntoView.mockClear();
   rerender(reader(true));
   await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
-  expect(window.getSelection()!.toString()).toBe("😀");
+  if (origin === "link") {
+    expect(Array.from(highlights.get("workbench-public-selection") ?? [], range => range.toString())).toEqual(["😀"]);
+    expect(window.getSelection()!.toString()).toBe("");
+  } else {
+    expect(window.getSelection()!.toString()).toBe("😀");
+  }
   expect(document.activeElement).toBe(filter);
   expect(scrollIntoView).not.toHaveBeenCalled();
   expect(changed.mock.calls.flat().filter(Boolean)).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(highlights.size).toBe(0);
+  expect(window.getSelection()!.toString()).toBe("");
 });
 
 it("daily rendering preserves original paragraph indexes after moving source rows", () => {

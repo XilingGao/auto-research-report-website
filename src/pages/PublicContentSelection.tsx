@@ -40,12 +40,7 @@ function verificationFailureMessage(error: unknown) {
   return "核验结果与当前选区不一致，请重新选取原文。";
 }
 
-/** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
-export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection,
-  { scroll = true } = {}): boolean {
-  const block = findTextBlock(container, selected.blockPointer);
-  const selection = container.ownerDocument.getSelection();
-  if (!block || block.closest("[hidden]") || !selection) return false;
+function publicSelectionRange(block: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): Range | null {
   const nodes: Text[] = [];
   const walk = (node: Node) => {
     if (node.nodeType === 1 && (node as Element).getAttribute("data-selection-ignore") === "true") return;
@@ -54,25 +49,50 @@ export function revealPublicSelection(container: HTMLElement, selected: PublicSe
   };
   walk(block);
   const text = nodes.map(n => n.data).join("");
-  if (blocks && text !== blocks.get(selected.blockPointer)) return false;
+  if (blocks && text !== blocks.get(selected.blockPointer)) return null;
   const start = codePointOffsetToUtf16Offset(text, selected.start), end = codePointOffsetToUtf16Offset(text, selected.end);
-  if (text.slice(start, end) !== selected.highlightText) return false;
-  const range = container.ownerDocument.createRange();
+  if (text.slice(start, end) !== selected.highlightText) return null;
+  const range = block.ownerDocument.createRange();
   let offset = 0, started = false, ended = false;
   for (const node of nodes) {
     if (!started && start < offset + node.length) { range.setStart(node, start - offset); started = true; }
     if (!ended && end <= offset + node.length) { range.setEnd(node, end - offset); ended = true; break; }
     offset += node.length;
   }
-  if (!started || !ended) return false;
-  if (scroll) {
-    for (let node: HTMLElement | null = block; node; node = node.parentElement) {
-      if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
-    }
-    block.scrollIntoView?.({ block: "center" });
+  return started && ended ? range : null;
+}
+
+/** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
+export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): boolean {
+  const block = findTextBlock(container, selected.blockPointer);
+  const selection = container.ownerDocument.getSelection();
+  if (!block || block.closest("[hidden]") || !selection) return false;
+  const range = publicSelectionRange(block, selected, blocks);
+  if (!range) return false;
+  for (let node: HTMLElement | null = block; node; node = node.parentElement) {
+    if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
   }
+  block.scrollIntoView?.({ block: "center" });
   selection.removeAllRanges(); selection.addRange(range);
   return true;
+}
+
+function paintRestoredSelection(range: Range, selection: Selection): () => void {
+  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return () => { if (selection.rangeCount && selection.getRangeAt(0) === range) selection.removeAllRanges(); };
+  }
+  // A native Selection can scroll to the range even without scrollIntoView in WebKit.
+  const name = "workbench-public-selection";
+  const highlights = CSS.highlights;
+  const highlight = highlights.get(name) ?? new Highlight();
+  highlight.add(range);
+  highlights.set(name, highlight);
+  return () => {
+    highlight.delete(range);
+    if (!highlight.size && highlights.get(name) === highlight) highlights.delete(name);
+  };
 }
 
 export interface PublicContentSelectionProps {
@@ -88,6 +108,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const anchor = query.get("selection");
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const readerPointer = useRef<number | null>(null);
   const state = useWorkbenchSession();
   const api = useMemo(() => state ? new WorkbenchNotesApi(state.api) : null, [state?.api]);
   const [selected, setSelected] = useState<PublicSelection | null>(null);
@@ -121,24 +142,32 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     if (!active || !body.current) return;
     const content = body.current;
     let previousBlock: HTMLElement | null | undefined;
+    let clearHighlight: (() => void) | undefined;
     const check = () => {
       const block = findTextBlock(content, active.blockPointer);
       const visible = block && !block.closest("[hidden], details:not([open])") ? block : null;
       const returned = previousBlock !== undefined && previousBlock !== visible;
       previousBlock = visible;
       setOriginalHidden(!visible);
+      if (returned) {
+        clearHighlight?.();
+        clearHighlight = undefined;
+      }
       if (!visible) {
         setMessage(current => current === LOCATED_MESSAGE ? "" : current);
-      } else if (returned && content.ownerDocument.getSelection()?.isCollapsed
-        && revealPublicSelection(content, active, blocks, { scroll: false })) {
-        // Restoring an existing highlight should leave the filter and viewport where the user put them.
-        setMessage(current => current || LOCATED_MESSAGE);
+      } else if (returned) {
+        const selection = content.ownerDocument.getSelection();
+        const range = selection?.isCollapsed ? publicSelectionRange(visible, active, blocks) : null;
+        if (selection && range) {
+          clearHighlight = paintRestoredSelection(range, selection);
+          setMessage(current => current || LOCATED_MESSAGE);
+        }
       }
     };
     check();
     const observer = new MutationObserver(check);
     observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open"] });
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); clearHighlight?.(); };
   }, [active, blocks]);
   useEffect(() => {
     if (compactExpanded && railWidth === null && toolsOpen) quote.current?.focus({ preventScroll: true });
@@ -171,6 +200,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }, []);
   const resetSelection = useCallback(() => {
     cancelLocationRetry();
+    readerPointer.current = null;
     if (root.current) selectionIn(root.current)?.removeAllRanges();
     generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
     setCompactExpanded(false);
@@ -336,6 +366,37 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     setSelected(next); callbacks.current.onSelectionChange?.(next);
     setMessage(feedback);
   }, [active, api, blocks, enabled, message, source, cancelLocationRetry]);
+
+  useEffect(() => {
+    if (!enabled || !root.current) return;
+    const reader = root.current;
+    const document = reader.ownerDocument;
+    const remember = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      const target = event.target;
+      readerPointer.current = target instanceof Node && body.current?.contains(target) && !isSelectionControl(target)
+        ? event.pointerId : null;
+    };
+    const release = (event: PointerEvent) => {
+      if (event.pointerId !== readerPointer.current || event.button !== 0) return;
+      readerPointer.current = null;
+      // A release on the page gutter cannot bubble through the reader.
+      if (event.target instanceof Node && reader.contains(event.target)) return;
+      const selection = body.current && selectionIn(body.current);
+      if (selection && !selection.isCollapsed) capture(selection);
+    };
+    const forget = () => { readerPointer.current = null; };
+    document.addEventListener("pointerdown", remember, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("pointercancel", forget, true);
+    window.addEventListener("blur", forget);
+    return () => {
+      document.removeEventListener("pointerdown", remember, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("pointercancel", forget, true);
+      window.removeEventListener("blur", forget);
+    };
+  }, [capture, enabled]);
 
   useEffect(() => {
     const touchCapable = navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches;
