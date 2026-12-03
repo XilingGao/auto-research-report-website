@@ -1,17 +1,41 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { codePointOffsetToUtf16Offset } from "./WorkbenchReportSelection";
 import { useWorkbenchSession } from "./WorkbenchSession";
+import { AgentApiError } from "./workbench-agent-contracts";
 import { workbenchLoginEntry } from "./workbench-api";
 import { WorkbenchNotesApi } from "./workbench-notes-api";
 import { capturePublicSelection, publicSelectionPath, resolvePublicSelection, sourceIdentity,
   type PublicProjection, type PublicSelection, type PublicSource, type PublicTarget } from "./public-content-source";
 import "./public-content-selection.css";
 
+function findTextBlock(container: HTMLElement, pointer: string) {
+  return [...container.querySelectorAll<HTMLElement>("[data-report-pointer]")]
+    .find(node => node.dataset.reportPointer === pointer);
+}
+
+function selectionIn(container: HTMLElement) {
+  const selection = container.ownerDocument.getSelection();
+  return selection && container.contains(selection.anchorNode) && container.contains(selection.focusNode)
+    ? selection : null;
+}
+
+function verificationFailureMessage(error: unknown) {
+  if (error instanceof AgentApiError) {
+    if (error.authLost) return "登录已失效，请重新登录后核验。";
+    if (error.status === 403) return "当前账号没有原文核验权限。";
+    if (error.status === 404) return "该报告版本暂不可用，请检查原文链接。";
+    if (error.status === 422) return "无法核验此选区，请重新选取原文。";
+    if (error.status === 429) return "核验请求过于频繁，请稍后重试。";
+    if (error.status === 0 || error.status >= 500) return "核验服务暂时不可用，请稍后重试。";
+    if (error.code === "invalid_response") return "核验服务返回的原文信息有误，请稍后重试。";
+  }
+  return "核验结果与当前选区不一致，请重新选取原文。";
+}
+
 /** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
 export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): boolean {
-  const block = [...container.querySelectorAll<HTMLElement>("[data-report-pointer]")]
-    .find(node => node.dataset.reportPointer === selected.blockPointer);
+  const block = findTextBlock(container, selected.blockPointer);
   if (!block) return false;
   const nodes: Text[] = [];
   const walk = (node: Node) => {
@@ -53,6 +77,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const [query] = useSearchParams();
   const anchor = query.get("selection");
   const root = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const state = useWorkbenchSession();
   const api = useMemo(() => state ? new WorkbenchNotesApi(state.api) : null, [state?.api]);
   const [selected, setSelected] = useState<PublicSelection | null>(null);
@@ -62,7 +87,11 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const [compactExpanded, setCompactExpanded] = useState(false);
   const panelId = useId();
   const compactTrigger = useRef<HTMLButtonElement>(null);
+  const tools = useRef<HTMLElement>(null);
+  const footer = useRef<HTMLDivElement>(null);
   const quote = useRef<HTMLQuoteElement>(null);
+  const [compactStyle, setCompactStyle] = useState<CSSProperties>();
+  const [originalHidden, setOriginalHidden] = useState(false);
   const [fadingContent, setFadingContent] = useState<{
     selection: PublicSelection | null; message: string; busy: boolean;
   } | null>(null);
@@ -76,6 +105,18 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const toolsOpen = enabled && Boolean(active || message);
   const panelOpen = toolsOpen && (railWidth !== null || compactExpanded);
   const toolsContent = toolsOpen ? { selection: active, message, busy } : fadingContent;
+  useLayoutEffect(() => {
+    if (!active || !body.current) return;
+    const content = body.current;
+    const check = () => {
+      const block = findTextBlock(content, active.blockPointer);
+      setOriginalHidden(!block || Boolean(block.closest("[hidden], details:not([open])")));
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open"] });
+    return () => observer.disconnect();
+  }, [active]);
   useEffect(() => {
     if (compactExpanded && railWidth === null && toolsOpen) quote.current?.focus({ preventScroll: true });
   }, [compactExpanded, railWidth, toolsOpen]);
@@ -102,6 +143,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     return () => window.clearTimeout(timer);
   }, [toolsOpen, active, message, busy]);
   const resetSelection = useCallback(() => {
+    if (root.current) selectionIn(root.current)?.removeAllRanges();
     generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
     setCompactExpanded(false);
     callbacks.current.onSelectionChange?.(null);
@@ -110,11 +152,6 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     const clear = () => {
       resetSelection();
       setFadingContent(null);
-      const reader = root.current;
-      const selection = reader?.ownerDocument.getSelection();
-      if (reader && selection && reader.contains(selection.anchorNode) && reader.contains(selection.focusNode)) {
-        selection.removeAllRanges();
-      }
     };
     // Invalidate requests before a new location can be shown, even within the same report version.
     clear();
@@ -137,23 +174,125 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     };
   }, [identity, anchor, blocks, enabled, api, resetSelection, state?.onClearMemory]);
 
-  function collapse() {
+  const collapse = useCallback(() => {
     setCompactExpanded(false);
     compactTrigger.current?.focus({ preventScroll: true });
-  }
+  }, []);
 
-  function capture() {
+  const dismiss = useCallback(() => {
+    const reader = root.current;
+    const focused = reader?.ownerDocument.activeElement;
+    if (tools.current?.contains(focused ?? null) || focused === compactTrigger.current) reader?.focus({ preventScroll: true });
+    resetSelection();
+  }, [resetSelection]);
+
+  useEffect(() => {
+    if (!toolsOpen || !root.current) return;
+    const reader = root.current;
+    const document = reader.ownerDocument;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const target = event.target;
+      if (target instanceof Element) {
+        if (target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"], dialog')) return;
+        if (!reader.contains(target) && target.closest('a[href], button, summary, [role="button"]')) return;
+      }
+      event.preventDefault();
+      if (event.repeat) return;
+      if (railWidth === null && compactExpanded) collapse();
+      else dismiss();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [toolsOpen, railWidth, compactExpanded, collapse, dismiss]);
+
+  useLayoutEffect(() => {
+    if (railWidth !== null || !panelOpen || !body.current) return;
+    const content = body.current;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const position = () => {
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const top = Math.max(viewportTop + 12, (compactTrigger.current?.getBoundingClientRect().bottom ?? 0) + 8);
+      const bottom = viewportTop + (viewport?.height ?? window.innerHeight) - 12;
+      const available = Math.max(0, bottom - top);
+      const minimum = Math.min(available, (footer.current?.offsetHeight ?? 0) + 56);
+      const selection = selectionIn(content);
+      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      const rect = range?.getBoundingClientRect?.()
+        ?? (active && findTextBlock(content, active.blockPointer)?.getBoundingClientRect());
+      // When the selection fills the viewport, keep the actions and a scrollable excerpt reachable.
+      const above = rect?.height ? rect.top - top - 8 : 0;
+      const below = rect?.height ? bottom - rect.bottom - 8 : available;
+      const preferTop = above > below;
+      const next: CSSProperties = {
+        top: preferTop ? top : "auto",
+        bottom: preferTop ? "auto" : window.innerHeight - bottom,
+        maxHeight: Math.min(available, Math.max(above, below, minimum)),
+      };
+      setCompactStyle(current =>
+        current && current.top === next.top && current.bottom === next.bottom && current.maxHeight === next.maxHeight
+          ? current : next);
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; position(); });
+    };
+    position();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    if (footer.current) observer?.observe(footer.current);
+    window.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    viewport?.addEventListener("resize", schedule);
+    viewport?.addEventListener("scroll", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("scroll", schedule);
+    };
+  }, [active, panelOpen, railWidth]);
+
+  const capture = useCallback((nativeChange?: Selection) => {
     if (!enabled || !root.current) return;
+    const selection = nativeChange ?? root.current.ownerDocument.getSelection();
+    let next: PublicSelection | null = null;
+    let feedback = "";
+    try {
+      next = capturePublicSelection(root.current, source, blocks, selection);
+      if (!next && selection && !selection.isCollapsed && root.current.contains(selection.anchorNode)) {
+        feedback = "请在同一段支持选取的正文中选择文字";
+      }
+    } catch (error) { feedback = error instanceof Error ? error.message : "无法读取选区"; }
+    // Touch selection handles also fire selectionchange after reveal or pointerup.
+    if (nativeChange && next?.target.anchor === active?.target.anchor && next?.highlightText === active?.highlightText
+      && (next || feedback === message)) return;
     generation.current++; api?.cancelPending(); setBusy(false);
     setCompactExpanded(false);
-    try {
-      const next = capturePublicSelection(root.current, source, blocks);
-      setSelected(next); callbacks.current.onSelectionChange?.(next);
-      const selection = window.getSelection();
-      setMessage(!next && selection && !selection.isCollapsed && root.current.contains(selection.anchorNode)
-        ? "请在同一段支持选取的正文中选择文字" : "");
-    } catch (error) { setSelected(null); callbacks.current.onSelectionChange?.(null); setMessage((error as Error).message); }
-  }
+    setSelected(next); callbacks.current.onSelectionChange?.(next);
+    setMessage(feedback);
+  }, [active, api, blocks, enabled, message, source]);
+
+  useEffect(() => {
+    const touchCapable = navigator.maxTouchPoints > 0 || window.matchMedia?.("(pointer: coarse)").matches;
+    if (!enabled || !body.current || !touchCapable) return;
+    const content = body.current;
+    let frame = 0;
+    const onSelectionChange = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const selection = selectionIn(content);
+        if (selection && !selection.isCollapsed) capture(selection);
+      });
+    };
+    content.ownerDocument.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      content.ownerDocument.removeEventListener("selectionchange", onSelectionChange);
+      cancelAnimationFrame(frame);
+    };
+  }, [capture, enabled]);
   async function verify() {
     if (!workbenchEnabled) return;
     if (!active || !api || !state?.session) { setMessage("请先登录工作台再核验原文"); return; }
@@ -165,7 +304,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
       const checked = resolvePublicSelection(source, blocks, result.target, result.highlightText);
       if (checked.highlightText !== active.highlightText) throw new Error("服务端原文与选区不一致");
       setMessage("原文及固定版本核验通过"); callbacks.current.onVerifiedSelection?.(checked);
-    } catch { if (token === generation.current) setMessage("原文核验失败，请检查登录状态、版本或稍后重试"); }
+    } catch (error) { if (token === generation.current) setMessage(verificationFailureMessage(error)); }
     finally { if (token === generation.current) setBusy(false); }
   }
   async function copy(target: PublicTarget) {
@@ -179,17 +318,14 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }
   const login = workbenchLoginEntry(import.meta.env.VITE_WORKBENCH_ORIGIN);
   const mirrorHref = login ? `${new URL(login).origin}/#/${source.kind === "daily" ? "reports" : "topics"}/${source.id}?version=${source.version}${source.kind === "topic" ? "&view=report" : ""}` : undefined;
-  return <div className={`public-content-selection${enabled ? " public-content-selection--enabled" : ""}`} ref={root} onPointerUp={event => {
+  return <div className={`public-content-selection${enabled ? " public-content-selection--enabled" : ""}`} ref={root}
+    tabIndex={enabled ? -1 : undefined} onPointerUp={event => {
     if (!(event.target as Element).closest('[data-selection-ignore="true"]')) capture();
   }} onKeyUp={event => {
-    if (event.key === "Escape") {
-      if (railWidth === null && compactExpanded) collapse();
-      else resetSelection();
-    }
-    else if (event.shiftKey && event.key.startsWith("Arrow")) capture();
+    if (event.shiftKey && event.key.startsWith("Arrow")) capture();
   }}>
     {!enabled && mirrorHref && <p data-selection-ignore="true"><a href={mirrorHref}>去工作台选取原文</a></p>}
-    <div className="public-selection-body">{children}</div>
+    <div className="public-selection-body" ref={body}>{children}</div>
     {enabled && <div className="public-selection-rail" data-present={Boolean(toolsContent)}
       data-selection-ignore="true" data-placement={railWidth === null ? "compact" : "right"}
       style={railWidth === null ? undefined : { width: railWidth }}>
@@ -197,20 +333,22 @@ export default function PublicContentSelection({ source, blocks, children, onSel
         type="button" aria-label="展开选文面板" aria-expanded={compactExpanded} aria-controls={panelId}
         onClick={() => compactExpanded ? collapse() : setCompactExpanded(true)}>选文</button>}
       <aside id={panelId} className="public-selection-tools" aria-label="原文选取" data-selection-ignore="true"
+        ref={tools} style={railWidth === null ? compactStyle : undefined}
         data-open={panelOpen} aria-hidden={!panelOpen} inert={!panelOpen}>
         {toolsContent?.selection && <blockquote ref={quote} tabIndex={0} aria-label="选取的原文">
           {toolsContent.selection.highlightText}
         </blockquote>}
-        <div className="public-selection-footer">
+        <div className="public-selection-footer" ref={footer}>
           <div className="public-selection-actions" role="group" aria-label="选文操作">
             {toolsContent?.selection && <>
               <button type="button" disabled={previewOnly || !panelOpen || busy} onClick={() => void verify()}>核验原文</button>
               <button type="button" aria-label="复制原文定位链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制定位</button>
             </>}
             {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
-            <button type="button" disabled={!panelOpen} onClick={resetSelection}>取消</button>
+            <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
           </div>
           {previewOnly && <p>选文预览：可复制定位链接；后台核验与保存暂不可用。</p>}
+          {active && originalHidden && <p>原文暂不在当前可见正文中。定位链接仍指向此报告版本。</p>}
           <p role="status">{toolsContent?.busy ? "正在核验原文…" : toolsContent?.message}</p>
         </div>
       </aside>

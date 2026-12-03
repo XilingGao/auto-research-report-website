@@ -194,11 +194,11 @@ it("cancels verification when another anchor in the same version is opened", asy
 });
 
 it.each([
-  ["missing the canonical quote", { highlightText: undefined }],
-  ["returning a different quote", { highlightText: "摘要" }],
-  ["returning a block different from the anchor", { blockPointer: "/intro/0" }],
-  ["returning offsets different from the anchor", { start: 0, end: 1 }],
-])("rejects an otherwise successful response %s", async (_description, overrides) => {
+  ["missing the canonical quote", { highlightText: undefined }, "核验服务返回的原文信息有误，请稍后重试。"],
+  ["returning a different quote", { highlightText: "摘要" }, "核验结果与当前选区不一致，请重新选取原文。"],
+  ["returning a block different from the anchor", { blockPointer: "/intro/0" }, "核验服务返回的原文信息有误，请稍后重试。"],
+  ["returning offsets different from the anchor", { start: 0, end: 1 }, "核验服务返回的原文信息有误，请稍后重试。"],
+] as const)("rejects an otherwise successful response %s", async (_description, overrides, message) => {
   stubWorkbenchSession();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(publicSourceResponse(overrides)));
   const verified = vi.fn();
@@ -210,8 +210,29 @@ it.each([
   await screen.findByText("已定位到该版本的原文");
   fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
   fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
-  await screen.findByText("原文核验失败，请检查登录状态、版本或稍后重试");
+  await screen.findByText(message);
   expect(verified).not.toHaveBeenCalled();
+});
+
+it.each([
+  [401, "unauthenticated", "登录已失效，请重新登录后核验。"],
+  [403, "forbidden", "当前账号没有原文核验权限。"],
+  [404, "not_found", "该报告版本暂不可用，请检查原文链接。"],
+  [422, "validation_failed", "无法核验此选区，请重新选取原文。"],
+  [503, "storage_unavailable", "核验服务暂时不可用，请稍后重试。"],
+])("explains a verification failure with status %s", async (status, code, message) => {
+  stubWorkbenchSession();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code } }), { status })));
+  render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
+  await screen.findByText(message);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "核验原文" }).disabled).toBe(false);
 });
 
 it("keeps compact selections reachable, preserves them on collapse, and clears them on cancel", async () => {
@@ -231,15 +252,99 @@ it("keeps compact selections reachable, preserves them on collapse, and clears t
   const excerpt = screen.getByLabelText("选取的原文");
   expect(excerpt.textContent).toBe("摘要");
   expect(document.activeElement).toBe(excerpt);
-  fireEvent.keyUp(excerpt, { key: "Escape" });
+  fireEvent.keyDown(excerpt, { key: "Escape" });
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(document.activeElement).toBe(trigger);
   expect(changed.mock.lastCall![0].highlightText).toBe("摘要");
   fireEvent.click(trigger);
   expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
-  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  const cancel = screen.getByRole("button", { name: "取消" });
+  cancel.focus();
+  select(text, 0, text, 2);
+  expect(window.getSelection()!.toString()).toBe("摘要");
+  fireEvent.click(cancel);
   expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
+  expect(window.getSelection()!.toString()).toBe("");
+  expect(document.activeElement).toBe(container.querySelector(".public-content-selection"));
   expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it("handles Escape after a mouse selection even when focus stayed outside the reader", () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const changed = vi.fn();
+  const { container } = render(<MemoryRouter>
+    <main tabIndex={-1}>
+      <input aria-label="页面搜索" />
+      <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+        <p data-report-pointer="/abstract">摘要😀</p>
+      </PublicContentSelection>
+    </main>
+  </MemoryRouter>);
+  const main = screen.getByRole("main");
+  main.focus();
+  const block = container.querySelector("p[data-report-pointer]")!;
+  select(block.firstChild!, 0, block.firstChild!, 2);
+  fireEvent.pointerUp(block);
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "页面搜索" }), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).not.toBeNull();
+  fireEvent.keyDown(main, { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
+  expect(window.getSelection()!.toString()).toBe("");
+  expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it("captures delayed touch selection changes without reopening or clearing a matching selection", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+  const changed = vi.fn();
+  const { container } = render(<MemoryRouter>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  const text = container.querySelector("p[data-report-pointer]")!.firstChild!;
+  select(text, 0, text, 2);
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.click(await screen.findByRole("button", { name: "展开选文面板" }));
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
+  const count = changed.mock.calls.length;
+  await act(async () => {
+    select(text, 0, text, 2);
+    fireEvent(document, new Event("selectionchange"));
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  });
+  expect(changed).toHaveBeenCalledTimes(count);
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
+
+  select(text, 2, text, 4);
+  fireEvent(document, new Event("selectionchange"));
+  await waitFor(() => expect(changed.mock.lastCall![0].highlightText).toBe("😀"));
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
+});
+
+it("keeps the saved selection link usable when the paragraph is filtered out", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const reader = (visible: boolean) => <MemoryRouter>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
+      {visible && <p data-report-pointer="/abstract">摘要😀</p>}
+    </PublicContentSelection>
+  </MemoryRouter>;
+  const { container, rerender } = render(reader(true));
+  const block = container.querySelector("p[data-report-pointer]")!;
+  select(block.firstChild!, 0, block.firstChild!, 2);
+  fireEvent.pointerUp(block);
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  rerender(reader(false));
+  const hint = "原文暂不在当前可见正文中。定位链接仍指向此报告版本。";
+  await screen.findByText(hint);
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "复制原文定位链接" }).disabled).toBe(false);
+  rerender(reader(true));
+  await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
 });
 
 it("daily rendering preserves original paragraph indexes after moving source rows", () => {

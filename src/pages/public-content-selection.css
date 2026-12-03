@@ -98,11 +98,11 @@
 }
 .public-selection-rail[data-placement="compact"] .public-selection-tools {
   position: fixed;
-  top: calc(var(--header-height, 72px) + 60px);
+  bottom: 12px;
   right: 12px;
   width: min(320px, calc(100vw - 24px));
-  max-height: calc(100dvh - var(--header-height, 72px) - 80px);
-  z-index: 80;
+  max-height: min(60dvh, calc(100dvh - var(--header-height, 72px) - 80px));
+  z-index: 175;
   overflow-y: auto;
 }
 @media (pointer: coarse) {
