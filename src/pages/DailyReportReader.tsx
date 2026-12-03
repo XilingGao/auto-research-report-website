@@ -322,7 +322,7 @@ export default function DailyReportReader({
       </header>
 
       {/* In-Report Entry Filter & Search Bar */}
-      <div className="reader-filter-bar" role="region" aria-label="本期条目快速筛选">
+      <div className="reader-filter-bar" role="region" aria-label="本期条目快速筛选" data-selection-ignore="true">
         <div className="segmented-pills" role="group" aria-label="按来源筛选本期条目">
           {(
             [

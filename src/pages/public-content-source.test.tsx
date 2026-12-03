@@ -398,26 +398,49 @@ it("captures delayed touch selection changes without reopening or clearing a mat
   expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
 });
 
-it("keeps the saved selection link usable when the paragraph is filtered out", async () => {
+it.each(["manual", "link"] as const)("preserves a %s selection while filtering and restores its highlight without moving focus", async (origin) => {
   vi.stubEnv("VITE_WORKBENCH_MODE", "public");
   vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
-  const reader = (visible: boolean) => <MemoryRouter>
-    <PublicContentSelection source={sources.topic} blocks={blocks.topic}>
-      {visible && <p data-report-pointer="/abstract">摘要😀</p>}
+  const changed = vi.fn(), scrollIntoView = vi.fn();
+  const attachScrollSpy = (node: HTMLParagraphElement | null) => { if (node) node.scrollIntoView = scrollIntoView; };
+  const reader = (visible: boolean) => <MemoryRouter initialEntries={[origin === "link" ? publicSelectionPath(emojiTarget) : "/"]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+      <div data-selection-ignore="true">
+        <input aria-label="报告筛选" />
+        <button type="button">按来源筛选</button>
+      </div>
+      {visible && <p ref={attachScrollSpy} data-report-pointer="/abstract">摘要😀</p>}
     </PublicContentSelection>
   </MemoryRouter>;
   const { container, rerender } = render(reader(true));
-  const block = container.querySelector("p[data-report-pointer]")!;
-  select(block.firstChild!, 0, block.firstChild!, 2);
-  fireEvent.pointerUp(block);
-  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  const trigger = { name: "展开选文面板" };
+  if (origin === "manual") {
+    const block = container.querySelector("p[data-report-pointer]")!;
+    select(block.firstChild!, 2, block.firstChild!, 4);
+    fireEvent.pointerUp(block);
+  }
+  fireEvent.click(await screen.findByRole("button", trigger));
+  const filter = screen.getByRole("textbox", { name: "报告筛选" });
+  filter.focus();
+  window.getSelection()!.removeAllRanges();
+  fireEvent.pointerUp(filter);
+  fireEvent.keyUp(filter, { key: "ArrowLeft", shiftKey: true });
+  fireEvent.pointerUp(screen.getByRole("button", { name: "按来源筛选" }));
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
+
   rerender(reader(false));
   const hint = "原文暂不在当前可见正文中。定位链接仍指向此报告版本。";
   await screen.findByText(hint);
-  expect(screen.getByLabelText("选取的原文").textContent).toBe("摘要");
+  expect(screen.queryByText("已定位到该版本的原文")).toBeNull();
+  expect(screen.getByLabelText("选取的原文").textContent).toBe("😀");
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "复制原文定位链接" }).disabled).toBe(false);
+  scrollIntoView.mockClear();
   rerender(reader(true));
   await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
+  expect(window.getSelection()!.toString()).toBe("😀");
+  expect(document.activeElement).toBe(filter);
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  expect(changed.mock.calls.flat().filter(Boolean)).toHaveLength(1);
 });
 
 it("daily rendering preserves original paragraph indexes after moving source rows", () => {

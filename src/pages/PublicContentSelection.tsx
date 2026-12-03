@@ -9,6 +9,13 @@ import { capturePublicSelection, publicSelectionPath, resolvePublicSelection, so
   type PublicProjection, type PublicSelection, type PublicSource, type PublicTarget } from "./public-content-source";
 import "./public-content-selection.css";
 
+const LOCATED_MESSAGE = "已定位到该版本的原文";
+
+function isSelectionControl(target: EventTarget | null): boolean {
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  return Boolean(element?.closest('[data-selection-ignore="true"], input, textarea, select, [contenteditable]'));
+}
+
 function findTextBlock(container: HTMLElement, pointer: string) {
   return [...container.querySelectorAll<HTMLElement>("[data-report-pointer]")]
     .find(node => node.dataset.reportPointer === pointer);
@@ -34,7 +41,8 @@ function verificationFailureMessage(error: unknown) {
 }
 
 /** Never mutate React's DOM with mark wrappers. Use a browser Range for replay. */
-export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection): boolean {
+export function revealPublicSelection(container: HTMLElement, selected: PublicSelection, blocks?: PublicProjection,
+  { scroll = true } = {}): boolean {
   const block = findTextBlock(container, selected.blockPointer);
   const selection = container.ownerDocument.getSelection();
   if (!block || block.closest("[hidden]") || !selection) return false;
@@ -57,10 +65,12 @@ export function revealPublicSelection(container: HTMLElement, selected: PublicSe
     offset += node.length;
   }
   if (!started || !ended) return false;
-  for (let node: HTMLElement | null = block; node; node = node.parentElement) {
-    if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
+  if (scroll) {
+    for (let node: HTMLElement | null = block; node; node = node.parentElement) {
+      if (node.tagName === "DETAILS") (node as HTMLDetailsElement).open = true;
+    }
+    block.scrollIntoView?.({ block: "center" });
   }
-  block.scrollIntoView?.({ block: "center" });
   selection.removeAllRanges(); selection.addRange(range);
   return true;
 }
@@ -110,15 +120,26 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   useLayoutEffect(() => {
     if (!active || !body.current) return;
     const content = body.current;
+    let previousBlock: HTMLElement | null | undefined;
     const check = () => {
       const block = findTextBlock(content, active.blockPointer);
-      setOriginalHidden(!block || Boolean(block.closest("[hidden], details:not([open])")));
+      const visible = block && !block.closest("[hidden], details:not([open])") ? block : null;
+      const returned = previousBlock !== undefined && previousBlock !== visible;
+      previousBlock = visible;
+      setOriginalHidden(!visible);
+      if (!visible) {
+        setMessage(current => current === LOCATED_MESSAGE ? "" : current);
+      } else if (returned && content.ownerDocument.getSelection()?.isCollapsed
+        && revealPublicSelection(content, active, blocks, { scroll: false })) {
+        // Restoring an existing highlight should leave the filter and viewport where the user put them.
+        setMessage(current => current || LOCATED_MESSAGE);
+      }
     };
     check();
     const observer = new MutationObserver(check);
     observer.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden", "open"] });
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, blocks]);
   useEffect(() => {
     if (compactExpanded && railWidth === null && toolsOpen) quote.current?.focus({ preventScroll: true });
   }, [compactExpanded, railWidth, toolsOpen]);
@@ -179,7 +200,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
             if (revealPublicSelection(content, restored, blocks)) {
               cancelLocationRetry();
               setLocationUnavailable(false);
-              setSelected(restored); setMessage("已定位到该版本的原文");
+              setSelected(restored); setMessage(LOCATED_MESSAGE);
               callbacks.current.onSelectionChange?.(restored);
               return;
             }
@@ -325,7 +346,8 @@ export default function PublicContentSelection({ source, blocks, children, onSel
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const selection = selectionIn(content);
-        if (selection && !selection.isCollapsed) capture(selection);
+        if (selection && !selection.isCollapsed
+          && !isSelectionControl(selection.anchorNode) && !isSelectionControl(selection.focusNode)) capture(selection);
       });
     };
     content.ownerDocument.addEventListener("selectionchange", onSelectionChange);
@@ -361,9 +383,9 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   const mirrorHref = login ? `${new URL(login).origin}/#/${source.kind === "daily" ? "reports" : "topics"}/${source.id}?version=${source.version}${source.kind === "topic" ? "&view=report" : ""}` : undefined;
   return <div className={`public-content-selection${enabled ? " public-content-selection--enabled" : ""}`} ref={root}
     tabIndex={enabled ? -1 : undefined} onPointerUp={event => {
-    if (!(event.target as Element).closest('[data-selection-ignore="true"]')) capture();
+    if (!isSelectionControl(event.target)) capture();
   }} onKeyUp={event => {
-    if (event.shiftKey && event.key.startsWith("Arrow")) capture();
+    if (!isSelectionControl(event.target) && event.shiftKey && event.key.startsWith("Arrow")) capture();
   }}>
     {!enabled && mirrorHref && <p data-selection-ignore="true"><a href={mirrorHref}>去工作台选取原文</a></p>}
     <div className="public-selection-body" ref={body}>{children}</div>
