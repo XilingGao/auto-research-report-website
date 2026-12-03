@@ -1,4 +1,5 @@
-import { AgentHttpClient, agentPathId, agentQuery } from "./workbench-agent-api";
+import { decodePublicAnchor, PUBLIC_PROJECTION } from "./public-content-source";
+import { AgentHttpClient, agentObject, agentPathId, agentQuery } from "./workbench-agent-api";
 import {
   AgentApiError, type NotesClientLike, type NotesListParams, type AgentWriteOptions,
   type PrivateNoteUpsertEvent, type PrivateNoteListPage, type PrivateNoteItem, type PrivateNoteWriteReceipt,
@@ -21,7 +22,23 @@ export class WorkbenchNotesApi extends AgentHttpClient implements NotesClientLik
     target: { dailyReportId: string; anchor: string }; highlightText: string;
     projectionVersion: string; artifactSha256: string; blockPointer: string; start: number; end: number;
   }> {
-    return this.request(`/api/notes/v1/public-source${agentQuery({ dailyReportId: target.dailyReportId, anchor: target.anchor })}`, { signal });
+    const { dailyReportId, anchor } = target;
+    return this.request(`/api/notes/v1/public-source${agentQuery({ dailyReportId, anchor })}`, {
+      signal,
+      parse(value) {
+        if (!agentObject(value)) throw new Error("Invalid public source response.");
+        const { target: returnedTarget, highlightText, projectionVersion, artifactSha256, blockPointer, start, end } = value;
+        const position = decodePublicAnchor(anchor);
+        if (!agentObject(returnedTarget) || returnedTarget.dailyReportId !== dailyReportId || returnedTarget.anchor !== anchor
+          || !position || blockPointer !== position.pointer || start !== position.start || end !== position.end
+          || typeof highlightText !== "string" || !highlightText.trim() || projectionVersion !== PUBLIC_PROJECTION
+          || typeof artifactSha256 !== "string" || !/^[a-f0-9]{64}$/.test(artifactSha256)) {
+          throw new Error("Invalid public source response.");
+        }
+        return { target: { dailyReportId, anchor }, highlightText, projectionVersion, artifactSha256,
+          blockPointer, start, end };
+      },
+    });
   }
   listItems(params: NotesListParams = {}, signal?: AbortSignal): Promise<PrivateNoteListPage> {
     const { sourceApp, projectId, reportId, includeTombstones, limit, cursor } = params;

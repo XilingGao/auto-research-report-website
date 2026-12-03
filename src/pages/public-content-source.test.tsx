@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import golden from "../../docs/contracts/public-content-selection/golden.json";
 import { capturePublicSelection, decodePublicAnchor, encodePublicAnchor, parseSourceIdentity, projectDaily, projectTopic, publicSelectionPath, resolvePublicSelection, sourceIdentity, type PublicSource } from "./public-content-source";
 import PublicContentSelection, { revealPublicSelection } from "./PublicContentSelection";
@@ -79,19 +79,32 @@ it("captures nested formatting, ignores controls, replays second occurrence, rej
   expect(() => capturePublicSelection(container, sources.topic, blocks.topic)).toThrow(/不一致/);
 });
 
-it("restores a pinned deep link and passes only server-verified text to feature callbacks", async () => {
+function stubWorkbenchSession() {
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
-  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true"); // The real workbench retains verification.
-  const target = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
-  const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({ target, highlightText: "😀", projectionVersion: golden.projectionVersion, artifactSha256: "c".repeat(64) }), { status: 200, headers: { "Content-Type": "application/json" } }));
-  vi.stubGlobal("fetch", request);
   const clearListeners = new Set<() => void>();
   vi.spyOn(sessionModule, "useWorkbenchSession").mockReturnValue({
     api: new WorkbenchApi(), session: {},
     onClearMemory: listener => { clearListeners.add(listener); return () => { clearListeners.delete(listener); }; },
   } as sessionModule.WorkbenchSessionState);
+  return clearListeners;
+}
+
+const emojiTarget = { dailyReportId: sourceIdentity(sources.topic), anchor: encodePublicAnchor("/abstract", 2, 3) };
+
+function publicSourceResponse(overrides: Record<string, unknown> = {}) {
+  return new Response(JSON.stringify({
+    target: emojiTarget, highlightText: "😀", projectionVersion: golden.projectionVersion,
+    artifactSha256: "c".repeat(64), blockPointer: "/abstract", start: 2, end: 3, ...overrides,
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+}
+
+it("restores a pinned deep link and passes only server-verified text to feature callbacks", async () => {
+  const clearListeners = stubWorkbenchSession();
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true"); // The real workbench retains verification.
+  const request = vi.fn().mockResolvedValue(publicSourceResponse());
+  vi.stubGlobal("fetch", request);
   const verified = vi.fn(), changed = vi.fn();
-  const { container } = render(<MemoryRouter initialEntries={[publicSelectionPath(target)]}>
+  const { container } = render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
     <PublicContentSelection source={sources.topic} blocks={blocks.topic} onVerifiedSelection={verified} onSelectionChange={changed}>
       <p data-report-pointer="/abstract">摘要😀</p>
     </PublicContentSelection>
@@ -110,6 +123,95 @@ it("restores a pinned deep link and passes only server-verified text to feature 
   act(() => clearListeners.forEach(clear => clear()));
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it("clears the previous quote on an invalid location or a history entry without a selection", async () => {
+  vi.stubEnv("VITE_WORKBENCH_MODE", "public");
+  vi.stubEnv("VITE_PUBLIC_SELECTION_PREVIEW", "true");
+  const pinned = publicSelectionPath(emojiTarget);
+  const withoutSelection = new URL(pinned, "https://example.test");
+  withoutSelection.searchParams.delete("selection");
+  const invalid = new URL(pinned, "https://example.test");
+  invalid.searchParams.set("selection", "pub-sel:invalid");
+  const changed = vi.fn();
+  const router = createMemoryRouter([{ path: "/topics/:id", element:
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onSelectionChange={changed}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>,
+  }], { initialEntries: [withoutSelection.pathname + withoutSelection.search, pinned] });
+  render(<RouterProvider router={router} />);
+
+  await screen.findByText("已定位到该版本的原文");
+  expect(window.getSelection()!.toString()).toBe("😀");
+  await act(() => router.navigate(invalid.pathname + invalid.search));
+  await screen.findByText("原文位置无效");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  expect(screen.queryByRole("button", { name: "复制原文定位链接" })).toBeNull();
+  expect(window.getSelection()!.toString()).toBe("");
+  expect(changed.mock.lastCall![0]).toBeNull();
+
+  await act(() => router.navigate(-1));
+  await screen.findByText("已定位到该版本的原文");
+  expect(window.getSelection()!.toString()).toBe("😀");
+  await act(() => router.navigate(-1));
+  expect(screen.queryByRole("button", { name: "展开选文面板" })).toBeNull();
+  expect(window.getSelection()!.toString()).toBe("");
+  expect(changed.mock.lastCall![0]).toBeNull();
+});
+
+it("cancels verification when another anchor in the same version is opened", async () => {
+  stubWorkbenchSession();
+  let returnFirstResponse!: (response: Response) => void;
+  const firstResponse = new Promise<Response>(resolve => { returnFirstResponse = resolve; });
+  const nextTarget = { ...emojiTarget, anchor: encodePublicAnchor("/abstract", 0, 1) };
+  const request = vi.fn().mockReturnValueOnce(firstResponse)
+    .mockResolvedValueOnce(publicSourceResponse({ target: nextTarget, highlightText: "摘", start: 0, end: 1 }));
+  vi.stubGlobal("fetch", request);
+  const verified = vi.fn();
+  const router = createMemoryRouter([{ path: "/topics/:id", element:
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onVerifiedSelection={verified}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>,
+  }], { initialEntries: [publicSelectionPath(emojiTarget)] });
+  render(<RouterProvider router={router} />);
+
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
+  expect(request).toHaveBeenCalledTimes(1);
+  const firstSignal = request.mock.calls[0][1].signal as AbortSignal;
+
+  await act(() => router.navigate(publicSelectionPath(nextTarget)));
+  await waitFor(() => expect(window.getSelection()!.toString()).toBe("摘"));
+  expect(firstSignal.aborted).toBe(true);
+  await act(async () => { returnFirstResponse(publicSourceResponse()); });
+  expect(verified).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
+  await waitFor(() => expect(verified).toHaveBeenCalledOnce());
+  expect(verified.mock.calls[0][0]).toMatchObject({ target: nextTarget, highlightText: "摘" });
+});
+
+it.each([
+  ["missing the canonical quote", { highlightText: undefined }],
+  ["returning a different quote", { highlightText: "摘要" }],
+  ["returning a block different from the anchor", { blockPointer: "/intro/0" }],
+  ["returning offsets different from the anchor", { start: 0, end: 1 }],
+])("rejects an otherwise successful response %s", async (_description, overrides) => {
+  stubWorkbenchSession();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(publicSourceResponse(overrides)));
+  const verified = vi.fn();
+  render(<MemoryRouter initialEntries={[publicSelectionPath(emojiTarget)]}>
+    <PublicContentSelection source={sources.topic} blocks={blocks.topic} onVerifiedSelection={verified}>
+      <p data-report-pointer="/abstract">摘要😀</p>
+    </PublicContentSelection>
+  </MemoryRouter>);
+  await screen.findByText("已定位到该版本的原文");
+  fireEvent.click(screen.getByRole("button", { name: "展开选文面板" }));
+  fireEvent.click(screen.getByRole("button", { name: "核验原文" }));
+  await screen.findByText("原文核验失败，请检查登录状态、版本或稍后重试");
+  expect(verified).not.toHaveBeenCalled();
 });
 
 it("keeps compact selections reachable, preserves them on collapse, and clears them on cancel", async () => {

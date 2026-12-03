@@ -1,10 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { codePointOffsetToUtf16Offset } from "./WorkbenchReportSelection";
 import { useWorkbenchSession } from "./WorkbenchSession";
 import { workbenchLoginEntry } from "./workbench-api";
 import { WorkbenchNotesApi } from "./workbench-notes-api";
-import { capturePublicSelection, PUBLIC_PROJECTION, publicSelectionPath, resolvePublicSelection, sourceIdentity,
+import { capturePublicSelection, publicSelectionPath, resolvePublicSelection, sourceIdentity,
   type PublicProjection, type PublicSelection, type PublicSource, type PublicTarget } from "./public-content-source";
 import "./public-content-selection.css";
 
@@ -101,35 +101,41 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     const timer = window.setTimeout(() => setFadingContent(null), 180);
     return () => window.clearTimeout(timer);
   }, [toolsOpen, active, message, busy]);
-  useEffect(() => {
+  const resetSelection = useCallback(() => {
+    generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
+    setCompactExpanded(false);
+    callbacks.current.onSelectionChange?.(null);
+  }, [api]);
+  useLayoutEffect(() => {
     const clear = () => {
-      generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
+      resetSelection();
       setFadingContent(null);
-      setCompactExpanded(false);
-      callbacks.current.onSelectionChange?.(null);
+      const reader = root.current;
+      const selection = reader?.ownerDocument.getSelection();
+      if (reader && selection && reader.contains(selection.anchorNode) && reader.contains(selection.focusNode)) {
+        selection.removeAllRanges();
+      }
     };
+    // Invalidate requests before a new location can be shown, even within the same report version.
     clear();
     const unsubscribe = state?.onClearMemory?.(clear);
-    return () => { unsubscribe?.(); generation.current++; api?.cancelPending(); };
-  }, [identity, blocks, api, state?.onClearMemory]);
-  useEffect(() => {
-    if (!enabled || !anchor || !root.current) return;
-    const frame = requestAnimationFrame(() => {
+    const token = generation.current;
+    const frame = enabled && anchor !== null && root.current ? requestAnimationFrame(() => {
+      if (token !== generation.current) return;
       try {
         const restored = resolvePublicSelection(source, blocks, { dailyReportId: identity, anchor });
         if (!root.current || !revealPublicSelection(root.current, restored, blocks)) throw new Error("原文暂不可见，请清除筛选或展开正文后重试");
         setSelected(restored); setMessage("已定位到该版本的原文");
         callbacks.current.onSelectionChange?.(restored);
       } catch (error) { setMessage(error instanceof Error ? error.message : "无法定位原文"); }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [identity, anchor, blocks, enabled]); // source identity includes its immutable version.
-
-  function dismiss() {
-    generation.current++; api?.cancelPending(); setSelected(null); setMessage(""); setBusy(false);
-    setCompactExpanded(false);
-    callbacks.current.onSelectionChange?.(null);
-  }
+    }) : null;
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      unsubscribe?.();
+      generation.current++;
+      api?.cancelPending();
+    };
+  }, [identity, anchor, blocks, enabled, api, resetSelection, state?.onClearMemory]);
 
   function collapse() {
     setCompactExpanded(false);
@@ -156,9 +162,8 @@ export default function PublicContentSelection({ source, blocks, children, onSel
     try {
       const result = await api.resolvePublicSource(active.target);
       if (token !== generation.current) return;
-      if (result.projectionVersion !== PUBLIC_PROJECTION || !/^[a-f0-9]{64}$/.test(result.artifactSha256)) throw new Error("服务端原文格式不一致");
       const checked = resolvePublicSelection(source, blocks, result.target, result.highlightText);
-      if (checked.target.anchor !== active.target.anchor || checked.highlightText !== active.highlightText) throw new Error("服务端原文与选区不一致");
+      if (checked.highlightText !== active.highlightText) throw new Error("服务端原文与选区不一致");
       setMessage("原文及固定版本核验通过"); callbacks.current.onVerifiedSelection?.(checked);
     } catch { if (token === generation.current) setMessage("原文核验失败，请检查登录状态、版本或稍后重试"); }
     finally { if (token === generation.current) setBusy(false); }
@@ -179,7 +184,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
   }} onKeyUp={event => {
     if (event.key === "Escape") {
       if (railWidth === null && compactExpanded) collapse();
-      else dismiss();
+      else resetSelection();
     }
     else if (event.shiftKey && event.key.startsWith("Arrow")) capture();
   }}>
@@ -203,7 +208,7 @@ export default function PublicContentSelection({ source, blocks, children, onSel
               <button type="button" aria-label="复制原文定位链接" disabled={!panelOpen} onClick={() => active && void copy(active.target)}>复制定位</button>
             </>}
             {railWidth === null && <button type="button" disabled={!panelOpen} onClick={collapse}>收起</button>}
-            <button type="button" disabled={!panelOpen} onClick={dismiss}>取消</button>
+            <button type="button" disabled={!panelOpen} onClick={resetSelection}>取消</button>
           </div>
           {previewOnly && <p>选文预览：可复制定位链接；后台核验与保存暂不可用。</p>}
           <p role="status">{toolsContent?.busy ? "正在核验原文…" : toolsContent?.message}</p>
