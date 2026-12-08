@@ -26,7 +26,11 @@
     "staticJson": [
       "src/pages/aclgraph-data/problems-1-2.json",
       "src/pages/aclgraph-data/problems-3-4.json",
-      "src/pages/aclgraph-data/problems-5-6.json"
+      "src/pages/aclgraph-data/problems-5-6.json",
+      "src/pages/pipeline-reordering-data.json",
+      "src/pages/inference-diagnosis-data/problems.json",
+      "topics/slo-inference-execution/problems.json",
+      "src/pages/distributed-parallel-data/problems.json"
     ],
     "globs": [
       {
@@ -40,6 +44,25 @@
     ]
   },
   "topicSources": [
+    {
+      "id": "distributed-parallel-analysis",
+      "path": "src/pages/distributed-parallel-data/problems.json",
+      "adapter": "aclgraph_analysis",
+      "topicId": "distributed-parallel-optimization",
+      "include": ["problems[*].prs with problem/gap context", "PR problem/optimization/effectsAndLimits/evidenceRefs"],
+      "boundary": "Only assembled runtime problems are indexed. Authored questions/papers/prs fragments are maintenance sources, not additional observations. Paper and documentation links never become PR identities."
+    },
+    {
+      "id": "inference-diagnosis-analysis",
+      "path": "src/pages/inference-diagnosis-data/problems.json",
+      "adapter": "aclgraph_analysis",
+      "topicId": "inference-diagnosis",
+      "include": [
+        "problems[*].prs with problem/gap context",
+        "PR problem/optimization/effectsAndLimits/evidenceRefs"
+      ],
+      "boundary": "Only explicit PR card identities are admitted. Paper and documentation links are evidence context, not additional PR records."
+    },
     {
       "id": "published-topic-index",
       "path": "public/word-reports/topics.json",
@@ -84,6 +107,27 @@
         "PR problem/optimization/effectsAndLimits/evidenceRefs"
       ],
       "boundary": "Only explicit PR card identities are admitted. Papers, the archived 147-item list, and incidental PR URLs inside evidenceRefs never become new PR identities."
+    },
+    {
+      "id": "pipeline-reordering-analysis",
+      "path": "src/pages/pipeline-reordering-data.json",
+      "adapter": "problem_analysis",
+      "topicId": "pipeline-reordering",
+      "include": [
+        "problems[*].prs with problem/gap context",
+        "PR problem/optimization/effectsAndLimits/evidenceRefs"
+      ],
+      "boundary": "Only explicit PR card identities are admitted; prototype research opportunities remain labeled as unverified proposals. Papers and incidental PR links never become new identities."
+    },
+    {
+      "id": "slo-execution-cards",
+      "path": "topics/slo-inference-execution/problems.json",
+      "adapter": "aclgraph_analysis",
+      "topicId": "slo-inference-execution",
+      "include": [
+        "problems[*].prs"
+      ],
+      "boundary": "Explicit upstream PR cards with their problem and evidence locations."
     }
   ],
   "exclusions": [

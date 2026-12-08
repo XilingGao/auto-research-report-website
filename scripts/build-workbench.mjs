@@ -28,6 +28,9 @@ export function deterministicGzip(buffer) {
 }
 
 const allowedWebsiteOrigins = new Set([
+  "https://github.com/KazzeMaru/auto-research-report-website.git",
+  "https://github.com/KazzeMaru/auto-research-report-website",
+  "git@github.com:KazzeMaru/auto-research-report-website.git",
   "https://github.com/intellistream/auto-research-report-website.git",
   "https://github.com/intellistream/auto-research-report-website",
   "git@github.com:intellistream/auto-research-report-website.git",

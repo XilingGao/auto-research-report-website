@@ -409,6 +409,25 @@ test("stable serialization is independent of object insertion order and matches 
   assert.equal(canonicalStringify({ b: { d: 4, c: 3 }, a: 1 }), canonicalStringify({ a: 1, b: { c: 3, d: 4 } }));
 });
 
+test("wrapped problem analysis keeps its own topic links and explicit PR pointers", async t => {
+  const source = { ...descriptor("problem_analysis"), topicId: "pipeline-reordering" };
+  const fx = await fixture(t, [source]);
+  await put(fx.directory, source.path, { provenance: { note: "prototype" }, problems: [{
+    id: "microbatch", title: "微批重叠", gap: { researchOpportunity: "待验证" },
+    papers: [{ title: "paper", url: url(999) }],
+    prs: [{ id: "pr-example-44", prId: id(44), repository: "example/engine", number: 44,
+      url: url(44), title: "overlap", optimization: "preserve dependency", evidenceRefs: [{ sourceUrl: url(888) }] }],
+  }] });
+  const built = await fx.build();
+  const work = built.works.works.find(row => row.workId === id(44));
+  assert.ok(work);
+  const observation = work.observations[0];
+  assert.equal(observation.topicId, "pipeline-reordering");
+  assert.equal(observation.jsonPointer, "/problems/0/prs/0");
+  assert.equal(observation.href, "/topics/pipeline-reordering?view=analysis&problem=microbatch&card=pr-example-44");
+  assert.ok(!built.works.works.some(row => [id(888), id(999)].includes(row.workId)));
+});
+
 test("real current site corpus retains the known PR sources and prerequisite without asserting frozen totals", async () => {
   const built = await buildCommunityCorpus({ root, generatedAt: clock });
   for (const range of ["1-2", "3-4", "5-6"]) assert.ok(built.diagnostics.runtimeImportGraph.staticJson.includes("src/pages/aclgraph-data/problems-" + range + ".json"));
@@ -422,12 +441,33 @@ test("real current site corpus retains the known PR sources and prerequisite wit
   assert.equal(counts.totalUniquePRs, built.works.works.length);
   assert.equal(counts.totalObservations, built.works.works.reduce((sum, work) => sum + work.observations.length, 0));
   const works = new Map(built.works.works.map(work => [work.workId, work]));
+  const slo = works.get("github:vllm-project/vllm-ascend#20242");
+  assert.ok(slo?.observations.some(row => row.role === "topic" && row.topicId === "slo-inference-execution"
+    && row.href === "/topics/slo-inference-execution?view=analysis&problem=graph-padding&card=pr-20242"));
+  for (const number of [54136, 55809, 70837, 63096]) {
+    const work = works.get("github:vllm-project/vllm#" + number);
+    assert.ok(work.observations.some(row => row.topicId === "inference-diagnosis"
+      && row.href.includes("/topics/inference-diagnosis?view=analysis")
+      && row.href.includes("card=pr-" + number)));
+  }
+  for (const identity of ["github:vllm-project/vllm#66027", "github:vllm-project/vllm-ascend#22983", "github:vllm-project/vllm-ascend#23597", "github:sgl-project/sglang#47574"]) {
+    const observations = works.get(identity)?.observations.filter(row => row.topicId === "distributed-parallel-optimization");
+    assert.equal(observations?.length, 1, "one assembled topic observation for " + identity);
+    assert.match(observations[0].href, /^\/topics\/distributed-parallel-optimization\?view=analysis&problem=.+&card=.+/);
+    assert.equal(observations[0].sourceFile, "src/pages/distributed-parallel-data/problems.json");
+  }
+  assert.ok(built.diagnostics.runtimeImportGraph.staticJson.includes("src/pages/distributed-parallel-data/problems.json"));
+  for (const name of ["questions", "papers", "prs"]) {
+    assert.ok(!built.manifest.inputs.some(input => input.path === `src/pages/distributed-parallel-data/${name}.json`));
+  }
   const dependency = works.get("github:vllm-project/vllm#65102");
   const source = dependency.observations.find(row => row.day === "2026-11-02" && row.entryNumber === "V17" && row.role === "daily_reference");
   assert.equal(source.mainWorkId, "github:vllm-project/vllm#65103");
   assert.equal(source.referenceKind, "prerequisite");
   assert.ok(!dependency.observations.some(row => row.role === "daily_main"));
   const publishedTopics = new Set(JSON.parse(await readFile(path.join(root, "public/word-reports/topics.json"), "utf8")).topics.map(topic => topic.id));
+  assert.ok(built.diagnostics.runtimeImportGraph.staticJson.includes("src/pages/pipeline-reordering-data.json"));
+  publishedTopics.add("pipeline-reordering"); // Static topic is routed directly by TopicPages.
   for (const work of built.works.works) for (const observation of work.observations)
     if (observation.role === "topic") assert.ok(publishedTopics.has(observation.topicId), observation.href);
   for (const range of ["1-2", "3-4", "5-6"])

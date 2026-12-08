@@ -86,7 +86,7 @@ describe("badges and safe analysis helpers", () => {
       portable_framework: { label: "框架通用·可迁移", tone: "blue" }, cuda_specific_needs_port: { label: "CUDA 绑定·需移植", tone: "orange" },
       unverified: { label: "待验证", tone: "gray" },
     });
-    expect(READ_DEPTH_BADGES).toEqual({ fulltext: { label: "全文精读", tone: "green" }, abstract_only: { label: "基于摘要", tone: "gray" } });
+    expect(READ_DEPTH_BADGES).toEqual({ fulltext: { label: "全文精读", tone: "green" }, sections: { label: "正文重点核读", tone: "blue" }, abstract_only: { label: "基于摘要", tone: "gray" } });
   });
 
   it.each<[AclGraphVenueTier, string, string, string]>([
@@ -259,7 +259,7 @@ describe("analysis summaries and deep-linked modal content", () => {
         expect(html).not.toContain(escaped(card.evidenceRefs[0].quoteExcerpt));
       }
     }
-    for (const heading of ["背景（痛点与场景）", "现有工作局限", "研究机会（Research Gap）"]) expect(html.split(`<h3>${heading}</h3>`)).toHaveLength(7);
+    for (const heading of ["背景（痛点与场景）", "现有工作局限", "研究机会（Research Gap）"]) expect(html.split(`>${heading}</h3>`)).toHaveLength(7);
     for (const label of ["全文精读", "CCF-A · OSDI", "arXiv 预印本", "主干已合入", "原生支持"]) expect(html).toContain(label);
     for (const modalOnly of ["role=\"dialog\"", "Key Idea", "Design 1", "Ascend 适用性依据", fixtureProblems[0].prs[0].problem]) expect(html).not.toContain(modalOnly);
   });
@@ -269,7 +269,7 @@ describe("analysis summaries and deep-linked modal content", () => {
     const html = render("?view=analysis&problem=p1&card=" + card.id);
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
-    for (const text of ["1. 研究问题", "场景", "已有 Gap", "影响", "2. 优化方法", "Key Idea", "Design 1", "解决挑战：", "3. 效果与边界", "性能结果", "实验条件", "适用限制", "vLLM / Ascend 适用性", "证据出处", "问题 01 · 第 1 / 8 张",
+    for (const text of ["1. 研究问题", "场景", "已有 Gap", "影响", "2. 优化方法", "Key Idea", "Design 1", "解决挑战：", "3. 效果与边界", "性能结果", "实验条件", "适用限制", "工程适用性", "证据出处", "问题 01 · 第 1 / 8 张",
       card.method.keyIdea, ...Object.values(card.problem), ...Object.values(card.effectsAndLimits), card.evidenceRefs[0].quoteExcerpt,
       ...card.method.designPoints.flatMap(point => Object.values(point))]) expect(html).toContain(escaped(text));
     expect(html).toContain('href="' + card.evidenceRefs[0].sourceUrl + '"');

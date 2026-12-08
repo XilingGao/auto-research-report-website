@@ -139,6 +139,9 @@ class RequestBoundary:
         agent_turn = scope["method"] == "POST" and bool(
             re.fullmatch(r"/api/agent/sessions/[^/]+/turns", canonical_path or "")
         )
+        agent_memory_patch = scope["method"] == "PATCH" and bool(
+            re.fullmatch(r"/api/agent/memories/[^/]+", canonical_path or "")
+        )
         agent_events = scope["method"] == "GET" and bool(
             re.fullmatch(r"/api/agent/turns/[^/]+/events", canonical_path or "")
         )
@@ -146,8 +149,20 @@ class RequestBoundary:
         max_seconds = 5 if local_auth else MAX_BODY_SECONDS
         if notes_batch:
             max_bytes, max_seconds = 1024 * 1024, 30
+        elif scope["method"] == "POST" and canonical_path == "/api/feedback/v1/items":
+            max_bytes, max_seconds = 320 * 1024, 15
+        elif (
+            scope["method"] == "PATCH"
+            and re.fullmatch(r"/api/feedback/v1/items/[^/]+", canonical_path or "")
+        ) or (
+            scope["method"] == "POST"
+            and re.fullmatch(r"/api/feedback/v1/review/items/[^/]+/decisions", canonical_path or "")
+        ):
+            max_bytes, max_seconds = 128 * 1024, 15
         elif notes_items or agent_turn:
             max_bytes, max_seconds = 128 * 1024, 15
+        elif agent_memory_patch:
+            max_bytes, max_seconds = 64 * 1024, 15
 
         async def safe_send(message):
             nonlocal started

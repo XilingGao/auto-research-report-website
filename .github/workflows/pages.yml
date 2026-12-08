@@ -31,13 +31,17 @@ env:
   VITE_BASE_PATH: /${{ github.event.repository.name }}/
   # Public Pages only links to the fixed private workbench.
   VITE_WORKBENCH_MODE: public
+  # This development fork previews selection by default; repository variables can override it.
+  # Never enables private sessions or APIs. Other repositories retain the public default.
+  VITE_PUBLIC_SELECTION_PREVIEW: ${{ vars.VITE_PUBLIC_SELECTION_PREVIEW || (github.repository == 'KazzeMaru/auto-research-report-website' && 'true' || 'false') }}
   VITE_WORKBENCH_ORIGIN: ${{ vars.VITE_WORKBENCH_ORIGIN }}
   VITE_CHAT_API_URL: ${{ vars.VITE_CHAT_API_URL }}
 
 jobs:
   backend:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Full backend regressions plus isolated packaging now approach 15 minutes.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -51,7 +55,8 @@ jobs:
       - name: Verify website backend without SAGE or upstream package
         run: |
           "$RUNNER_TEMP/backend-venv/bin/python" -I -c "import importlib.util; assert importlib.util.find_spec('sage_vllm_daily') is None; assert importlib.util.find_spec('sage') is None"
-          "$RUNNER_TEMP/backend-venv/bin/python" -m pytest -c server/pyproject.toml server/tests --ignore=server/tests/test_site_engine_integration.py
+          # Bound concurrency and keep module fixtures together; worker crashes fail the job.
+          "$RUNNER_TEMP/backend-venv/bin/python" -m pytest -c server/pyproject.toml server/tests --ignore=server/tests/test_site_engine_integration.py -n 2 --dist=loadfile --max-worker-restart=0 -W error::ResourceWarning --durations=20
           "$RUNNER_TEMP/backend-venv/bin/ruff" check server/src server/tests
           "$RUNNER_TEMP/backend-venv/bin/ruff" format --check server/src server/tests
 
@@ -94,7 +99,7 @@ jobs:
   build:
     needs: backend
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     outputs:
       publish_report: ${{ steps.request.outputs.publish_report }}
       has_report_changes: ${{ steps.snapshot.outputs.has_changes }}
@@ -202,8 +207,31 @@ jobs:
           node-version: "22"
           cache: npm
       - run: python3 -m unittest discover -s scripts
+      - name: Install website backend for full-stack workbench E2E tests
+        run: |
+          python3 -c "import sys; assert sys.version_info >= (3, 11)"
+          python3 -m venv "$RUNNER_TEMP/backend-venv"
+          "$RUNNER_TEMP/backend-venv/bin/python" -m pip install -e 'server[dev]'
+          "$RUNNER_TEMP/backend-venv/bin/python" -m pip check
       - run: npm ci
-      - run: npm test
+      - env:
+          RESEARCH_WORKBENCH_PYTHON: ${{ runner.temp }}/backend-venv/bin/python
+        run: npm test
+      - name: Set up a browser for public reader publication
+        run: |
+          if command -v google-chrome >/dev/null; then
+            echo "FEEDBACK_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          else
+            npx playwright-core install --with-deps chromium
+          fi
+      - name: Verify new topics, revisions and historical feedback links
+        run: npm run test:feedback-publication
+      - name: Archive updated reader views for a reviewed report import
+        if: steps.request.outputs.publish_report == 'true'
+        run: |
+          if ! node scripts/check-public-pages.mjs; then
+            npm run prepare:feedback
+          fi
       - run: npm run build
 
       - name: Verify the private workbench build and receipt
@@ -236,11 +264,11 @@ jobs:
         id: snapshot
         if: steps.request.outputs.publish_report == 'true'
         run: |
-          git add -- public/word-reports
+          git add -- public/word-reports public/feedback-pages public/analysis-text src/pages/analysis-text-versions.ts
           if git diff --cached --quiet; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           else
-            git diff --cached --binary -- public/word-reports > "$RUNNER_TEMP/site-report.patch"
+            git diff --cached --binary -- public/word-reports public/feedback-pages public/analysis-text src/pages/analysis-text-versions.ts > "$RUNNER_TEMP/site-report.patch"
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Upload the verified report update

@@ -1,5 +1,7 @@
 # 社区研报网站
 
+本仓库用于 WMASTER123 的公开内容反馈开发，起点为 KazzeMaru 网站代码。查看[反馈开发计划与进展](docs/contracts/content-feedback/PLAN.md)和[接口与联调说明](docs/contracts/content-feedback/README.md)。
+
 主站：[社区研报与研究工作台](https://workbench.sage.org.ai/)。最新日报、技术专题和研究查询请使用此入口。
 
 [GitHub Pages 公开档案镜像](https://lab.sage.org.ai/auto-research-report-website/)继续保留，用于公开内容浏览。
@@ -37,6 +39,12 @@ npm run dev
 
 ## 页面
 
+### 负载分析
+
+主导航的「负载分析」打开同站的 `workloads/index.html`。原站的诊断概览、关系图、类内分析和分布视图源码在 `workloads/`，与研报门户一起执行 `npm run build`，产物位于同一个 `dist/`。本地用 `npm run dev` 即可浏览，两页共用站点端口。
+
+展示数据来自 [负载与 MOD 证据仓](https://github.com/intellistream/llm-workload-mod-evidence/tree/aba5b7de8c2056dd9b42c275cb22cbc3f2d8f095)。`public/workload-data/catalog.json` 记录已导入的批次、版本与结果摘要。需要更新数据时，运行 `python scripts/import-workload-bundles.py <原仓检出目录>`；常规构建直接使用仓内数据。原站源端接入、任务派发和私有日志读取依赖采集端，本页只提供已导入观测的浏览与下载。
+
 ### 研究查询
 
 公开站的“研究查询”进入固定 HTTPS 工作台；工作台在同一个网站后端提供页面、
@@ -55,6 +63,28 @@ Personal Agent 的私人对话与记忆不在此监督范围内。旧匿名任�
 主站 origin `https://workbench.sage.org.ai`。内部引擎 origin、服务器凭据、OAuth 和模型配置只留在私有服务配置，
 不放入 VITE 或公开构建。网站后端使用受认证的持久内部协议调用研究引擎；浏览器不直连引擎，
 不通过临时隧道发现、跨域代理或旧匿名接口回退。
+
+### 公开选文预览
+
+`VITE_PUBLIC_SELECTION_PREVIEW=true` 可在 `VITE_WORKBENCH_MODE=public` 下独立开启选文界面，无需部署后端。
+支持已接入的日报正文和固定版本专题报告：选取同一段内的文字、展示选文、复制固定版本定位链接、重新打开链接回放选区。
+保留右侧面板、窄屏入口和淡入淡出效果；核验按钮禁用并提示预览状态，不开启登录会话、后台核验或私域保存。
+研究查询的私人报告及尚未接入的专题导引不在该开关覆盖范围内。真正的工作台仍使用 `VITE_WORKBENCH_MODE=enabled`，其核验流程不受预览开关影响。
+
+GitHub Pages：开发 fork `KazzeMaru/auto-research-report-website` 默认开启选文预览，合并到 `main` 后自动构建部署。
+组员直接访问 `https://kazzemaru.github.io/auto-research-report-website/#/reports/latest`，无需下载代码、安装依赖或运行本地服务。
+其他仓库默认关闭；可在 **Settings → Secrets and variables → Actions → Variables** 新增 Repository variable：
+名称 `VITE_PUBLIC_SELECTION_PREVIEW`，值 `true`，然后运行 **Actions → Website → Run workflow → main**。
+工作流保持 `VITE_WORKBENCH_MODE: public`。显式设置变量为 `false` 后重新构建可关闭预览，包括上述开发 fork。
+这是构建时开关，修改变量后必须重新构建，不能只刷新旧页面或仅重试旧部署步骤。
+
+本地 PowerShell：
+
+```powershell
+$env:VITE_WORKBENCH_MODE = 'public'
+$env:VITE_PUBLIC_SELECTION_PREVIEW = 'true'
+npm run dev
+```
 
 ### 贡献者
 
@@ -223,6 +253,15 @@ npm run build
 失败可在修复原因后用相同参数重新运行。首次公开发布验收通过后，再启用上游每日生成调度。
 
 ## 技术专题
+
+### 流水线优化专题
+
+专题原名“流水线重排”，现统一展示为“流水线优化”；继续使用原路径，保留既有问题和卡片深链接。新增 StreamEP（SOSP 2026）完整解读，围绕局部通信拖尾经整批同步扩大为等待的问题，说明异步推进、自然聚批和实现条件。
+
+新增 /#/topics/pipeline-reordering 导引及 ?view=analysis 专题剖析，沿用 ACL Graph 的问题卡片、搜索、来源详情与深链接。导引采用连续版本：三种流水的范围说明、完整执行链、阶段交接、主机协同、算子间流水、整体组合及材料入口；六个章节同页保留。固定 A/B 两个微批与 S1/S2 两个模型阶段，阶段图区分 P2P 交接，算子图采用 C1→K→C2；时间为教学单位，不是实测。
+
+剖析按用户选定的原③、②、④、⑥排列，重新编号为 1–4：并发争用、串行等待、跨设备交接、交错执行中的缓冲复用。主剖析包含四个问题、五篇论文和七条工程 PR，不再按三个执行范围分组。原①、⑤保留为导引工程案例，可继续打开原有详情，不计入本轮剖析统计；另有四份相邻边界参考。每题使用“背景与场景—现有工作与进展—研究机会”、关键判断和标准摘要卡片。问题与卡片身份、正文和来源保留，旧分类、问题及卡片地址继续兼容。冻结材料位于 src/pages/pipeline-reordering-data.json，展示选择和链接解析由 pipeline-reordering.ts 维护；来源边界见 topics/pipeline-reordering/README.md。
+
 
 导航「技术专题」读取 `public/word-reports/topics.json`。ACL Graph 技术专题提供导引（默认入口）、综述（`?view=paper`，含同版 PDF、HTML、LaTeX、BibTeX、Markdown 与源码 ZIP）和动态报告（`?view=report`）。动态报告可展开 PR 趋势、可筛选的 PR 索引、具体分析和版本记录。旧 `?view=evidence` 链接转到动态报告的 PR 与趋势，旧取材附录链接继续定位到 PR 索引。推测解码提供 PR 索引、筛选与日报回溯入口。
 

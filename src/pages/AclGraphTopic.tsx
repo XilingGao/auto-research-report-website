@@ -74,6 +74,6 @@ export default function AclGraphTopic() {
     current: section === id ? "page" : undefined,
   }))}>
     {section === "guide" && <AclGraphGuide />}
-    {section === "analysis" && <AclGraphAnalysis />}
+    {section === "analysis" && <AclGraphAnalysis topic="aclgraph" />}
   </TopicDetailLayout>;
 }

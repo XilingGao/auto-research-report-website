@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from ..agent_storage.user_kb_store import SourceArchivedError, SourceDeletedError, _source_ancestors
+from ..retrieval.tree_builder import build_search_text
 from .hmac_auth import read_bounded_body, reject_duplicate_headers, require_json
 from .service import query_integer, query_parameters
 from .validation import (
@@ -14,6 +15,7 @@ from .validation import (
     RESPONSE_HEADERS,
     NotesError,
     fields,
+    integer,
     iso_time,
     parse_strict_json_bytes,
     require,
@@ -35,8 +37,8 @@ class MemoriesService:
         return row
 
     @staticmethod
-    def _payload(row):
-        return {
+    def _payload(row, db):
+        payload = {
             "memoryId": row["memory_id"],
             "sessionId": row["session_id"],
             "body": row["body"] if row["state"] != "retracted" else "",
@@ -51,8 +53,62 @@ class MemoriesService:
             "updatedAt": iso_time(row["updated_at"]),
             "deletedAt": iso_time(row["deleted_at"]) if row["deleted_at"] is not None else None,
         }
+        if row["state"] != "retracted" and row["deleted_at"] is None:
+            policy = db.execute(
+                "SELECT * FROM agent_memory_meta WHERE memory_id=?", (row["memory_id"],)
+            ).fetchone()
+            if policy:
+                payload.update(
+                    kind=policy["kind"],
+                    scope=policy["scope"],
+                    studyId=policy["study_id"],
+                    evidenceStatus=policy["evidence_status"],
+                    manualLock=bool(policy["manual_lock"]),
+                )
+                payload["memoryType"] = (
+                    "conclusion" if policy["kind"] == "research_finding" else "preference"
+                )
+                if policy["evidence_status"] == "source_supported":
+                    manifest = json.loads(policy["evidence_manifest_json"])
+                    node = db.execute(
+                        "SELECT source_id FROM kb_nodes WHERE node_id=?", (manifest["node_id"],)
+                    ).fetchone()
+                    payload["evidenceSources"] = [
+                        dict(
+                            reportId=source["source_id"],
+                            reportVersion=source["source_version"],
+                            studyId=source["study_id"],
+                            nodeId=manifest["node_id"],
+                            readableUntil=iso_time(source["readable_until"]),
+                        )
+                        for source in manifest["sources"]
+                        if node and source["source_key"] == node[0]
+                    ]
+            session = db.execute(
+                "SELECT title,study_id FROM agent_sessions WHERE session_id=? AND deleted_at IS NULL",
+                (row["session_id"],),
+            ).fetchone()
+            if session:
+                payload["sourceSessionTitle"] = session["title"]
+            meta = db.execute(
+                "SELECT cursor FROM note_sync_cursors WHERE source_app=?",
+                ("@memory-v1:meta:" + row["memory_id"],),
+            ).fetchone()
+            if meta:
+                payload["memoryType"] = json.loads(meta[0])["memoryType"]
+        return payload
+
+    @staticmethod
+    def _prune_retracted_memory_meta(db):
+        db.execute(
+            "DELETE FROM note_sync_cursors WHERE source_app LIKE '@memory-v1:meta:%' AND NOT EXISTS (SELECT 1 FROM agent_memories m WHERE source_app='@memory-v1:meta:'||m.memory_id AND m.state!='retracted' AND m.deleted_at IS NULL)"
+        )
 
     def _readable(self, db, owner, memory):
+        from ..agent_storage.memory_records import meta_readable
+
+        if not meta_readable(db, memory["memory_id"], management=True):
+            return False
         tomb = db.execute(
             "SELECT 1 FROM kb_tombstones WHERE source_type='memory' AND source_id=? AND permanently_blocked=1",
             (memory["memory_id"],),
@@ -71,6 +127,14 @@ class MemoriesService:
                     report = self.notes.report_state(owner, source["source_id"], db)
                     if report["deleted"] or report["archived"]:
                         return False
+                    indexed = db.execute(
+                        "SELECT source_version,study_id FROM kb_sources WHERE source_key=?", (key,)
+                    ).fetchone()
+                    if (
+                        str(report["report_version"]) != indexed[0]
+                        or report["study_id"] != indexed[1]
+                    ):
+                        return False
             return True
         except (SourceArchivedError, SourceDeletedError):
             return False
@@ -79,12 +143,37 @@ class MemoriesService:
                 return False
             raise
 
+    def get_memory(self, member, memory_id):
+        """Reauthorize provenance immediately before opening the existing reader."""
+        owner = member["user_id"]
+        self.notes.current_member(member)
+        with self.kb.transaction(owner) as db:
+            row = self._memory(db, memory_id)
+            session = db.execute(
+                "SELECT deleted_at FROM agent_sessions WHERE session_id=?", (row["session_id"],)
+            ).fetchone()
+            if (
+                row["state"] != "committed"
+                or row["deleted_at"] is not None
+                or not session
+                or session[0] is not None
+                or not self._readable(db, owner, row)
+            ):
+                raise NotesError(404, "not_found")
+            result = self._payload(row, db)
+            self.notes.current_member(member)
+            return result
+
     def list_memories(self, member, params):
         owner = member["user_id"]
         self.notes.current_member(member)
         status = params.get("status")
         require(status in (None, "proposed", "committed", "confirmed", "retracted"))
         state = "committed" if status == "confirmed" else status
+        query = params.get("q", "")
+        require(isinstance(query, str) and len(query) <= 200)
+        kind = params.get("kind")
+        require(kind in (None, "preference", "research_finding"))
         require(not ("study_id" in params and "project_id" in params))
         study = params.get("study_id", params.get("project_id"))
         if study is not None:
@@ -92,7 +181,9 @@ class MemoriesService:
             self.notes.check_project(owner, study)
         limit = query_integer(params.get("limit"), 50)
         offset = query_integer(params.get("offset"), 0, minimum=0, maximum=1_000_000)
-        with self.kb.connection(owner) as db:
+        with self.kb.transaction(owner) as db:
+            self.notes.current_member(member)
+            self._prune_retracted_memory_meta(db)
             rows = db.execute(
                 "SELECT m.* FROM agent_memories m JOIN agent_sessions s ON s.session_id=m.session_id WHERE s.deleted_at IS NULL AND (? IS NULL OR s.study_id=?) AND ((? IS NULL AND m.state!='retracted' AND m.deleted_at IS NULL) OR m.state=?) ORDER BY m.created_at,m.memory_id",
                 (study, study, state, state),
@@ -101,10 +192,32 @@ class MemoriesService:
             for row in rows:
                 if row["state"] != "retracted" and not self._readable(db, owner, row):
                     continue
+                payload = self._payload(row, db)
+                session = db.execute(
+                    "SELECT study_id FROM agent_sessions WHERE session_id=?", (row["session_id"],)
+                ).fetchone()
+                if session and session[0]:
+                    with self.notes.control.connection() as control:
+                        project = control.execute(
+                            "SELECT name FROM wb_research_studies WHERE id=? AND owner_user_id=?",
+                            (session[0], owner),
+                        ).fetchone()
+                    if project:
+                        payload["sourceStudyTitle"] = project[0]
+                if query.casefold() not in row["body"].casefold():
+                    continue
+                if kind and (
+                    (
+                        payload.get("kind") == "research_finding"
+                        or payload.get("memoryType") == "conclusion"
+                    )
+                    != (kind == "research_finding")
+                ):
+                    continue
                 if skipped < offset:
                     skipped += 1
                     continue
-                items.append(self._payload(row))
+                items.append(payload)
                 if len(items) > limit:
                     break
             self.notes.current_member(member)
@@ -115,75 +228,35 @@ class MemoriesService:
             "hasMore": len(items) > limit,
         }
 
-    def _erase_memory(self, db, owner, memory_id):
-        # Resolve the entire provenance closure before removing any edge. Both
-        # source keys and external source identities may name the same source.
-        identities = {memory_id, "memory:" + memory_id}
-        memories = {memory_id}
-        sources = db.execute("SELECT * FROM kb_sources").fetchall()
-        refs = db.execute("SELECT * FROM agent_source_refs").fetchall()
-        while True:
-            previous = (len(identities), len(memories))
-            for source in sources:
-                if source["source_key"] in identities or source["source_id"] in identities:
-                    identities.update((source["source_key"], source["source_id"]))
-            for ref in refs:
-                if ref["source_id"] not in identities:
-                    continue
-                if ref["target_type"] == "source":
-                    identities.add(ref["target_id"])
-                elif ref["target_type"] == "memory":
-                    memories.add(ref["target_id"])
-                    identities.update((ref["target_id"], "memory:" + ref["target_id"]))
-            if previous == (len(identities), len(memories)):
-                break
-        nodes = {
-            row["node_id"]
-            for row in db.execute("SELECT node_id,source_id,memory_id FROM kb_nodes")
-            if row["source_id"] in identities or row["memory_id"] in memories
-        }
-        nodes.update(
-            ref["target_id"]
-            for ref in refs
-            if ref["source_id"] in identities and ref["target_type"] == "node"
+    def _erase_memory(self, db, owner, memory_id, *, member=None, suppress=True):
+        from ..agent_storage.memory_records import erase_memory, suppress_memory
+
+        if member is not None:
+            self.notes.current_member(member)
+        if suppress:
+            from .service import _revocation_log
+
+            if self.notes.revocation_recorder is None:
+                _revocation_log()  # Validate the complete installed denial API first.
+            suppress_memory(
+                self.kb,
+                db,
+                owner,
+                memory_id,
+                self.notes.clock(),
+                recorder=self.notes.record_bypass_revocation,
+                revocation_dir=self.kb.revocation_dir
+                or getattr(self.notes.auth_config, "revocation_dir", None),
+            )
+        erase_memory(
+            self.kb,
+            db,
+            owner,
+            memory_id,
+            now=self.notes.clock(),
+            record=self.notes.record_bypass_revocation,
+            note_changed=self.notes._record,
         )
-        now = self.notes.clock()
-        for identity in memories:
-            self.kb._undo_memory(db, identity, now)
-        self.kb._delete_nodes(db, nodes)
-        # Notes can also reference derived sources; preserve their wire tombstone
-        # before removing the row holding its foreign key to the erased source.
-        for note in db.execute("SELECT * FROM highlight_notes").fetchall():
-            if note["source_id"] in identities:
-                self.kb.delete_highlight_note(
-                    owner, note["note_id"], version=note["version"] + 1, now=now
-                )
-                self.notes._record(db, note["source_app"], note["external_note_id"])
-                db.execute("DELETE FROM highlight_notes WHERE note_id=?", (note["note_id"],))
-        for source in sources:
-            if source["source_key"] not in identities:
-                continue
-            tombstone_ids = {source["source_id"]}
-            if source["source_type"] != "memory":
-                tombstone_ids.add(source["source_key"])
-            for identity in tombstone_ids:
-                db.execute(
-                    "INSERT INTO kb_tombstones VALUES(?,?,1,1,?) ON CONFLICT(source_type,source_id) DO UPDATE SET permanently_blocked=1",
-                    (source["source_type"], identity, now),
-                )
-        for identity in identities:
-            db.execute(
-                "DELETE FROM agent_source_refs WHERE source_id=? OR (target_type='source' AND target_id=?)",
-                (identity, identity),
-            )
-        for identity in identities:
-            db.execute("DELETE FROM kb_sources WHERE source_key=?", (identity,))
-            db.execute(
-                "UPDATE kb_ingest_outbox SET state='cancelled',error_code='source_deleted' WHERE source_id=? AND state IN ('pending','running')",
-                (identity,),
-            )
-        self.kb._bump(db, generation=True)
-        db.execute("INSERT INTO kb_nodes_fts(kb_nodes_fts) VALUES('rebuild')")
 
     def transition(self, member, memory_id, action):
         owner = member["user_id"]
@@ -191,6 +264,10 @@ class MemoriesService:
         with self.kb.transaction(owner) as db:
             row = self._memory(db, memory_id)
             self.notes.current_member(member, writing=action == "confirm")
+            if action in {"delete", "undo"} and (
+                row["state"] == "retracted" or row["deleted_at"] is not None
+            ):
+                return self._payload(row, db)
             if action in {"confirm", "reject"}:
                 if row["state"] != "proposed" or row["deleted_at"] is not None:
                     raise NotesError(409, "state_conflict")
@@ -210,11 +287,109 @@ class MemoriesService:
                 else:
                     # agent_memories CHECK permits proposed/committed/retracted.
                     # Rejection uses the same permanent erasure as owner undo.
-                    self._erase_memory(db, owner, memory_id)
+                    self._erase_memory(db, owner, memory_id, member=member)
             else:
-                self._erase_memory(db, owner, memory_id)
+                self._erase_memory(db, owner, memory_id, member=member)
+            self._prune_retracted_memory_meta(db)
             self.notes.current_member(member, writing=action == "confirm")
-            return self._payload(self._memory(db, memory_id))
+            return self._payload(self._memory(db, memory_id), db)
+
+    def patch_memory(self, member, memory_id, body):
+        fields(body, ("body", "version", "confirm", "memoryType"), ("body", "version"))
+        original = string(body["body"])
+        text = original.strip()
+        require(bool(text) and len(original.encode("utf-8")) <= 40_000)
+        expected = integer(body["version"])
+        if "confirm" in body:
+            require(type(body["confirm"]) is bool)
+        if "memoryType" in body:
+            require(body["memoryType"] in ("conclusion", "preference", "hypothesis"))
+        owner = member["user_id"]
+        self.notes.current_member(member)
+        with self.notes.control.transaction():
+            with self.kb.transaction(owner) as db:
+                row = self._memory(db, memory_id)
+                self.notes.current_member(member, writing=True)
+                if row["state"] == "retracted" or row["deleted_at"] is not None:
+                    raise NotesError(409, "state_conflict")
+                if row["version"] != expected:
+                    raise NotesError(409, "version_conflict")
+                session = db.execute(
+                    "SELECT deleted_at,archived_at FROM agent_sessions WHERE session_id=?",
+                    (row["session_id"],),
+                ).fetchone()
+                if session is None or session["deleted_at"] is not None:
+                    raise NotesError(404, "not_found")
+                if session["archived_at"] is not None or not self._readable(db, owner, row):
+                    raise NotesError(409, "state_conflict")
+                now = self.notes.clock()
+                policy = db.execute(
+                    "SELECT * FROM agent_memory_meta WHERE memory_id=?", (memory_id,)
+                ).fetchone()
+                if policy:
+                    from ..agent_runtime.memory_policy import safe_text
+                    from ..agent_storage.memory_records import replace_manual
+
+                    require(safe_text(text))
+                    identity = replace_manual(
+                        self.kb,
+                        db,
+                        owner,
+                        row,
+                        policy,
+                        text,
+                        now,
+                        erase=lambda: self._erase_memory(
+                            db, owner, memory_id, member=member, suppress=False
+                        ),
+                    )
+                    return self._payload(self._memory(db, identity), db)
+                changed = db.execute(
+                    "UPDATE agent_memories SET body=?,version=version+1,updated_at=? WHERE memory_id=? AND version=?",
+                    (text, now, memory_id, expected),
+                ).rowcount
+                if changed != 1:
+                    raise NotesError(409, "version_conflict")
+                if "memoryType" in body:
+                    db.execute(
+                        "INSERT INTO note_sync_cursors VALUES(?,?,?) ON CONFLICT(source_app) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at",
+                        (
+                            "@memory-v1:meta:" + memory_id,
+                            json.dumps({"memoryType": body["memoryType"]}, separators=(",", ":")),
+                            now,
+                        ),
+                    )
+                if body.get("confirm") is True and row["state"] == "proposed":
+                    try:
+                        self.kb._commit_memory(db, self._memory(db, memory_id), now, None)
+                    except (ValueError, SourceDeletedError, SourceArchivedError):
+                        raise NotesError(409, "state_conflict") from None
+                updated = self._memory(db, memory_id)
+                if updated["state"] == "committed":
+                    for node in db.execute(
+                        "SELECT node_id,title FROM kb_nodes WHERE memory_id=? OR node_id=?",
+                        (memory_id, "memory:" + memory_id),
+                    ).fetchall():
+                        db.execute(
+                            "UPDATE kb_nodes SET body=?,search_text=?,updated_at=? WHERE node_id=?",
+                            (
+                                text,
+                                build_search_text(node["title"] + "\n" + text),
+                                now,
+                                node["node_id"],
+                            ),
+                        )
+                    db.execute(
+                        "UPDATE kb_sources SET source_version=?,updated_at=? WHERE source_type='memory' AND source_id=?",
+                        (str(updated["version"]), now, memory_id),
+                    )
+                    self.kb._bump(db, generation=True)
+                    db.execute("INSERT INTO kb_nodes_fts(kb_nodes_fts) VALUES('rebuild')")
+                else:
+                    self.kb._bump(db)
+                self._prune_retracted_memory_meta(db)
+                self.notes.current_member(member, writing=True)
+                return self._payload(updated, db)
 
     def memory_mode(self, member, session_id, body):
         fields(body, ("memoryMode", "consentVersion", "memory_mode", "consent_version"))
@@ -240,6 +415,7 @@ class MemoriesService:
             if row["archived_at"] is not None:
                 raise NotesError(409, "state_conflict")
             self.kb.set_session_memory_mode(owner, session_id, mode, consent_version=consent)
+            self._prune_retracted_memory_meta(db)
             self.notes.current_member(member, writing=mode == "auto_commit_with_undo")
         return {
             "sessionId": session_id,
@@ -263,9 +439,17 @@ def add_memories_routes(router, notes_service):
     @router.get("/api/agent/memories")
     async def list_memories(request: Request):
         member, params, _ = await prepare(
-            request, ("status", "study_id", "project_id", "limit", "offset")
+            request, ("status", "study_id", "project_id", "limit", "offset", "q", "kind")
         )
         result = await run_in_threadpool(memories.list_memories, member, params)
+        return JSONResponse(result, headers=RESPONSE_HEADERS)
+
+    @router.get("/api/agent/memories/{memory_id}")
+    async def get_memory(request: Request):
+        member, _, _ = await prepare(request)
+        result = await run_in_threadpool(
+            memories.get_memory, member, request.path_params["memory_id"]
+        )
         return JSONResponse(result, headers=RESPONSE_HEADERS)
 
     async def transition(request: Request):
@@ -285,6 +469,18 @@ def add_memories_routes(router, notes_service):
     router.add_api_route(
         "/api/agent/memories/{memory_id}", transition, methods=["DELETE"], name="memory_delete"
     )
+
+    @router.patch("/api/agent/memories/{memory_id}")
+    async def patch_memory(request: Request):
+        member, _, raw = await prepare(request, body=True)
+        require_json(request)
+        result = await run_in_threadpool(
+            memories.patch_memory,
+            member,
+            request.path_params["memory_id"],
+            parse_strict_json_bytes(raw),
+        )
+        return JSONResponse(result, headers=RESPONSE_HEADERS)
 
     @router.patch("/api/agent/sessions/{session_id}/memory-mode")
     async def memory_mode(request: Request):

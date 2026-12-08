@@ -1041,6 +1041,58 @@ def test_csrf_and_origin_on_writes_and_sse(env, change):
             assert response.json()["detail"]["message"] == SAFE_ERROR_MESSAGES["forbidden"]
 
 
+@pytest.mark.parametrize("mode", ["cors", "same-origin"])
+def test_browser_same_origin_get_sse_without_origin_keeps_csrf_and_write_checks(env, mode):
+    row = reserve(env)
+    terminal(env, row)
+    app, _ = app_for(env)
+    values = headers(env)
+    values.pop("Origin")
+    values.update(
+        {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": mode, "Sec-Fetch-Dest": "empty"}
+    )
+    with OfflineClient(app, base_url=ORIGIN, headers=values) as client:
+        response = client.get(f"/api/agent/turns/{row['turn_id']}/events")
+        assert response.status_code == 200 and "turn.completed" in response.text
+        assert client.post("/api/agent/sessions", json={}).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "none"},
+        {"Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Mode": "no-cors"},
+        {"Sec-Fetch-Dest": "document"},
+        {"Origin": "null"},
+        {"Origin": "https://evil.example"},
+        {"X-CSRF-Token": "bad"},
+        {"X-CSRF-Token": None},
+        {"Sec-Fetch-Site": None},
+        {"Sec-Fetch-Mode": None},
+        {"Sec-Fetch-Dest": None},
+    ],
+)
+def test_browser_sse_metadata_never_replaces_token_or_accepts_cross_origin(env, patch):
+    row = reserve(env)
+    terminal(env, row)
+    app, _ = app_for(env)
+    values = headers(env)
+    values.pop("Origin")
+    values.update(
+        {"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}
+    )
+    for name, value in patch.items():
+        if value is None:
+            values.pop(name, None)
+        else:
+            values[name] = value
+    with OfflineClient(app, base_url=ORIGIN, headers=values) as client:
+        assert client.get(f"/api/agent/turns/{row['turn_id']}/events").status_code == 403
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -1175,7 +1227,7 @@ def test_explicit_cancel_http_idempotent_and_no_memory_commit(env):
             entered.set()
             await asyncio.Event().wait()
 
-        app, runtime = app_for(env, answer_generator=answer)
+        app, runtime = app_for(env, legacy_memory_proposals=True, answer_generator=answer)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers(env)
         ) as client:
@@ -1496,7 +1548,7 @@ def test_completion_indexes_session_but_respects_memory_consent(env, auto):
         async def answer(**_):
             return dict(text="grounded answer", memory_proposals=[memory])
 
-        app, runtime = app_for(env, answer_generator=answer)
+        app, runtime = app_for(env, legacy_memory_proposals=True, answer_generator=answer)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=ORIGIN, headers=headers(env)
         ) as client:
@@ -1552,7 +1604,7 @@ def test_consent_revoked_before_final_output_restores_confirm_first(env):
             env.kb.set_session_memory_mode(OWNER, context.session_id, "confirm_first")
             return dict(text="safe answer", memory_proposals=["pending memory"])
 
-        runtime = service(env, answer_generator=answer)
+        runtime = service(env, legacy_memory_proposals=True, answer_generator=answer)
         session = env.kb.create_session(OWNER)
         env.kb.set_session_memory_mode(
             OWNER, session, "auto_commit_with_undo", consent_version="v1"
@@ -1681,7 +1733,7 @@ def test_completed_private_transaction_recovers_settlement_without_reexecution(e
             calls.append(1)
             return dict(text="answer", memory_proposals=["consented memory"])
 
-        runtime = service(env, answer_generator=answer)
+        runtime = service(env, answer_generator=answer, legacy_memory_proposals=True)
         session = env.kb.create_session(OWNER)
         env.kb.set_session_memory_mode(
             OWNER, session, "auto_commit_with_undo", consent_version="v1"
@@ -1709,7 +1761,7 @@ def test_completed_private_transaction_recovers_settlement_without_reexecution(e
             assert db.execute("SELECT state FROM agent_memories").fetchone()[0] == "committed"
         assert env.ledger.turn(state.turn_id)["state"] == "running"
         monkeypatch.setattr(runtime.ledger, "settle_turn_if_reconciled", original)
-        recovered = service(env, answer_generator=answer)
+        recovered = service(env, answer_generator=answer, legacy_memory_proposals=True)
         restored = recovered.state(OWNER, state.turn_id)
         assert restored.terminal
         assert env.ledger.turn(state.turn_id)["state"] == "settled"
@@ -3239,7 +3291,11 @@ def test_node_refs_switches_apply_to_all_readers_and_citations(env, tool):
             if tool == "report_section_reader"
             else {"query": "disablednodeprivate"},
         )
-        assert "disablednodeprivate" not in json.dumps(output.data)
+        data = dict(output.data)
+        if tool == "note_lookup":
+            # Pagination echoes the caller's known filter, never a retrieved excerpt.
+            assert data.pop("lookup") == {"query": "disablednodeprivate", "limit": 20}
+        assert "disablednodeprivate" not in json.dumps(data)
         with pytest.raises(AgentRuntimeError):
             runtime.validate_citation(context.state, {"resourceId": node_id})
         await runtime.aclose()
@@ -3277,6 +3333,7 @@ def test_report_linked_memory_identity_privacy_and_mid_generation_revocation(
                 )
             return "revokedmemoryunique"
 
+        env.control.upsert_project_settings(OWNER, env.studies[OWNER], use_global_memory=False)
         runtime = service(env, answer_generator=answer)
         context, initial = context_for(env, runtime, session=session)
         arguments = (
@@ -3334,7 +3391,18 @@ def test_report_linked_memory_identity_privacy_and_mid_generation_revocation(
                 "SELECT source_refs_json FROM agent_turn_events WHERE turn_id=? AND event_type='tool.result'",
                 (state.turn_id,),
             ).fetchone()
-            assert key in json.loads(event[0])
+            if revoke == "undo":
+                # Public checkout replays durable erasure before exposing events.
+                assert json.loads(event[0]) == []
+                assert (
+                    db.execute(
+                        "SELECT payload_json FROM agent_turn_events WHERE turn_id=? AND event_type='tool.result'",
+                        (state.turn_id,),
+                    ).fetchone()[0]
+                    == "{}"
+                )
+            else:
+                assert key in json.loads(event[0])
         with pytest.raises(AgentRuntimeError, match="stream_resume_unavailable"):
             runtime.journal.validate_replay(OWNER, state.turn_id)
         await runtime.aclose()
@@ -3458,7 +3526,14 @@ def test_two_instances_reconnect_at_14_seconds_tails_one_execution(env):
         )
         a = service_a.state(OWNER, row["turn_id"])
         first = await service_a.streams.connect(a, auth_session_hash=fingerprint(env.tokens[OWNER]))
-        first_frame = frames(await anext(first))[0]
+
+        async def first_event():
+            # SSE comments may precede turn.started when setup outlasts a heartbeat.
+            while not (events := frames(await anext(first))):
+                pass
+            return events[0]
+
+        first_frame = await asyncio.wait_for(first_event(), 3)
         await asyncio.wait_for(model_a.entered.wait(), 2)
         await first.aclose()
         env.clock.now += 14

@@ -171,12 +171,17 @@ def build_agent_runtime_router(
     research_store=None,
     systemone_client=None,
     answer_generator=None,
+    memory_config=None,
+    memory_client=None,
+    legacy_memory_proposals=False,
     skill_registry=None,
     auth_config=None,
     clock=time,
     heartbeat_seconds=15.0,
     disconnect_grace_seconds=15.0,
     research_draft_creator=None,
+    tree_cache=None,
+    revocation_recorder=None,
 ) -> APIRouter:
     service = AgentRuntimeService(
         control_store=control_store,
@@ -184,12 +189,17 @@ def build_agent_runtime_router(
         research_store=research_store,
         systemone_client=systemone_client,
         answer_generator=answer_generator,
+        memory_config=memory_config,
+        memory_client=memory_client,
+        legacy_memory_proposals=legacy_memory_proposals,
         skill_registry=skill_registry,
         auth_config=auth_config,
         clock=clock,
         heartbeat_seconds=heartbeat_seconds,
         disconnect_grace_seconds=disconnect_grace_seconds,
         research_draft_creator=research_draft_creator,
+        tree_cache=tree_cache,
+        revocation_recorder=revocation_recorder,
     )
     router = APIRouter(prefix="/api/agent", route_class=AgentRoute)
     router.service = service
@@ -227,6 +237,7 @@ def build_agent_runtime_router(
                     request,
                     config or SimpleNamespace(workbench_origin=str(request.base_url).rstrip("/")),
                     token,
+                    allow_same_origin_fetch_get=stream,
                 )
             except HTTPException:
                 raise fail("forbidden") from None
@@ -257,8 +268,13 @@ def build_agent_runtime_router(
     @router.post("/sessions", status_code=201)
     async def create_session(request: Request, member=Depends(member_dependency)):
         owner, epoch, session_hash = authenticate(request, member, write=True)
-        body = await strict_body(request, {"title", "studyId", "memoryMode", "consentVersion"})
+        body = await strict_body(
+            request, {"title", "studyId", "memoryMode", "consentVersion", "reuseEmpty"}
+        )
         title = text_field(body.get("title", ""), maximum=200, minimum=0)
+        reuse_empty = body.get("reuseEmpty", False)
+        if type(reuse_empty) is not bool:
+            raise fail("invalid_request")
         study = body.get("studyId")
         if study is not None:
             if not isinstance(study, str):
@@ -287,7 +303,24 @@ def build_agent_runtime_router(
                 ).fetchone()
             ):
                 raise fail("not_found")
-            with kb_store.transaction(owner):
+            with kb_store.transaction(owner) as private:
+                if reuse_empty and title in {"", "新对话"}:
+                    candidates = private.execute(
+                        "SELECT session_id FROM agent_sessions s WHERE study_id IS ? AND title_origin='pending' AND deleted_at IS NULL AND archived_at IS NULL AND memory_mode=? AND consent_version IS ? AND title IN ('','新对话') AND summary='' AND notepad_json='{}' AND NOT EXISTS (SELECT 1 FROM kb_tombstones k WHERE k.source_type='session' AND k.source_id=s.session_id AND k.permanently_blocked=1) AND NOT EXISTS (SELECT 1 FROM note_sync_cursors c WHERE c.source_app='@session-v1:delete:'||s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_turns t WHERE t.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_memories m WHERE m.session_id=s.session_id) AND NOT EXISTS (SELECT 1 FROM agent_source_refs r WHERE r.target_type='session' AND r.target_id=s.session_id) ORDER BY last_active_at DESC,session_id LIMIT 100",
+                        (study, mode, consent),
+                    ).fetchall()
+                    for candidate in candidates:
+                        sid = candidate[0]
+                        if control.execute(
+                            "SELECT 1 FROM wb_agent_usage_ledger WHERE session_id=? LIMIT 1", (sid,)
+                        ).fetchone():
+                            continue
+                        # Includes deletion intents/tombstones and live authorization checks.
+                        try:
+                            service.live_session(owner, sid)
+                        except HTTPException:
+                            continue
+                        return JSONResponse(service.sessions.summary(owner, sid), status_code=200)
                 session_id = kb_store.create_session(
                     owner, study_id=study, title=title, now=clock()
                 )
@@ -295,30 +328,58 @@ def build_agent_runtime_router(
                     kb_store.set_session_memory_mode(
                         owner, session_id, mode, consent_version=consent, now=clock()
                     )
-        return dict(sessionId=session_id, title=title, studyId=study, memoryMode=mode)
+        return service.sessions.summary(owner, session_id)
 
     @router.get("/sessions")
     async def sessions(request: Request, member=Depends(member_dependency)):
         owner, _, _ = authenticate(request, member)
-        with kb_store.connection(owner) as db:
-            rows = db.execute(
-                "SELECT session_id FROM agent_sessions WHERE deleted_at IS NULL ORDER BY last_active_at DESC LIMIT 100"
-            ).fetchall()
-        return dict(
-            sessions=[
-                {
-                    key: value
-                    for key, value in service.session_detail(owner, row[0]).items()
-                    if key != "messages"
-                }
-                for row in rows
-            ]
+        result = service.sessions.list(owner, request.query_params)
+        authenticate(request, member)
+        return result
+
+    @router.patch("/sessions/{session_id}")
+    async def rename_session(session_id: str, request: Request, member=Depends(member_dependency)):
+        owner, _, _ = authenticate(request, member)
+        if request.query_params:
+            raise fail("invalid_request")
+        service.session(owner, session_id)
+        _, epoch, session_hash = authenticate(request, member, write=True)
+        body = await strict_body(request, {"title"}, {"title"})
+        return service.sessions.rename(owner, session_id, body["title"], epoch, session_hash)
+
+    @router.patch("/sessions/{session_id}/project")
+    async def move_session(session_id: str, request: Request, member=Depends(member_dependency)):
+        owner, _, _ = authenticate(request, member)
+        if request.query_params:
+            raise fail("invalid_request")
+        service.session(owner, session_id)
+        _, epoch, session_hash = authenticate(request, member, write=True)
+        body = await strict_body(
+            request, {"studyId", "expectedStudyId"}, {"studyId", "expectedStudyId"}
         )
+        return service.sessions.move(
+            owner, session_id, body["studyId"], body["expectedStudyId"], epoch, session_hash
+        )
+
+    @router.delete("/sessions/{session_id}")
+    async def delete_session(session_id: str, request: Request, member=Depends(member_dependency)):
+        owner, _, _ = authenticate(request, member)
+        if request.query_params:
+            raise fail("invalid_request")
+        service.session(owner, session_id)
+        _, epoch, session_hash = authenticate(request, member, write=True)
+        await strict_body(request, set(), optional=True)
+        return await service.sessions.delete(owner, session_id, epoch, session_hash)
 
     @router.get("/sessions/{session_id}")
     async def session_detail(session_id: str, request: Request, member=Depends(member_dependency)):
         owner, _, _ = authenticate(request, member)
-        return service.session_detail(owner, session_id)
+        if request.query_params:
+            raise fail("invalid_request")
+        result = service.session_detail(owner, session_id)
+        authenticate(request, member)
+        service.revalidate_history(owner, result)
+        return result
 
     @router.post("/sessions/{session_id}/turns", status_code=201)
     async def create_turn(session_id: str, request: Request, member=Depends(member_dependency)):
@@ -329,12 +390,23 @@ def build_agent_runtime_router(
         if len(keys) != 1:
             raise fail("invalid_request")
         key = validate_idempotency_key(keys[0])
-        body = await strict_body(request, {"message", "tool", "arguments"}, {"message"})
+        body = await strict_body(
+            request, {"message", "tool", "arguments", "references"}, {"message"}
+        )
         body["message"] = text_field(body["message"])
         if "arguments" in body and "tool" not in body:
             raise fail("invalid_request")
         if "tool" in body:
             service.skills.registry.resolve(body["tool"], body.get("arguments", {}))
+        if "references" in body:
+            body["references"] = service.references.resolve(owner, body["references"])
+        if body.get("tool") in {"research_query", "research_query_draft"}:
+            arguments = body.get("arguments", {})
+            for project_key in ("projectId", "studyId"):
+                if project_key in arguments and arguments[project_key] is not None:
+                    if not isinstance(arguments[project_key], str):
+                        raise fail("invalid_request")
+                    service.project_settings(owner, arguments[project_key])
         authenticate(request, member, write=True)
         row = service.ledger.reserve_turn(
             owner, session_id, body, idempotency_key=key, authz_version=epoch
@@ -403,9 +475,14 @@ def build_agent_runtime_router(
             current = service.project_settings(owner, study_id)
             settings = current | body
             control.execute(
-                "INSERT INTO wb_project_settings VALUES(?,?,?,?,?,?,?) ON CONFLICT(study_id) DO UPDATE SET use_reports=excluded.use_reports,use_notes=excluded.use_notes,use_global_memory=excluded.use_global_memory,use_public_daily=excluded.use_public_daily,updated_at=excluded.updated_at",
+                "INSERT INTO wb_project_settings(study_id,owner_user_id,use_reports,use_notes,use_global_memory,use_public_daily,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(study_id) DO UPDATE SET use_reports=excluded.use_reports,use_notes=excluded.use_notes,use_global_memory=excluded.use_global_memory,use_public_daily=excluded.use_public_daily,updated_at=excluded.updated_at",
                 (study_id, owner, *(int(settings[key]) for key in DEFAULT_SETTINGS), clock()),
             )
+            if "use_global_memory" in body:
+                control.execute(
+                    "INSERT INTO wb_runtime_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    ("memory_choice:v2:" + study_id, str(int(body["use_global_memory"]))),
+                )
             return settings
 
     return router

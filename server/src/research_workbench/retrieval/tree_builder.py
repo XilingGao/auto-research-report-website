@@ -829,6 +829,42 @@ _REPORT_SINGLETONS = (
 )
 
 
+def report_selection_text(report_data: Mapping[str, Any], source_path: str) -> str:
+    """Project one reader block with the same atoms used by report ingestion.
+
+    This is ephemeral text from a verified artifact, not a second stored index.
+    Caller must separately authorize every persisted leaf of the selected block.
+    """
+    key = source_path.split("/")[1] if source_path.startswith("/") else ""
+    if key not in (*_REPORT_SINGLETONS, *_REPORT_COLLECTIONS):
+        raise ValueError("unknown report block")
+    value = report_data.get(key)
+    path = _pointer("", key)
+    if key in _REPORT_COLLECTIONS and isinstance(value, list):
+        entries = [(_pointer(path, i), item) for i, item in enumerate(value)]
+    elif (
+        key in _REPORT_COLLECTIONS
+        and isinstance(value, Mapping)
+        and not any(k in value for k in ("title", "id", "paragraphs", "problem"))
+    ):
+        entries = [(_pointer(path, k), item) for k, item in value.items()]
+    else:
+        entries = [(path, value)]
+    for item_path, item in entries:
+        if source_path != item_path and not source_path.startswith(item_path + "/"):
+            continue
+        title = _title(item, _REPORT_GROUP_TITLES.get(key, key))
+        atoms = (
+            _report_item_atoms(item, item_path, title, ())
+            if key in _REPORT_GROUP_TITLES
+            else _atoms(item, item_path, title, report=True)
+        )
+        for atom in atoms:
+            if atom.path == source_path:
+                return atom.text
+    raise ValueError("unknown report block")
+
+
 def build_report_tree(
     report_data: Mapping[str, Any],
     *,

@@ -11,7 +11,7 @@ type MemberPatch = { status?: string; daily_generation_limit?: number; active_jo
 type MemberAction = "quota" | "status";
 type Tab = "members" | "queue" | "usage" | "audit" | "research";
 const titles: Record<Tab, string> = { members: "成员与额度", queue: "生成队列", usage: "用量统计", audit: "操作记录", research: "研究记录与存档" };
-export default function WorkbenchAdmin({ api, available }: { api: WorkbenchApi; available: boolean }) {
+export default function WorkbenchAdmin({ api, available, readOnly = false }: { api: WorkbenchApi; available: boolean; readOnly?: boolean }) {
   const [tab, setTab] = useState<Tab>("members"), [loading, setLoading] = useState(true), [error, setError] = useState(""), [revision, setRevision] = useState(0);
   const [members, setMembers] = useState<Member[]>([]), [queue, setQueue] = useState<QueueItem[]>([]);
   const [usage, setUsage] = useState<AdminUsage>();
@@ -71,7 +71,7 @@ export default function WorkbenchAdmin({ api, available }: { api: WorkbenchApi; 
     setMemberResults((old) => old[member.user_id]?.uncertain ? old : { ...old, [member.user_id]: undefined });
   }
   async function updateMember(id: string, patch: MemberPatch, action: MemberAction) {
-    if (!available || busy || memberPending.current.has(id) || unconfirmed.current.has(id)) return;
+    if (readOnly || !available || busy || memberPending.current.has(id) || unconfirmed.current.has(id)) return;
     memberPending.current.add(id); setMemberActions((old) => ({ ...old, [id]: action })); setMemberResults((old) => ({ ...old, [id]: undefined }));
     try {
       const confirmed = await api.updateMember(id, patch);
@@ -112,7 +112,7 @@ export default function WorkbenchAdmin({ api, available }: { api: WorkbenchApi; 
     catch (failure) { if (alive.current && !isAbort(failure)) setError(errorMessage(failure)); } finally { if (alive.current) setBusy(false); }
   }
   const moreButton = (label: string) => <button disabled={!available || moreBusy || loading} onClick={() => void more()}>{moreBusy ? "正在加载…" : label}</button>;
-  return <section className="wb-card wb-admin"><h2>工作台管理</h2><p className="wb-muted">管理成员资格、生成上限和运行状态，并只读查看研究记录与未删除的报告存档。</p>
+  return <section className="wb-card wb-admin"><h2>工作台管理</h2>{readOnly && <Notice>只读验收账号：可以浏览授权数据，不能修改成员、笔记或反馈，也不能启动生成任务。</Notice>}<p className="wb-muted">管理成员资格、生成上限和运行状态，并只读查看研究记录与未删除的报告存档。</p>
     <nav className="wb-tabs" aria-label="管理分类">{(Object.keys(titles) as Tab[]).map((key) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{titles[key]}</button>)}</nav>
     {tab !== "research" && tab !== "audit" && <div className="wb-section-heading"><h3>{titles[tab]}</h3><div className="wb-admin-tools">
       {tab === "usage" && <label className="wb-admin-date">统计日期<input type="date" value={usageDay} onChange={(event) => setUsageDay(event.target.value)} /><span>北京时间</span></label>}
@@ -121,13 +121,13 @@ export default function WorkbenchAdmin({ api, available }: { api: WorkbenchApi; 
     {error && <Notice error>{error} <button disabled={!available || loading} onClick={() => setRevision((v) => v + 1)}>重试</button></Notice>}
     {loading && <Notice>正在读取{titles[tab]}…</Notice>}
     <div hidden={tab !== "members"}>
-      <form className="wb-inline-form" onSubmit={resolve}><label>GitHub 用户名<input value={login} onChange={(e) => { setLogin(e.target.value); setResolution(undefined); }} required maxLength={100} placeholder="输入用户名，先核对身份" /></label><button disabled={!available || busy || !login.trim()}>新增用户</button></form>
+      {!readOnly && <form className="wb-inline-form" onSubmit={resolve}><label>GitHub 用户名<input value={login} onChange={(e) => { setLogin(e.target.value); setResolution(undefined); }} required maxLength={100} placeholder="输入用户名，先核对身份" /></label><button disabled={!available || busy || !login.trim()}>新增用户</button></form>}
       {resolution && <aside className="wb-notice"><p>核对结果：@{resolution.github_login} · 稳定 GitHub ID {resolution.github_id}</p><p>请确认这是要邀请的成员。保存后自行发送工作台地址。</p><button className="wb-primary" disabled={!available || busy} onClick={() => void mutate(() => api.admit(resolution.confirmation_token))}>确认开通</button></aside>}
       {!members.length && !loading && !error && <p className="wb-empty">尚无成员记录</p>}
       {members.length > 0 && <div className="wb-members-scroll" role="region" aria-label="成员列表，可横向滚动" tabIndex={0}>
         <table className="wb-member-table" aria-label="成员与额度"><colgroup><col className="wb-member-user-col" /><col className="wb-member-role-col" /><col className="wb-member-state-col" /><col className="wb-member-daily-col" /><col className="wb-member-active-col" /><col className="wb-member-actions-col" /></colgroup>
           <thead><tr><th scope="col">用户名</th><th scope="col">身份</th><th scope="col">状态</th><th scope="col" id="wb-member-column-daily">每日生成上限</th><th scope="col" id="wb-member-column-active">未完成任务上限</th><th scope="col">操作</th></tr></thead>
-          <tbody>{members.map((member) => <MemberRow key={member.user_id} member={member} draft={memberDrafts[member.user_id]} disabled={!available || busy || !!memberActions[member.user_id]} action={memberActions[member.user_id]} result={memberResults[member.user_id]}
+          <tbody>{members.map((member) => <MemberRow key={member.user_id} member={member} draft={memberDrafts[member.user_id]} disabled={readOnly || !available || busy || !!memberActions[member.user_id]} action={memberActions[member.user_id]} result={memberResults[member.user_id]}
             onDraft={(patch) => editMember(member, patch)} onSave={(daily, active) => void updateMember(member.user_id, { daily_generation_limit: daily, active_job_limit: active }, "quota")} onToggle={() => setToggle(member)} />)}</tbody>
         </table>
       </div>}

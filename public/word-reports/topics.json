@@ -1952,10 +1952,10 @@
         "total": 148
       },
       "coverage": {
-        "days": 40,
+        "days": 42,
         "firstDay": "2026-10-22",
-        "lastDay": "2026-11-30",
-        "prs": 945
+        "lastDay": "2026-12-02",
+        "prs": 1076
       },
       "description": "跟踪草稿模型、候选 token 生成与验证，以及推测解码的运行时适配。",
       "entries": [
@@ -5958,6 +5958,100 @@
         "days": 2,
         "prs": 3
       }
+    },
+    {
+      "id": "inference-diagnosis",
+      "title": "推理优化定位",
+      "description": "面向不同负载与运行环境的 LLM 推理性能分析、瓶颈定位与优化决策。",
+      "labels": {},
+      "coverage": {
+        "firstDay": "2026-09-01",
+        "lastDay": "2026-12-01",
+        "days": 4,
+        "prs": 4
+      },
+      "counts": {
+        "total": 4,
+        "byRepository": {
+          "vllm": 4
+        }
+      },
+      "entries": []
+    },
+    {
+      "id": "slo-inference-execution",
+      "title": "面向 SLO 的推理执行优化",
+      "description": "从首 token 到整答完成，沿八个执行问题核对 Prefill 计算、Decode 访存、KV 恢复、跨卡通信和主机等待。",
+      "labels": {},
+      "entries": [],
+      "counts": {
+        "total": 6,
+        "byRepository": {
+          "vllm": 5,
+          "vllm-ascend": 1
+        }
+      },
+      "coverage": {
+        "firstDay": "2024-04-11",
+        "lastDay": "2026-11-13",
+        "days": 6,
+        "prs": 6
+      }
+    },
+    {
+      "id": "kv-quantization",
+      "title": "KV Cache 量化",
+      "description": "长上下文推理中，如何用更少的显存存储历史 K 和 V。导引讲清缓存读写，专题剖析覆盖量化粒度、分页布局、注意力计算和服务收益。",
+      "labels": {},
+      "coverage": {
+        "firstDay": "2025-09-25",
+        "lastDay": "2026-10-16",
+        "days": 5,
+        "prs": 5
+      },
+      "counts": {
+        "total": 0,
+        "byRepository": {}
+      },
+      "entries": []
+    },
+    {
+      "id": "distributed-parallel-optimization",
+      "title": "分布式并行计算优化",
+      "description": "大模型推理多设备协同：并行配置、集合通信、流水线与专家负载、长上下文分片。",
+      "labels": {},
+      "coverage": {
+        "firstDay": "2026-11-02",
+        "lastDay": "2026-11-30",
+        "days": 4,
+        "prs": 4
+      },
+      "counts": {
+        "total": 4,
+        "byRepository": {
+          "vllm": 1,
+          "vllm-ascend": 2,
+          "sglang": 1
+        }
+      },
+      "entries": []
+    },
+    {
+      "id": "pd-disaggregation",
+      "title": "PD 分离",
+      "description": "从一次在线请求理解 Prefill–Decode 分离，按问题追踪两端配置、路由、KV 交接与复用、灵活执行和故障回收。",
+      "labels": {},
+      "coverage": {
+        "firstDay": "2026-12-03",
+        "lastDay": "2026-12-03",
+        "days": 0,
+        "prs": 0
+      },
+      "counts": {
+        "total": 0,
+        "byRepository": {}
+      },
+      "entries": []
     }
   ]
 }

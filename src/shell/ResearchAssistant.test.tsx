@@ -97,21 +97,24 @@ describe("research assistant minimize and restore", () => {
     expect(screen.getByText("隐藏时继续生成")).toBeTruthy();
   });
 
-  it("keeps the PR #88 private /research guard and the footer visibility toggle", () => {
+  it("uses only the authenticated assistant in workbench mode and keeps the footer visibility toggle", () => {
     vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
     render(<MemoryRouter><SiteLayout days={[]}>
       <Link to="/research">进入私有工作台</Link><Link to="/reports">返回公开日报</Link>
     </SiteLayout></MemoryRouter>);
-    fireEvent.click(avatar());
+    expect(screen.queryByRole("button", { name: "向 AI 提问" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "打开小马 AI 检索" }));
+    expect(screen.getByRole("dialog", { name: "小马 AI 检索" })).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "进入私有工作台" }));
     expect(screen.queryByLabelText("AI 提问")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "小马 AI 检索" })).toBeNull();
     expect(document.activeElement?.id).toBe("main-content");
     fireEvent.click(screen.getByRole("link", { name: "返回公开日报" }));
-    expect(screen.getByRole("dialog", { name: "研报助手" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "最小化提问窗口" }));
+    expect(screen.queryByRole("dialog", { name: "研报助手" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "隐藏浮动提问入口" }));
     expect(screen.queryByLabelText("AI 提问")).toBeNull();
+    expect(screen.queryByRole("button", { name: "打开小马 AI 检索" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "显示浮动提问入口" }));
-    expect(avatar()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "打开小马 AI 检索" })).toBeTruthy();
   });
 });

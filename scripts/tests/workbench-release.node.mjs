@@ -182,6 +182,9 @@ for (const reserved of ["workbench-release.json", "static-encodings.json", "enco
 }
 
 const acceptedOrigins = [
+  "https://github.com/KazzeMaru/auto-research-report-website.git",
+  "https://github.com/KazzeMaru/auto-research-report-website",
+  "git@github.com:KazzeMaru/auto-research-report-website.git",
   "https://github.com/intellistream/auto-research-report-website.git",
   "https://github.com/intellistream/auto-research-report-website",
   "git@github.com:intellistream/auto-research-report-website.git",
