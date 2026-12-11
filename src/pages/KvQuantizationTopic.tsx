@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import AclGraphAnalysis from "./AclGraphAnalysis";
 import { resolveAclGraphSearch } from "./AclGraphTopic";
 import TopicDetailLayout from "./TopicDetailLayout";
 import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
-import { getAclGraphAnalysisStats, type AclGraphProblem } from "./aclgraph-analysis";
-import { kvFp8Benchmark, kvQuantizationProblems } from "./kv-quantization-data";
+import { getAclGraphAnalysisStats, getAclGraphRepositoryCounts, type AclGraphProblem } from "./aclgraph-analysis";
+import { kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
 import "./kv-quantization.css";
 
 const path = "/topics/kv-quantization";
+const cacheReadingId = "kv-cache-reading";
 const minInputTokens = 1_000;
 const maxInputTokens = 120_000;
 const inputExamples = [
@@ -33,7 +34,7 @@ const progressCards: Record<string, readonly (readonly [string, string])[]> = {
   "quantization-granularity": [["paper-kivi", "KIVI 的分组实验"], ["paper-kvquant", "KVQuant 的质量对照"]],
   "paged-layout": [["paper-kitty", "Kitty 的页布局"], ["pr-ascend-11228", "Ascend C8 容量对照"]],
   "attention-consumption": [["paper-bitdecoding", "BitDecoding 的算术路径"], ["pr-vllm-24914", "Q 量化融合 PR"]],
-  "serving-benefit": [["pr-vllm-33695", "滑窗层的 BF16／FP8 对照"], ["paper-rethinking", "输出长度与服务吞吐"]],
+  "serving-benefit": [["pr-hust-693", "双卡 910B2 的动态 INT8 实测"], ["pr-vllm-33695", "滑窗层的 BF16／FP8 对照"], ["paper-rethinking", "输出长度与服务吞吐"]],
 };
 
 function ProgressLinks(problem: AclGraphProblem) {
@@ -47,15 +48,147 @@ function ProgressLinks(problem: AclGraphProblem) {
   </ul>;
 }
 
+const groupingExample = [
+  [0.2, 0.3, 0.5],
+  [0.4, 8, 0.2],
+  [0.1, 0.4, 0.3],
+] as const;
+
+function KvGroupingFigure() {
+  return <figure className="kv-problem-inset" aria-labelledby="kv-grouping-title">
+    <figcaption id="kv-grouping-title">K 和 V 的缩放系数分别由哪些值共享？</figcaption>
+    <p>每行是一个 token，每列是一个通道（向量中的一个位置）。以 KIVI 为例，每张表内同色的值共享一个缩放系数。</p>
+    <div className="kv-grouping-grid">
+      {(["K", "V"] as const).map(kind => <table key={kind} className="kv-grouping-table">
+        <caption>{kind === "K" ? "K 按通道，同一列一组" : "V 按 token，同一行一组"}</caption>
+        <thead><tr>
+          <th scope="col">位置</th>
+          {groupingExample[0].map((_, channel) => <th key={channel} scope="col">通道 {channel + 1}</th>)}
+        </tr></thead>
+        <tbody>
+          {groupingExample.map((row, token) => <tr key={token}>
+            <th scope="row">Token {token + 1}</th>
+            {row.map((value, channel) => <td key={channel} data-group={kind === "K" ? channel : token}>
+              {value === 8 ? <strong className="kv-grouping-outlier">{value}</strong> : value}
+            </td>)}
+          </tr>)}
+        </tbody>
+      </table>)}
+    </div>
+    <p>图中数值用于示意。黄色标出含有异常值 8 的一组。较大的数值范围会让低比特刻度变稀，普通值更难表示准确。在 K 里受影响的是第二列，在 V 里受影响的是第二行。</p>
+    <details className="kv-window-example">
+      <summary>首次读入 136 个 token，最后几个会保留为浮点？</summary>
+      <p>分组决定哪些数值共享刻度。写缓存时还要决定何时压缩，以及把最近多少个 token 留为浮点。假设窗口是 128，一次读入 136 个有效 token，两份实现写出的缓存如下。</p>
+      <table className="kv-serving-table kv-result-table">
+        <caption>首次写入后的 token 数，每格依次列出已量化和仍为浮点的数量</caption>
+        <thead><tr><th scope="col">实现</th><th scope="col">K（量化 / 浮点）</th><th scope="col">V（量化 / 浮点）</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">KIVI 作者的 Llama 实现</th><td>128 / 8</td><td>8 / 128</td></tr>
+          <tr><th scope="row">昇腾插件的 KIVI INT4 实现</th><td>128 / 8</td><td>128 / 8</td></tr>
+        </tbody>
+      </table>
+      <p>作者实现让 K 先写满一窗，V 则保留最近一窗。昇腾插件首次写入时对 K 和 V 一起压缩完整窗口，剩余 8 个进入各自的浮点缓冲。后续逐 token 追加时，插件的 K 按整窗转存，V 在窗口已满时转存最老的一个。</p>
+      <p>表中数量按代码的写入规则推算。昇腾代码见公开原件包内 <code>kivi_int4/attention_backend.py</code> 的 <code>_write_kivi_prefill_cache</code>。<a href={kiviWindowSources.authors} target="_blank" rel="noreferrer">作者的写入代码</a> · <a href={kiviWindowSources.ascend} target="_blank" rel="noreferrer">昇腾插件源码归档</a></p>
+    </details>
+    <p><Link replace to={analysisLink("quantization-granularity", "paper-kivi")}>读 KIVI 的分组实验</Link></p>
+  </figure>;
+}
+
+function KvPageLifecycleFigure() {
+  return <figure className="kv-problem-inset kv-page-figure" aria-labelledby="kv-page-figure-title">
+    <figcaption id="kv-page-figure-title">同一块显存页，怎样先后给两个请求用？</figcaption>
+    <p>还是长文摘要的例子。对请求来说，逻辑页表示它自己的第几页。对显存来说，物理页表示实际存放位置。引擎用一张<strong>块表</strong>记录两者的对应关系。</p>
+    <ol className="kv-page-lifecycle" role="list">
+      <li>
+        <h3>写入请求 A 的缓存</h3>
+        <div className="kv-page-mapping">
+          <span>A 的第 2 页</span><span aria-hidden="true">→</span><strong>物理页 12</strong>
+        </div>
+        <p>处理 A 的文档时，引擎把第二段的低比特 K/V 写到物理页 12，并在 A 的块表里登记这个位置。</p>
+      </li>
+      <li>
+        <h3>生成时查表读取</h3>
+        <div className="kv-page-mapping">
+          <strong>物理页 12</strong><span aria-hidden="true">→</span><span>低比特 K/V</span>
+        </div>
+        <p>Attention 查 A 的块表找到页 12，再按缓存格式获取低比特值和它们的缩放信息。缩放系数用错，同一个低比特值就可能被解释成别的数。</p>
+        <p><Link to={`${path}#${cacheReadingId}`}>接着看三条 Attention 路径</Link></p>
+      </li>
+      <li>
+        <h3>回收后分给请求 B</h3>
+        <div className="kv-page-mapping">
+          <span>B 的第 1 页</span><span aria-hidden="true">→</span><strong>物理页 12</strong>
+        </div>
+        <p>请求 A 结束、页 12 可以回收时，引擎把它分给 B，更新块表，写入 B 的 K/V，并准备读取新数据所需的缩放信息。</p>
+      </li>
+    </ol>
+    <div className="kv-problem-example">
+      <p><strong>昇腾 MXFP8 的做法。</strong>v2 worker 清零旧 K/V 时保留静态 V 缩放系数，重新分配页时恢复该系数。<Link replace to={analysisLink("paged-layout", "pr-ascend-18485")}>看 PR #18485 的实现和验证</Link></p>
+    </div>
+    <p><a href="https://arxiv.org/pdf/2309.06180#page=6" target="_blank" rel="noreferrer">块表原理见 PagedAttention 图 6</a></p>
+  </figure>;
+}
+
+function KvServingEvidence() {
+  const benchmark = kvQueryFusionBenchmark;
+  return <section className="kv-problem-inset" aria-labelledby="kv-serving-metrics-title">
+    <h3 id="kv-serving-metrics-title">服务出现这些现象时，先看哪些指标？</h3>
+    <table className="kv-serving-table" aria-labelledby="kv-serving-metrics-title">
+      <thead><tr><th scope="col">现象</th><th scope="col">先查什么</th><th scope="col">相关证据</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row">显存紧张，请求进不来</th>
+          <td>KV 页池用了多少，是否有请求被暂停以腾出缓存，以及满足时延目标的请求吞吐。</td>
+          <td><Link replace to={analysisLink("paged-layout", "pr-ascend-11228")}>Ascend C8 的容量对照</Link></td>
+        </tr>
+        <tr>
+          <th scope="row">首个 token 等得久</th>
+          <td>首 token 延迟（TTFT），再看排队和处理输入各花了多久。</td>
+          <td><Link replace to={analysisLink("attention-consumption", "pr-vllm-24914")}>Q 量化融合的服务对照</Link></td>
+        </tr>
+        <tr>
+          <th scope="row">开始输出后生成慢</th>
+          <td>相邻 token 的间隔（ITL）、实际走的 Attention 路径，以及最终生成了多少 token。</td>
+          <td><Link replace to={analysisLink("serving-benefit", "paper-rethinking")}>输出长度与请求耗时</Link></td>
+        </tr>
+      </tbody>
+    </table>
+    <div className="kv-problem-example">
+      <h4>生成间隔缩短时，首 token 也会更早吗？</h4>
+      <p>vLLM PR #24914 对照 Q 量化可融合前后的服务表现。测试中，中位 ITL 为 <strong>{benchmark.medianItl}</strong>，中位 TTFT 为 <strong>{benchmark.medianTtft}</strong>。两者变化方向相反，完整请求耗时还要结合实际输出长度。</p>
+      <p className="kv-serving-conditions">{benchmark.conditions} · 该组数据仅报告一次对照。<a href={benchmark.url} target="_blank" rel="noreferrer">查看原始测试表</a></p>
+    </div>
+    <h4 id="kv-ascend-results">同一批题换成 INT8，双卡昇腾 910B2 上发生了什么？</h4>
+    <p>{kvAscendBenchmark.conditions}</p>
+    <table className="kv-serving-table kv-result-table">
+      <caption>MMLU-Pro 固定 200 题，每种配置各跑一轮</caption>
+      <thead><tr><th scope="col">观察指标</th><th scope="col">默认 KV（BF16）</th><th scope="col">动态 INT8 KV</th></tr></thead>
+      <tbody>{kvAscendBenchmark.mmluRows.map(([metric, baseline, int8]) => <tr key={metric}>
+        <th scope="row">{metric}</th><td>{baseline}</td><td>{int8}</td>
+      </tr>)}</tbody>
+    </table>
+    <p>引擎报告的是给定内存预算能存多少个 token。INT8 这一轮多生成了 16,695 个 token，每秒输出多了 2.18%，但用户平均多等了 5.61 秒才看到首个 token，整批题也晚了 1.61 秒完成。<a href={kvAscendBenchmark.quickTest} target="_blank" rel="noreferrer">MMLU-Pro 逐题配对与计时方法</a></p>
+    <p><strong>换一组题看质量。</strong>独立的 GSM8K 前 200 题中，默认 KV 答对 194 题（97.0%），动态 INT8 答对 195 题（97.5%）。实际输入为 761–1,654 个 token，客户端并发 8。两组分别有 1、2 题达到输出长度上限，均计入分母。<a href={kvAscendBenchmark.gsm8k} target="_blank" rel="noreferrer">GSM8K 评分与截断记录</a></p>
+    <p><strong>换长输入看速率。</strong>另用重复文本、并发 8、输出 512 个 token 测试。把停止接收请求后等待剩余请求完成的时间也算进去，4,096 和 16,384 个输入 token 下，INT8 的输出速率分别比默认 KV 低 3.96% 和 12.02%。这组合成输入只测了性能。<Link replace to={analysisLink("serving-benefit", "pr-hust-693")}>查看平台适配条件与实验边界</Link></p>
+  </section>;
+}
+
+function RelatedEvidence(problem: AclGraphProblem) {
+  if (problem.id === "quantization-granularity") return <KvGroupingFigure />;
+  if (problem.id === "serving-benefit") return <KvServingEvidence />;
+  return null;
+}
+
 export function KvQuantizationTopicCard({ topic }: { topic: Topic }) {
-  const { problems, papers, prs, upstreamPrs, ascendPrs } = kvQuantizationStats;
+  const { problems, papers, prs } = kvQuantizationStats;
   return <TopicDirectoryCard
     title={topic.title}
     description={topic.description}
     path={path}
     summary={`${problems} 个技术问题 · ${prs} 条工程 PR`}
     detail={`${papers} 篇论文`}
-    repositories={{ vllm: upstreamPrs, "vllm-ascend": ascendPrs }}
+    repositories={getAclGraphRepositoryCounts(kvQuantizationProblems)}
+    repositoryLabels={{ "vllm-project/vllm": "vLLM", "vllm-project/vllm-ascend": "vLLM Ascend", "vLLM-HUST/llm-workloads-and-benchmarks": "vLLM-HUST 基准" }}
     sections={sections}
   />;
 }
@@ -216,11 +349,12 @@ function KvQuantizationGuide() {
       <p>短文就能少占缓存空间。随着输入变长，每轮生成要读更多历史 K/V，图中 ITL 增长较慢的 FP8 开始占优。要判断用户是否更快拿到完整摘要，还要看首 token 延迟（TTFT）和实际输出长度。</p>
       <div className="kv-guide-links">
         <Link to={analysisLink("serving-benefit")}>进入「服务收益」</Link>
+        <Link to={analysisLink("serving-benefit", "pr-hust-693")}>看双卡昇腾的答题与时延对照</Link>
         <a href={kvFp8Benchmark.url} target="_blank" rel="noreferrer">查看 vLLM 原图与实验条件</a>
       </div>
     </section>
-    <section aria-labelledby="kv-cache-reading">
-      <h2 id="kv-cache-reading">缓存变小以后，模型怎么算出下一个 token？</h2>
+    <section aria-labelledby={cacheReadingId}>
+      <h2 id={cacheReadingId} tabIndex={-1}>缓存变小以后，模型怎么算出下一个 token？</h2>
       <p>还是这份长文摘要。生成下一个 token 时，注意力层会读取之前保存的 K 和 V，用 K 判断该关注哪些位置，再用 V 汇总这些位置的信息。推理引擎把缓存分成许多小块，每块叫一页。下图用三页表示这一步要读的历史缓存。</p>
       <p>缓存用低比特保存，读出来以后有些实现会把数值转换成 BF16 近似值，再做乘法。这个转换叫<strong>反量化</strong>。如果硬件和注意力实现支持对应的低精度乘法，K 或 V 也可以用低精度参与计算。</p>
       <AttentionPathsFigure />
@@ -240,12 +374,20 @@ function KvQuantizationGuide() {
 
 export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
   const [query, setQuery] = useSearchParams();
+  const { hash } = useLocation();
   const { section, problemId, cardId, normalizedParams, needsNormalize } = resolveAclGraphSearch(query, kvQuantizationProblems);
   const hasTarget = Boolean(problemId || cardId);
+  const jumpToCacheReading = section === "guide" && hash === `#${cacheReadingId}`;
 
   useEffect(() => {
-    if (!hasTarget) window.scrollTo(0, 0);
-  }, [section, hasTarget]);
+    if (jumpToCacheReading) {
+      const heading = document.getElementById(cacheReadingId);
+      heading?.scrollIntoView({ block: "start" });
+      heading?.focus({ preventScroll: true });
+    } else if (!hasTarget) {
+      window.scrollTo(0, 0);
+    }
+  }, [section, hasTarget, jumpToCacheReading]);
   useEffect(() => {
     if (needsNormalize) setQuery(normalizedParams, { replace: true });
   }, [needsNormalize, normalizedParams, setQuery]);
@@ -268,6 +410,7 @@ export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
       progress: "现有工作与进展",
       opportunity: "研究机会",
       showStepTags: false,
-    }} renderProgressLinks={ProgressLinks} />}
+    }} renderProblemIntro={problem => problem.id === "paged-layout" ? <KvPageLifecycleFigure /> : null}
+      renderProgressLinks={ProgressLinks} renderRelatedEvidence={RelatedEvidence} />}
   </TopicDetailLayout>;
 }

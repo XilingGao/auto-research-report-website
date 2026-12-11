@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { Link, MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AclGraphTopic from "./AclGraphTopic";
+import AclGraphAnalysis from "./AclGraphAnalysis";
+import { kvQuantizationProblems } from "./kv-quantization-data";
 import { ACLGRAPH_PROBLEMS } from "./aclgraph-analysis";
 import { graphSections, projectAnalysis } from "./analysis-text";
 import { capturePublicSelection, publicSelectionPath } from "./public-content-source";
@@ -26,6 +28,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("single problem reading and public notes", () => {
+  it("reveals a deep-linked KV problem hidden by an earlier inline search", () => {
+    const { container } = render(<MemoryRouter initialEntries={["/?view=analysis&problem=serving-benefit"]}>
+      <AclGraphAnalysis problems={kvQuantizationProblems} />
+      <Link to="?view=analysis&problem=paged-layout">打开分页问题</Link>
+    </MemoryRouter>);
+    const search = screen.getByRole("searchbox") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "GSM8K" } });
+    expect(container.querySelector("#problem-paged-layout")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "打开分页问题" }));
+    expect(container.querySelector("#problem-paged-layout")).toBeTruthy();
+    expect(search.value).toBe("");
+  });
+
   it.each(ACLGRAPH_PROBLEMS)("opens every current material and its schematic in $id with local evidence boundaries", problem => {
     const { container } = show("?view=analysis&problem=" + problem.id);
     const model = readingModels[problem.id];

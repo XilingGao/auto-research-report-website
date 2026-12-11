@@ -20,6 +20,10 @@
   line-height: 1.4;
 }
 
+#kv-cache-reading {
+  scroll-margin-top: calc(var(--header-height) + 1.5rem);
+}
+
 .kv-quant-guide :is(p, li span) {
   color: var(--ink-secondary);
 }
@@ -354,14 +358,130 @@
   text-underline-offset: 0.2em;
 }
 
+.kv-problem-inset {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  margin: 0.85rem 0 0;
+  padding: clamp(0.75rem, 2.5vw, 1.15rem);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+.kv-problem-inset :is(h3, h4, figcaption, p) { margin: 0; }
+.kv-problem-inset :is(h3, h4, figcaption) { color: var(--ink-primary); font-size: 1em; font-weight: 750; }
+.kv-problem-inset a { color: var(--brand-primary); text-decoration: underline; text-underline-offset: 0.2em; }
+
+.kv-page-figure { margin: 0 0 0.85rem; }
+
+.kv-page-lifecycle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kv-page-lifecycle li {
+  display: grid;
+  align-content: start;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.kv-page-mapping {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.5rem;
+}
+
+.kv-page-mapping strong {
+  padding: 0.15rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+}
+
+.kv-grouping-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  max-width: 43rem;
+}
+
+.kv-grouping-table, .kv-serving-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.kv-grouping-table {
+  border-spacing: 0.2rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-grouping-table caption { color: var(--ink-primary); font-weight: 700; text-align: start; }
+.kv-grouping-table :is(th, td) { padding: 0.25rem 0.12rem; }
+.kv-grouping-table td[data-group="0"] { background: var(--acl-blue-soft); color: var(--acl-blue); }
+.kv-grouping-table td[data-group="1"] { background: var(--acl-gold-soft); color: var(--acl-gold); }
+.kv-grouping-table td[data-group="2"] { background: var(--acl-teal-soft); color: var(--acl-teal); }
+.kv-grouping-outlier { padding: 0.02rem 0.3rem; border: 1px solid currentColor; border-radius: 0.25rem; }
+
+.kv-serving-table {
+  border-collapse: collapse;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.kv-serving-table :is(th, td) {
+  padding: 0.55rem clamp(0.22rem, 1vw, 0.7rem);
+  border-bottom: 1px solid var(--border-default);
+  text-align: start;
+  vertical-align: top;
+}
+
+.kv-serving-table th { color: var(--ink-primary); }
+.kv-serving-table thead { background: var(--bg-subtle); }
+.kv-serving-table thead th:first-child { width: 25%; }
+.kv-serving-table thead th:last-child { width: 25%; }
+
+.kv-window-example { border-block: 1px solid var(--border-default); padding-block: 0.6rem; }
+.kv-window-example summary { cursor: pointer; color: var(--ink-primary); font-weight: 650; }
+.kv-window-example > :not(summary) { margin-top: 0.6rem; }
+.kv-window-example code { overflow-wrap: anywhere; }
+.kv-result-table { width: 100%; font-variant-numeric: tabular-nums; }
+.kv-result-table caption { text-align: start; padding-block-end: 0.45rem; color: var(--ink-primary); }
+.kv-result-table thead th:first-child { width: 41%; }
+.kv-result-table thead th:last-child { width: auto; }
+.kv-result-table td, .kv-result-table thead th:not(:first-child) { text-align: end; }
+
+.kv-problem-example {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.7rem 0.8rem;
+  border-inline-start: 3px solid var(--brand-primary);
+  background: var(--bg-subtle);
+}
+
+.kv-serving-conditions { font-size: 0.84em; overflow-wrap: anywhere; }
+
 @media (max-width: 800px) {
-  .kv-compare-grid, .kv-size-picker, .kv-quant-paths {
+  .kv-compare-grid, .kv-size-picker, .kv-quant-paths, .kv-page-lifecycle {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 640px) {
-  .kv-quant-flow {
+  .kv-quant-flow, .kv-grouping-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -100,6 +100,7 @@ export default function AclGraphAnalysis({
   eyebrow = "PROBLEM-DRIVEN RESEARCH GAP ANALYSIS",
   testId = "aclgraph-analysis",
   problemLabels,
+  renderProblemIntro,
   renderProblemFooter,
   globalScopeLabel,
   copy = {},
@@ -113,6 +114,7 @@ export default function AclGraphAnalysis({
   problemGroups?: readonly ProblemGroup[];
   generalTopic?: boolean;
   problemLabels?: Partial<ProblemLabels>;
+  renderProblemIntro?: (problem: AclGraphProblem) => ReactNode;
   globalScopeLabel?: string;
   renderProblemFooter?: (problem: AclGraphProblem) => ReactNode;
   copy?: AnalysisCopy;
@@ -169,7 +171,13 @@ export default function AclGraphAnalysis({
   useEffect(() => {
     if (paginateProblems || !problemParam || !problems.some(problem => problem.id === problemParam)) return;
     setActiveProblemId(problemParam);
-    if (!cardParam) scrollToProblem(problemParam);
+    if (cardParam) return;
+    if (document.getElementById(`problem-${problemParam}`)) {
+      scrollToProblem(problemParam);
+    } else {
+      resetFilters();
+      scrollAfterRender(problemParam);
+    }
   }, [paginateProblems, problemParam, cardParam, problems]);
 
   useEffect(() => {
@@ -239,8 +247,12 @@ export default function AclGraphAnalysis({
     params.set("problem", problem.id);
     params.delete("card");
     setQuery(params, { replace: true });
+    scrollAfterRender(problem.id);
+  }
+
+  function scrollAfterRender(problemId: string) {
     if (jumpFrame.current !== undefined) window.cancelAnimationFrame(jumpFrame.current);
-    jumpFrame.current = window.requestAnimationFrame(() => scrollToProblem(problem.id));
+    jumpFrame.current = window.requestAnimationFrame(() => scrollToProblem(problemId));
   }
 
   function resetFilters() {
@@ -323,6 +335,7 @@ export default function AclGraphAnalysis({
         </header>}
 
         {!isMaterialSearch && <>
+        {renderProblemIntro?.(problem)}
         <div className="acl-gap-panel">
           <div className="acl-gap-grid">
             <div className="acl-gap-step acl-gap-background">

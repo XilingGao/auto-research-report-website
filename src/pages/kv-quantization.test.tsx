@@ -5,7 +5,7 @@ import index from "../../public/word-reports/topics.json";
 import TopicPages, { type TopicIndex } from "./TopicPages";
 import { filterAclGraphProblems } from "./AclGraphAnalysis";
 import { validateAclGraphProblems } from "./aclgraph-analysis";
-import { kvFp8Benchmark, kvQuantizationProblems } from "./kv-quantization-data";
+import { kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
 
 function renderTopic(path: string) {
   return renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>
@@ -56,6 +56,37 @@ describe("KV cache quantization topic", () => {
     }
   });
 
+  it("connects the reading aids to the canonical evidence cards and source", () => {
+    const html = renderTopic("/topics/kv-quantization?view=analysis");
+    const grouping = html.match(/<figure[^>]*aria-labelledby="kv-grouping-title"[^>]*>([\s\S]*?)<\/figure>/)?.[1];
+    expect(grouping).toContain("K 按通道，同一列一组");
+    expect(grouping).toContain("V 按 token，同一行一组");
+    expect(grouping).toContain("problem=quantization-granularity&amp;card=paper-kivi");
+
+    const serving = html.match(/<section[^>]*aria-labelledby="kv-serving-metrics-title"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+    expect(serving).toContain("problem=paged-layout&amp;card=pr-ascend-11228");
+    expect(serving).toContain("problem=attention-consumption&amp;card=pr-vllm-24914");
+    expect(serving).toContain("problem=serving-benefit&amp;card=paper-rethinking");
+    expect(serving).toContain(kvQueryFusionBenchmark.url);
+    expect(serving).toContain(kvQueryFusionBenchmark.medianItl);
+    expect(serving).toContain(kvQueryFusionBenchmark.medianTtft);
+  });
+
+  it("shows the page lifecycle before the paging analysis and links to the guide and PR", () => {
+    const analysis = renderTopic("/topics/kv-quantization?view=analysis&problem=paged-layout");
+    const paging = analysis.slice(analysis.indexOf('id="problem-paged-layout"'));
+    const intro = paging.slice(0, paging.indexOf('class="acl-gap-panel"'));
+    expect(intro).toContain('aria-labelledby="kv-page-figure-title"');
+    expect(intro).toContain("A 的第 2 页");
+    expect(intro).toContain("B 的第 1 页");
+    expect(intro).toContain('href="/topics/kv-quantization#kv-cache-reading"');
+    expect(intro).toContain("problem=paged-layout&amp;card=pr-ascend-18485");
+
+    const guide = renderTopic("/topics/kv-quantization#kv-cache-reading");
+    expect(guide).toContain('id="kv-cache-reading"');
+    expect(guide).toContain("同一份历史 KV，三种用法");
+  });
+
   it("opens a source card from a direct link in the normal topic route", () => {
     const html = renderTopic("/topics/kv-quantization?view=analysis&problem=paged-layout&card=pr-ascend-11228");
     expect(html).toContain("<h1>KV Cache 量化</h1>");
@@ -63,5 +94,23 @@ describe("KV cache quantization topic", () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain("为昇腾 A3 稀疏注意力接入打包的 C8 KV 布局");
     expect(html).toContain('href="https://github.com/vllm-project/vllm-ascend/pull/11228"');
+  });
+
+  it("distinguishes the two prefill window policies and links each to its source", () => {
+    const html = renderTopic("/topics/kv-quantization?view=analysis&problem=quantization-granularity");
+    expect(html).toContain("KIVI 作者的 Llama 实现</th><td>128 / 8</td><td>8 / 128</td>");
+    expect(html).toContain("昇腾插件的 KIVI INT4 实现</th><td>128 / 8</td><td>128 / 8</td>");
+    for (const url of Object.values(kiviWindowSources)) expect(html).toContain(`href="${url}"`);
+  });
+
+  it("keeps the independent GSM8K run searchable and linked separately from MMLU-Pro", () => {
+    const matches = filterAclGraphProblems(kvQuantizationProblems, "pr", "GSM8K");
+    expect(matches.flatMap(problem => problem.prs.map(card => card.id))).toContain("pr-hust-693");
+    const html = renderTopic("/topics/kv-quantization?view=analysis&problem=serving-benefit&card=pr-hust-693");
+    expect(html).toContain('role="dialog"');
+    for (const url of [kvAscendBenchmark.quickTest, kvAscendBenchmark.gsm8k]) expect(html).toContain(`href="${url}"`);
+    expect(html).toContain("142/200");
+    expect(html).toContain("195/200");
+    expect(html).toContain("PR #791");
   });
 });
