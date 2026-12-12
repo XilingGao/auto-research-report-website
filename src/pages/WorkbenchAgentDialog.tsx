@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { createPortal } from "react-dom";
 
@@ -11,7 +11,7 @@ export default function WorkbenchAgentDialog({ title, onClose, children, alert =
     const style = getComputedStyle(item);
     return style.display !== "none" && style.visibility !== "hidden";
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = ref.current!;
     const keydown = (event: KeyboardEvent) => {
@@ -25,7 +25,7 @@ export default function WorkbenchAgentDialog({ title, onClose, children, alert =
     element.addEventListener("keydown", keydown);
     return () => { element.removeEventListener("keydown", keydown); if (previous?.isConnected) previous.focus(); };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current!;
     const items = targets();
     (items.find(item => item.matches("input, textarea, select")) || items[0] || element).focus();

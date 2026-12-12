@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { MaterialManifestView, MaterialReceipt, MaterialSelection, ResearchRunMaterialManifest } from "./workbench-research-contracts";
-import { isManifestRebuildError } from "./workbench-material-manifest-api";
+import { isManifestRebuildError, manifestConfirmationErrorMessage } from "./workbench-material-manifest-api";
+import { isAgentAbortError } from "./workbench-agent-contracts";
 import "./workbench-material-manifest.css";
 
 export interface WorkbenchMaterialManifestCardProps {
@@ -51,8 +52,9 @@ function Card({ view, feeSummary, onConfirm, onRebuild, disabled }: WorkbenchMat
     busy.current = true; setPending(true); setError("");
     try { await onConfirm(manifest); }
     catch (failure) {
+      if (isAgentAbortError(failure)) return;
       if (isManifestRebuildError(failure)) setConflict(true);
-      else setError("确认失败，请检查网络后重试。");
+      else setError(manifestConfirmationErrorMessage(failure));
     } finally { busy.current = false; setPending(false); }
   }
 

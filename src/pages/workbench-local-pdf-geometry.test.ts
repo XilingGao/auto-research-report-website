@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport } from "pdfjs-dist";
 import type { PDFDocumentLoadingTask, PDFPageProxy } from "pdfjs-dist";
@@ -22,7 +21,7 @@ function syntheticPdf() {
 }
 let task: PDFDocumentLoadingTask, page: PDFPageProxy;
 beforeAll(async () => {
-  GlobalWorkerOptions.workerSrc = fileURLToPath(new URL("../../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url));
+  GlobalWorkerOptions.workerSrc = new URL("../../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url).href;
   task = getDocument({ data: syntheticPdf().bytes, isEvalSupported: false });
   page = await (await task.promise).getPage(2);
 });

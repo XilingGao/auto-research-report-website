@@ -7,6 +7,11 @@ import {
 import type { SkillArtifact, SkillRunView, SkillSseEnvelope } from "./workbench-research-contracts";
 import "./workbench-research-artifacts.css";
 
+/** Literal React text: no arbitrary HTML, remote images, or HTML injection. */
+export function renderSafeSkillMarkdown(markdown: string): ReactNode {
+  return <pre className="wb-research-plain-text">{markdown}</pre>;
+}
+
 export type WorkbenchSkillRunPanelProps = {
   projectId: string;
   authzEpoch: string | number;
@@ -249,7 +254,7 @@ function SkillRunPanel({ projectId, runIds, api, canWrite = false, renderMarkdow
               <h4>{artifactLabels[artifact.kind]} · {artifact.state === "partial" ? "部分产物" : "产物"}</h4>
               {unavailable ? <p>正文已撤销或超过保留期，当前无法读取。</p> : <>
                 {!!artifact.readLimitations.length && <ul className="wb-research-warning" aria-label="阅读局限">{artifact.readLimitations.map((text, i) => <li key={i}><strong>{text}</strong></li>)}</ul>}
-                <div className="wb-research-markdown">{renderMarkdown ? renderMarkdown(artifact.markdown) : <pre className="wb-research-plain-text">{artifact.markdown}</pre>}</div>
+                <div className="wb-research-markdown">{(renderMarkdown ?? renderSafeSkillMarkdown)(artifact.markdown)}</div>
               </>}
             </section>;
           })}
