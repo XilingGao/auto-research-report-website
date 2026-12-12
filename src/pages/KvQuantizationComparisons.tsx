@@ -1,12 +1,12 @@
-import { useState } from "react";
+import KvShareLink from "./KvShareLink";
+import { bitWidths, guideLink, loads, platforms, type Bits, type ChangeSelection, type GuideSelection } from "./kv-experiments";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { analysisLink, kvquantPdf } from "./kv-quantization-data";
-import { platformCases, qualityByBits, quantizationMethods } from "./kv-quantization-comparisons";
+import { qualityByBits, quantizationMethods } from "./kv-quantization-comparisons";
 import "./kv-quantization-comparisons.css";
 
-const bitWidths = [2, 3, 4] as const;
-type Bits = keyof typeof qualityByBits;
+type ComparisonProps = { selection: GuideSelection; change: ChangeSelection };
 
 // Keep every published table in the reader snapshot, even when another width is selected.
 function QualityTable({ bits, selected }: { bits: Bits; selected: boolean }) {
@@ -32,15 +32,14 @@ function QualityTable({ bits, selected }: { bits: Bits; selected: boolean }) {
   </table>;
 }
 
-function QualityComparison() {
-  const [bits, setBits] = useState<Bits>(3);
+function QualityComparison({ selection: { bits }, change }: ComparisonProps) {
   const data = qualityByBits[bits];
-  return <figure className="kv-quant-figure kv-quality">
+  return <figure className="kv-quant-figure kv-quality" id="kv-quality" tabIndex={-1}>
     <figcaption>同一模型、相同位宽，保留的信息一样多吗？</figcaption>
     <p>用 LLaMA-7B 预测 WikiText-2 中的下一个 token。困惑度（PPL）越低，模型在这份语料上预测得越好。切换位宽，看看额外保留 1% 的异常值会怎样。</p>
     <div className="kv-size-presets" role="group" aria-label="对比位宽">
       {bitWidths.map(value => <button type="button" key={value}
-        aria-pressed={bits === value} onClick={() => setBits(value)}>{value} 位</button>)}
+        aria-pressed={bits === value} onClick={() => change({ bits: value }, "kv-quality")}>{value} 位</button>)}
     </div>
     {bitWidths.map(value => <QualityTable key={value} bits={value} selected={value === bits} />)}
     <p role="status">同为 {bits} 位，单独保存 1% 异常值后，KVQuant 的缓存估算多了 {(data.sparseSize - data.size).toFixed(1)} GB，困惑度从 {data.quant.toFixed(2)} 降至 {data.sparse.toFixed(2)}。</p>
@@ -52,11 +51,13 @@ function QualityComparison() {
     <div className="kv-guide-links">
       <a href={kvquantPdf + "#page=7"} target="_blank" rel="noreferrer">核对 KVQuant 表 1 和 §4.1</a>
       <Link to={analysisLink("quantization-granularity")}>看 K 和 V 的分组示意</Link>
+      <Link to={analysisLink("model-quality")}>长文问答还能答对吗？</Link>
+      <KvShareLink to={guideLink({ bits }, "kv-quality")} label="复制位宽对比链接" />
     </div>
   </figure>;
 }
 
-export function KvMethodComparison() {
+export function KvMethodComparison(props: ComparisonProps) {
   return <section aria-labelledby="kv-methods">
     <h2 id="kv-methods" tabIndex={-1}>同一篇长文，哪种量化方法值得先试？</h2>
     <p>先决定哪些层要压缩、哪些数共享刻度，再检查读取时要做什么。下表列出五种具体做法，点方法名可查看对应论文或工程改动。</p>
@@ -72,21 +73,15 @@ export function KvMethodComparison() {
         <td><span className="kv-mobile-label">代价</span>{row.cost}</td>
       </tr>)}</tbody>
     </table>
-    <QualityComparison />
+    <QualityComparison {...props} />
   </section>;
 }
 
-const platforms = [...new Set(platformCases.map(item => item.platform))];
-const loads = [...new Set(platformCases.map(item => item.load))];
-
-export function KvPlatformComparison() {
-  const [platform, setPlatform] = useState("");
-  const [load, setLoad] = useState("");
-  const matches = platformCases.filter(item =>
-    (!platform || item.platform === platform) && (!load || item.load === load));
-  function reset() {
-    setPlatform("");
-    setLoad("");
+export function KvPlatformComparison({ selection, change }: ComparisonProps) {
+  const { platform, load, matches, opened } = selection;
+  function filter(newPlatform: string, newLoad: string) {
+    change({ platform: platforms.find(value => value === newPlatform) ?? "",
+      load: loads.find(value => value === newLoad) ?? "", opened: [] }, "kv-platforms");
   }
 
   return <section aria-labelledby="kv-platforms">
@@ -94,21 +89,24 @@ export function KvPlatformComparison() {
     <p>只写一份摘要，可以先看相邻两个 token 的生成间隔。多人同时请求摘要，还要看整批何时完成、有多少人能按时收到回复。展开一行可看测试条件、适用范围和原始数据。</p>
     <div className="kv-case-list">
       <div className="kv-case-tools">
-        <label>硬件平台<select value={platform} onChange={event => setPlatform(event.target.value)}>
+        <label>硬件平台<select value={platform} onChange={event => filter(event.target.value, load)}>
           <option value="">全部平台</option>
           {platforms.map(value => <option key={value}>{value}</option>)}
         </select></label>
-        <label>负载类型<select value={load} onChange={event => setLoad(event.target.value)}>
+        <label>负载类型<select value={load} onChange={event => filter(platform, event.target.value)}>
           <option value="">全部负载</option>
           {loads.map(value => <option key={value}>{value}</option>)}
         </select></label>
         <div className="kv-case-count"><span role="status">共 {matches.length} 组对照</span>
-          <button type="button" onClick={reset} disabled={!platform && !load}>重置筛选</button>
+          <button type="button" onClick={() => filter("", "")} disabled={!platform && !load && opened.length === 0}>重置筛选</button>
         </div>
       </div>
       {matches.length === 0 && <p className="kv-case-empty">本页还没有这组条件的公开对照。可放宽一项筛选，其他平台的数字不能直接套用。</p>}
-      {matches.map(item => <details key={item.model + item.platform + item.load} className="kv-case">
-        <summary>
+      {matches.map(item => <details key={item.id} className="kv-case" id={"kv-" + item.id} open={opened.includes(item.id)}>
+        <summary onClick={event => {
+          event.preventDefault();
+          change({ opened: opened.includes(item.id) ? opened.filter(id => id !== item.id) : [...opened, item.id] }, "kv-platforms");
+        }}>
           <span className="kv-case-platform"><strong>{item.platform}</strong> <span>{item.model}</span></span>{" "}
           <span className="kv-case-input"><strong>{item.load}</strong> <span>{item.input} token</span></span>{" "}
           <span className="kv-case-result"><span>{item.metric}</span> {item.result}</span>
@@ -117,7 +115,10 @@ export function KvPlatformComparison() {
         <div className="kv-case-body">
           <p><strong>实验条件</strong> {item.conditions}</p>
           <p><strong>怎样判断</strong> {item.advice}</p>
-          <a href={item.url} target="_blank" rel="noreferrer">{item.source} <ArrowUpRight size={15} aria-hidden="true" /></a>
+          <div className="kv-guide-links">
+            <a href={item.url} target="_blank" rel="noreferrer">{item.source} <ArrowUpRight size={15} aria-hidden="true" /></a>
+            <KvShareLink to={guideLink({ platform, load, opened: [item.id] }, "kv-platforms")} label="复制这组实验链接" />
+          </div>
         </div>
       </details>)}
     </div>

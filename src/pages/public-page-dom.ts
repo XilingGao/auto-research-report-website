@@ -16,7 +16,9 @@ export type RenderedBlock = {
 };
 
 export function publicPageRoute(hash: string) {
-  const [path, search] = hash.replace(/^#/, "").split("?");
+  // KV links can point into the same archived guide or problem via a nested fragment.
+  const route = hash.replace(/^#/, "");
+  const [path, search] = (route.startsWith("/topics/kv-quantization") ? route.split("#", 1)[0] : route).split("?");
   if (
     !/^\/(?:$|contributors$|reports(?:\/(?:latest|\d{4}-\d{2}-\d{2}))?$|(?:topics|group-mods)(?:\/[a-z0-9-]+)?$)/.test(
       path,

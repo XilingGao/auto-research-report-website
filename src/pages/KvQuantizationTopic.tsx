@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowDown } from "lucide-react";
 import AclGraphAnalysis from "./AclGraphAnalysis";
+import KvShareLink from "./KvShareLink";
+import KvQualityEvidence from "./KvQualityEvidence";
+import KvAttentionError from "./KvAttentionError";
+import { findExperiments, guideLink, guideParams, readGuideSelection, type ChangeSelection, type GuideSelection } from "./kv-experiments";
 import KvQuantizationExample from "./KvQuantizationExample";
 import { resolveAclGraphSearch } from "./AclGraphTopic";
 import TopicDetailLayout from "./TopicDetailLayout";
@@ -10,6 +14,7 @@ import { getAclGraphAnalysisStats, type AclGraphProblem } from "./aclgraph-analy
 import { KvMethodComparison, KvPlatformComparison } from "./KvQuantizationComparisons";
 import { analysisLink, kvTopicPath as path, kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
 import "./kv-quantization.css";
+import "./kv-reading.css";
 
 const cacheReadingId = "kv-cache-reading";
 const guideSteps = [
@@ -35,6 +40,7 @@ export const kvQuantizationStats = getAclGraphAnalysisStats(kvQuantizationProble
 
 const progressCards: Record<string, readonly (readonly [string, string])[]> = {
   "quantization-granularity": [["paper-kivi", "KIVI 的分组实验"], ["paper-kvquant", "KVQuant 的质量对照"]],
+  "model-quality": [["paper-kvtuner", "KVTuner 的逐层位宽实验"]],
   "paged-layout": [["paper-kitty", "Kitty 的页布局"], ["pr-ascend-11228", "Ascend C8 容量对照"]],
   "attention-consumption": [["paper-bitdecoding", "BitDecoding 的算术路径"], ["pr-vllm-24914", "Q 量化融合 PR"]],
   "serving-benefit": [["pr-hust-693", "双卡 910B2 的动态 INT8 实测"], ["pr-vllm-33695", "滑窗层的 BF16／FP8 对照"], ["paper-rethinking", "输出长度与服务吞吐"]],
@@ -43,7 +49,22 @@ const progressCards: Record<string, readonly (readonly [string, string])[]> = {
 function ProgressLinks(problem: AclGraphProblem) {
   return <ul className="kv-progress-links" aria-label={`${problem.shortTitle}证据`}>
     {problem.id === "quantization-granularity" && <li>
+      <Link to={analysisLink("model-quality")}>怎样验证分组后的质量？</Link>
+    </li>}
+    {problem.id === "attention-consumption" && <li>
+      <Link to={analysisLink("serving-benefit") + "#kv-benefit-cases"}>算得快，整批就会更早完成吗？</Link>
+    </li>}
+    {problem.id === "paged-layout" && <li>
+      <Link to={analysisLink("attention-consumption")}>低比特页怎样参与计算？</Link>
+    </li>}
+    {problem.id === "quantization-granularity" && <li>
       <Link to={`${path}#kv-methods`}>对照五种方法与 2 至 4 位的质量差异</Link>
+    </li>}
+    {problem.id === "model-quality" && <li>
+      <Link to={analysisLink("quantization-granularity", "paper-kvquant")}>KVQuant 的困惑度对照</Link>
+    </li>}
+    {problem.id === "model-quality" && <li>
+      <Link to={analysisLink("serving-benefit", "pr-hust-693")}>MMLU-Pro 和 GSM8K 的评分条件</Link>
     </li>}
     {problem.id === "serving-benefit" && <li>
       <Link to={`${path}#kv-platforms`}>按硬件、输入长度与并发查看对照</Link>
@@ -141,7 +162,7 @@ function KvPageLifecycleFigure() {
 function KvServingEvidence() {
   const benchmark = kvQueryFusionBenchmark;
   return <section className="kv-problem-inset" aria-labelledby="kv-serving-metrics-title">
-    <h3 id="kv-serving-metrics-title">服务出现这些现象时，先看哪些指标？</h3>
+    <h3 id="kv-serving-metrics-title" tabIndex={-1}>服务出现这些现象时，先看哪些指标？</h3>
     <table className="kv-serving-table" aria-labelledby="kv-serving-metrics-title">
       <thead><tr><th scope="col">现象</th><th scope="col">先查什么</th><th scope="col">相关证据</th></tr></thead>
       <tbody>
@@ -167,7 +188,25 @@ function KvServingEvidence() {
       <p>vLLM PR #24914 对照 Q 量化可融合前后的服务表现。测试中，中位 ITL 为 <strong>{benchmark.medianItl}</strong>，中位 TTFT 为 <strong>{benchmark.medianTtft}</strong>。两者变化方向相反，完整请求耗时还要结合实际输出长度。</p>
       <p className="kv-serving-conditions">{benchmark.conditions} · 该组数据仅报告一次对照。<a href={benchmark.url} target="_blank" rel="noreferrer">查看原始测试表</a></p>
     </div>
-    <h4 id="kv-ascend-results">同一批题换成 INT8，双卡昇腾 910B2 上发生了什么？</h4>
+    <h4 id="kv-benefit-cases" tabIndex={-1}>每秒输出更多，整批请求会更早结束吗？</h4>
+    <p>先分别比较每组实验自己的基线。<strong>整批耗时 = 实际输出总量 ÷ 整批平均输出速率</strong>，两项必须取自同一批请求、同一段计时。</p>
+    <div className="kv-outcomes">
+      <div>
+        <h4>吞吐提高，整批也更快</h4>
+        <strong>672.6 → 585.2 秒</strong>
+        <p>单张 H100，Llama-3.1-8B，FlashAttention-3。并发 8，共 150 个请求，输入约 2 万、输出约 2 千个 token，长度浮动 ±15%。缓存从 BF16 换成 FP8，输出速率从 450.3 升至 517.5 token/s，耗时缩短约 13%。该表未给出同批质量。</p>
+        <a href={kvFp8Benchmark.url.split("#")[0] + "#throughput-under-load"} target="_blank" rel="noreferrer">vLLM 表 4</a>
+      </div>
+      <div>
+        <h4>吞吐提高，整批反而更晚</h4>
+        <strong>669.64 → 671.25 秒</strong>
+        <p>双卡 910B2 的 MMLU-Pro 测试中，换用动态 INT8 后，每秒输出多了 2.18%，实际生成的 token 却多了 2.42%。按原始数据复算，输出量增加得更多，整批耗时增加约 0.24%。</p>
+        <a href={kvAscendBenchmark.quickTest} target="_blank" rel="noreferrer">核对 200 题单轮记录</a>
+      </div>
+    </div>
+    <p>两项实验的模型、缓存格式和请求都不同，无法从中分离硬件的影响。要定位差异，先在同一服务固定输入、输出长度和并发，核实实际算子与回退路径。再允许自然结束，按题复核输出量、质量和耗时。</p>
+    <KvShareLink to={analysisLink("serving-benefit") + "#kv-benefit-cases"} label="复制收益案例链接" />
+    <h4 id="kv-ascend-results" tabIndex={-1}>同一批题换成 INT8，双卡昇腾 910B2 上发生了什么？</h4>
     <p>{kvAscendBenchmark.conditions}</p>
     <table className="kv-serving-table kv-result-table">
       <caption>MMLU-Pro 固定 200 题，每种配置各跑一轮</caption>
@@ -176,13 +215,15 @@ function KvServingEvidence() {
         <th scope="row">{metric}</th><td>{baseline}</td><td>{int8}</td>
       </tr>)}</tbody>
     </table>
-    <p>引擎报告的是给定内存预算能存多少个 token。INT8 这一轮多生成了 16,695 个 token，每秒输出多了 2.18%，但用户平均多等了 5.61 秒才看到首个 token，整批题也晚了 1.61 秒完成。<a href={kvAscendBenchmark.quickTest} target="_blank" rel="noreferrer">MMLU-Pro 逐题配对与计时方法</a></p>
-    <p><strong>换一组题看质量。</strong>独立的 GSM8K 前 200 题中，默认 KV 答对 194 题（97.0%），动态 INT8 答对 195 题（97.5%）。实际输入为 761–1,654 个 token，客户端并发 8。两组分别有 1、2 题达到输出长度上限，均计入分母。<a href={kvAscendBenchmark.gsm8k} target="_blank" rel="noreferrer">GSM8K 评分与截断记录</a></p>
+    <p>引擎报告的是给定内存预算能存多少个 token。INT8 这一轮多生成了 16,695 个 token，用户平均多等了 5.61 秒才看到首个 token，整批题晚了 1.61 秒完成。<Link to={analysisLink("model-quality") + "#kv-pairs"}>多答对 3 题，哪些题的对错变了？</Link></p>
+    <p id="kv-gsm8k" tabIndex={-1}><strong>换一组题看质量。</strong>独立的 GSM8K 前 200 题中，默认 KV 答对 194 题（97.0%），动态 INT8 答对 195 题（97.5%）。实际输入为 761–1,654 个 token，客户端并发 8。两组分别有 1、2 题达到输出长度上限，均计入分母。<a href={kvAscendBenchmark.gsm8k} target="_blank" rel="noreferrer">GSM8K 评分与截断记录</a></p>
+    <KvShareLink to={analysisLink("serving-benefit") + "#kv-gsm8k"} label="复制 GSM8K 链接" />
     <p><strong>换长输入看速率。</strong>另用重复文本、并发 8、输出 512 个 token 测试。把停止接收请求后等待剩余请求完成的时间也算进去，4,096 和 16,384 个输入 token 下，INT8 的输出速率分别比默认 KV 低 3.96% 和 12.02%。这组合成输入只测了性能。<Link replace to={analysisLink("serving-benefit", "pr-hust-693")}>查看平台适配条件与实验边界</Link></p>
   </section>;
 }
 
 function RelatedEvidence(problem: AclGraphProblem) {
+  if (problem.id === "model-quality") return <KvQualityEvidence />;
   if (problem.id === "quantization-granularity") return <KvGroupingFigure />;
   if (problem.id === "attention-consumption") return <p className="kv-guide-links">
     <Link to={`${path}#${cacheReadingId}`}>看同一份缓存的三种计算路径</Link>
@@ -331,10 +372,39 @@ function AttentionPathsFigure() {
   </figure>;
 }
 
-function KvQuantizationGuide() {
+const scenarios = [
+  ["长文放不进显存", "估算缓存大小", path + "#kv-size-latency"],
+  ["首字等得久", "查排队与读入耗时", analysisLink("serving-benefit") + "#kv-serving-metrics-title"],
+  ["越写越慢", "看每步如何读缓存", path + "#kv-cache-reading"],
+  ["吞吐提高，整批却更慢", "核对实际输出量", analysisLink("serving-benefit") + "#kv-benefit-cases"],
+  ["长文里找错了信息", "检查不同长度的质量", analysisLink("model-quality")],
+  ["换到昇腾没有提速", "核对配置与负载", analysisLink("serving-benefit", "pr-hust-693")],
+];
+
+const relatedTopics = [
+  ["sparse-kv", "稀疏 KV", "量化让每个数占得更少。能否再减少每一步需要读取的位置？"],
+  ["kv-eviction", "KV 缓存驱逐", "容量增加后仍放不下新请求时，哪些页能腾出来？"],
+  ["pd-disaggregation", "PD 分离", "缓存跨设备交接时，少传的数据能否抵消转换和等待？"],
+  ["aclgraph", "图重放", "缓存的地址或缩放系数变化后，捕获的计算还能复用吗？"],
+  ["speculative-decoding", "推测解码", "一次验证多个候选时，读取历史与转换数据的代价怎样变？"],
+  ["slo-inference-execution", "面向 SLO 的推理执行优化", "能同时服务更多人时，有多少人仍能按时收到答复？"],
+];
+
+function KvQuantizationGuide({ selection, change }: { selection: GuideSelection; change: ChangeSelection }) {
   return <article className="kv-quant-guide" aria-label="KV Cache 量化导引">
+    <div className="kv-start">
+      <details className="kv-scenarios">
+        <summary>我的场景适合 KV 量化吗？<span>按现象找答案</span></summary>
+        <nav className="kv-reading-grid" aria-label="按现象找答案">
+          {scenarios.map(([symptom, next, to]) => <Link key={symptom} to={to}>
+            <strong>{symptom}</strong><span>{next} →</span>
+          </Link>)}
+        </nav>
+      </details>
+      <Link className="kv-search-link" to={path + "?view=analysis&panel=materials"}>查论文、PR 与实验</Link>
+    </div>
     <nav className="kv-guide-nav" aria-label="导引章节">
-      {guideSteps.map(step => <Link key={step.id} to={`${path}#${step.id}`}>
+      {guideSteps.map(step => <Link key={step.id} to={guideLink(selection, step.id)}>
         {step.label}<ArrowDown size={15} aria-hidden="true" />
       </Link>)}
     </nav>
@@ -356,6 +426,7 @@ function KvQuantizationGuide() {
       <p>假设要把 0.2、0.3、0.5 和 8.0 存进缓存。我们给它们选一把共用的尺子，把每个数舍入到最近的刻度。每个数只存 4 位的刻度编号，整组再存一份刻度间距。读回来时，用编号乘以间距，就能得到原值的近似值。</p>
       <KvQuantizationExample />
       <p>共用一把尺子的数叫作一组，刻度间距叫作缩放系数。组越小，通常越容易照顾到小数值，也需要存下更多系数。<Link to={analysisLink("quantization-granularity")}>看 K 和 V 分别怎样分组</Link></p>
+      <KvAttentionError mode={selection.mode} change={change} />
     </section>
     <section aria-labelledby="kv-size-latency">
       <h2 id="kv-size-latency" tabIndex={-1}>同一份文档，缓存减半后生成会更快吗？</h2>
@@ -384,32 +455,64 @@ function KvQuantizationGuide() {
         <Link to={analysisLink("attention-consumption")}>不同后端怎么计算</Link>
       </div>
     </section>
-    <KvMethodComparison />
-    <KvPlatformComparison />
+    <KvMethodComparison selection={selection} change={change} />
+    <KvPlatformComparison selection={selection} change={change} />
+    <section aria-labelledby="kv-related">
+      <h2 id="kv-related" tabIndex={-1}>沿着这个问题继续读</h2>
+      <nav className="kv-reading-grid" aria-label="相邻专题">
+        {relatedTopics.map(([slug, name, question]) => <Link key={slug} to={"/topics/" + slug}>
+          <strong>{name} →</strong><span>{question}</span>
+        </Link>)}
+      </nav>
+    </section>
   </article>;
 }
 
 export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
-  const [query, setQuery] = useSearchParams();
+  const [query] = useSearchParams();
+  const navigate = useNavigate();
   const location = useLocation();
-  const { section, problemId, cardId, normalizedParams, needsNormalize } = resolveAclGraphSearch(query, kvQuantizationProblems);
-  const hasTarget = Boolean(problemId || cardId);
-  const guideTarget = section === "guide" && guideSteps.find(step => location.hash === `#${step.id}`);
-
+  const { section, problemId, cardId, normalizedParams } = resolveAclGraphSearch(query, kvQuantizationProblems);
+  const selection = readGuideSelection(query);
+  const editing = useRef(false);
+  if (section === "guide") {
+    guideParams(selection).forEach((value, name) => normalizedParams.append(name, value));
+  } else if (normalizedParams.has("panel") && query.get("kind") === "experiment") {
+    normalizedParams.set("kind", "experiment");
+  }
+  const canonical = normalizedParams.toString();
+  const change: ChangeSelection = (fields, anchor) => {
+    const params = new URLSearchParams();
+    query.forEach((value, name) => { if (/^utm_/i.test(name)) params.append(name, value); });
+    guideParams({ ...selection, ...fields }).forEach((value, name) => params.append(name, value));
+    // Keep the control under the pointer while updating the shareable URL.
+    editing.current = true;
+    navigate({ search: params.toString(), hash: "#" + anchor }, { replace: true, preventScrollReset: true });
+  };
+  const fragment = location.hash.slice(1);
+  const focusId = fragment === "kv-platforms" && selection.opened.length === 1
+    ? "kv-" + selection.opened[0] : fragment;
   useEffect(() => {
-    if (guideTarget) {
-      const heading = document.getElementById(guideTarget.id);
-      heading?.scrollIntoView({ block: "start" });
-      heading?.focus({ preventScroll: true });
-    } else if (!hasTarget) {
+    if (editing.current) {
+      editing.current = false;
+      return;
+    }
+    if (cardId || query.has("panel")) return;
+    const target = focusId.startsWith("kv-") && document.getElementById(focusId);
+    if (target) {
+      const heading = target.matches("details") ? target.querySelector("summary") ?? target : target;
+      heading.scrollIntoView({ block: "start" });
+      heading.focus({ preventScroll: true });
+    } else if (!problemId) {
       window.scrollTo(0, 0);
     }
-  }, [section, hasTarget, guideTarget]);
+  }, [location.key, focusId, problemId, cardId, query]);
   useEffect(() => {
-    if (needsNormalize) setQuery(normalizedParams, { replace: true, state: location.state });
-  }, [needsNormalize, normalizedParams, setQuery, location.state]);
+    if (canonical !== query.toString()) navigate({ search: canonical, hash: location.hash }, { replace: true, state: location.state });
+  }, [canonical, query, navigate, location.hash, location.state]);
 
   return <TopicDetailLayout
+    className="kv-topic"
     title={topic.title}
     subtitle="从缓存字节数到输出质量、注意力执行与推理服务表现"
     navLabel="KV Cache 量化专题分区"
@@ -419,7 +522,7 @@ export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
       current: section === id ? "page" : undefined,
     }))}
   >
-    {section === "guide" ? <KvQuantizationGuide /> : <AclGraphAnalysis problems={kvQuantizationProblems} paginateProblems browseAllMaterials copy={{
+    {section === "guide" ? <KvQuantizationGuide selection={selection} change={change} /> : <AclGraphAnalysis problems={kvQuantizationProblems} paginateProblems browseAllMaterials searchExperiments={findExperiments} copy={{
       title: "从量化误差到服务表现",
       background: "背景与场景",
       progress: "现有工作与进展",

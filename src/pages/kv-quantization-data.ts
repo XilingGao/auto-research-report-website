@@ -12,6 +12,8 @@ const kivi = "https://proceedings.mlr.press/v235/liu24bz.html";
 export const kiviPdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/liu24bz/liu24bz.pdf";
 const kvquant = "https://proceedings.neurips.cc/paper_files/paper/2024/hash/028fcbcf85435d39a40c4d61b42c99a4-Abstract-Conference.html";
 export const kvquantPdf = "https://proceedings.neurips.cc/paper_files/paper/2024/file/028fcbcf85435d39a40c4d61b42c99a4-Paper-Conference.pdf";
+const kvTunerPdf = "https://raw.githubusercontent.com/mlresearch/v267/main/assets/li25dd/li25dd.pdf";
+export const kvTunerTable = kvTunerPdf + "#page=9";
 const kitty = "https://proceedings.mlsys.org/paper_files/paper/2026/hash/e4d8d1b5120be349d3fff8878650cf45-Abstract-Conference.html";
 const kittyPdf = "https://proceedings.mlsys.org/paper_files/paper/2026/file/e4d8d1b5120be349d3fff8878650cf45-Paper-Conference.pdf";
 const bitdecoding = "https://ieeexplore.ieee.org/document/11408481/";
@@ -163,7 +165,51 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     ],
   },
   {
-    id: "paged-layout", index: 2, slug: "paged-layout",
+    id: "model-quality", index: 2, slug: "model-quality",
+    title: "压缩历史 K/V 后，模型还能从长文中找对信息吗？", shortTitle: "量化误差与模型质量", priorityBadge: "质量评估",
+    gap: {
+      keyTakeaway: "平均位宽相同，分配给不同层的精度可以不同。既要看长文里能否找对信息，也要核对原本答对的题。",
+      background: "给一批文档和带参考答案的问题，服务希望在限定的缓存预算内读完全文。固定模型、提示词、解码参数和截断规则，以浮点缓存为基线，选择各层 K、V 的位宽与分组方式，使每档长度的任务得分都满足事先约定的容许降幅。只看整批平均分可能漏掉长文中找错段落的请求。",
+      existingLimitations: "KVTuner 在离线样本上比较各层对舍入误差的敏感程度，再分配位宽。Qwen2.5-7B-Instruct 的一组实验中，平均位宽同为 4 位，逐层分配比全层统一 4 位更接近浮点基线。这个平均分不能保证每个长度、每道题都保留原有表现。",
+      researchOpportunity: "在独立样本上固定总字节预算，分别让敏感层、异常值集中的通道或最近的一段历史保留较高精度。按文档长度和答案所在位置统计答对变答错的比例，并单列截断。若换一批文档后优势消失，就要复查校准样本的代表性。",
+    },
+    papers: [
+      {
+        id: "paper-kvtuner", kind: "paper", paperId: "kvtuner", arxivId: "2502.04420",
+        title: "KVTuner: Sensitivity-Aware Layer-Wise Mixed-Precision KV Cache Quantization for Efficient and Nearly Lossless LLM Inference",
+        url: "https://proceedings.mlr.press/v267/li25dd.html",
+        authors: ["Xing Li", "Zeyu Xing", "Yiming Li", "Linping Qu", "Hui-Ling Zhen", "Yiwu Yao", "Wulong Liu", "Sinno Jialin Pan", "Mingxuan Yuan"],
+        venueOrYear: "ICML 2025", venueName: "ICML", venueTier: "peer_reviewed", publicationStatus: "accepted", readDepth: "sections",
+        summaryLine: "给容易受误差影响的层多留几位，在其他层节省空间。用同一模型的长文任务检验不同分配方案。",
+        problem: {
+          question: "模型各层受到的量化影响不同。给定平均位宽上限和允许的任务分数降幅，怎样为每一层的 K 和 V 分别选择位宽，使生成质量满足要求？",
+          inputs: "预训练模型、校准样本、后端可用的 K/V 位宽组合、平均位宽与质量预算。",
+          output: "每层一对 K、V 位宽，部署时直接使用选定配置。",
+          constraints: "按所有层 K、V 的位宽求平均，用任务分数相对浮点基线的降幅约束质量。搜索在部署前完成。",
+        },
+        method: {
+          keyIdea: "先看单层的注意力输出偏差以缩小搜索范围，再用整模型答题表现筛选分配方案。",
+          designPoints: [
+            { title: "在同一层比较候选", challengeAddressed: "相同平均位宽可以有多种 K、V 搭配", mechanism: "若另一个组合占用位宽不更多、输出误差也不更大，且至少一项更好，就淘汰被它超过的候选。" },
+            { title: "让表现相近的层共享选择", challengeAddressed: "逐层穷举的组合数增长太快", mechanism: "按保留下来的候选和误差特征给层分组，搜索各组的位宽，用整模型任务表现检查多层误差累积的影响。" },
+          ],
+        },
+        effectsAndLimits: {
+          performanceSummary: "LongBench 平均得分为 BF16 0.7956、统一 4 位 0.6343、KVTuner-C4.0 0.7960。两种低位配置的平均位宽都是 4 位。",
+          experimentalConditions: "Qwen2.5-7B-Instruct，LongBench 的 20 个数据集。取表 7 下半部分按 token 非对称量化的结果，沿用离线搜索得到的配置。",
+          limitations: "平均位宽不含缩放系数、对齐等开销。平均得分接近不代表每道题结果一致，0.0004 的差异不足以证明质量提升。",
+          engineeringApplicability: "部署前核查各层的位宽组合、读写算子和缓存布局。表 7 只报告质量，不能推出服务提速。",
+        },
+        evidenceRefs: [
+          evidence("KVTuner-search", "§5.1–5.2 · 式 4 与离线搜索", kvTunerPdf + "#page=6", "用平均位宽和任务质量约束搜索，先按层剔除候选，再合并敏感性相近的层。"),
+          evidence("KVTuner-longbench", "§6.3 · 表 7 下半部", kvTunerTable, "同一模型在 20 个长文数据集的平均分。读取 per-token-asym 一行，和上半部的 KIVI 分开。", "BF16 0.7956", "KV4 0.6343", "KVTuner-C4.0 0.7960"),
+        ],
+      },
+    ],
+    prs: [],
+  },
+  {
+    id: "paged-layout", index: 3, slug: "paged-layout",
     title: "低比特数据和量化系数怎样放进可回收的缓存页？", shortTitle: "分页布局", priorityBadge: "缓存管理",
     gap: {
       keyTakeaway: "引擎按页回收缓存。页交给下一个请求时，读取方还要找到与新数据匹配的缩放系数。",
@@ -245,7 +291,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     ],
   },
   {
-    id: "attention-consumption", index: 3, slug: "attention-consumption",
+    id: "attention-consumption", index: 4, slug: "attention-consumption",
     title: "Attention 何时应分块反量化，何时能用低精度直接算？", shortTitle: "注意力计算", priorityBadge: "执行路径",
     gap: {
       keyTakeaway: "低比特缓存可以先还原再计算，也可以直接参与低精度乘法。后端决定转换发生在哪里。",
@@ -307,7 +353,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     ],
   },
   {
-    id: "serving-benefit", index: 4, slug: "serving-benefit",
+    id: "serving-benefit", index: 5, slug: "serving-benefit",
     title: "少占显存什么时候会变成请求更快或吞吐更高？", shortTitle: "服务收益", priorityBadge: "线上负载",
     gap: {
       keyTakeaway: "同一批题的输出速率提高，整批耗时仍可能增加。要一起看实际输出量、首 token 延迟和答题质量。",

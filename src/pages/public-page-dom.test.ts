@@ -32,6 +32,9 @@ it("keeps public evidence views distinct and excludes private routes", () => {
   );
   const kv = "/topics/kv-quantization?view=analysis";
   expect(publicPageRoute(kv + "&problem=paged-layout")).toBe(kv + "&problem=paged-layout");
+  expect(publicPageRoute("#/topics/kv-quantization?bits=2#kv-quality")).toBe("/topics/kv-quantization");
+  expect(publicPageRoute("#/topics/kv-quantization#kv-error")).toBe("/topics/kv-quantization");
+  expect(publicPageRoute(kv + "&problem=model-quality#kv-ruler")).toBe(kv + "&problem=model-quality");
   const results = kv + "&panel=materials&kind=pr&q=GSM8K";
   expect(publicPageRoute(results)).toBe(kv + "&panel=materials");
   expect(publicPageRoute(results + "&problem=serving-benefit&card=pr-hust-693")).toBe(
