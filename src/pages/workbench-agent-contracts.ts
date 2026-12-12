@@ -113,7 +113,7 @@ export const SAFE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   answer_invalid_response: "回答服务返回的数据异常，本次回答未完成。", answer_empty: "回答服务未返回可用正文。",
   tool_failed: "工具未能完成执行，请稍后重试。", internal_error: "请求未能完成，请稍后重试。",
   cancelled: "已取消，未记录更细原因",
-  local_file_context_too_large: "本轮引用内容过长，请减少选中的文件后重试",
+  local_file_context_too_large: "所选内容超出本轮可处理范围，请缩小页码或问题范围；如勾选了多份文件，可适当减少选中文件。",
 };
 export function agentTurnErrorMessage(code: string | null): string {
   return code && Object.hasOwn(SAFE_ERROR_MESSAGES, code) ? SAFE_ERROR_MESSAGES[code] : SAFE_ERROR_MESSAGES.internal_error;

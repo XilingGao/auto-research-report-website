@@ -3,6 +3,7 @@ import { Link, Route, Routes, useLocation, useMatch, useParams, useSearchParams 
 import type { FlowIndex } from "./chapter-intros";
 import { localReports, useJson, type Catalog, type Report } from "./report-preview-data";
 import type { TopicIndex } from "./TopicPages";
+import { loadTopicDirectory } from "./topic-directory-loader";
 import SiteLayout from "../shell/SiteLayout";
 import { AsyncLoadBoundary, PageLoadError } from "../shell/AsyncLoadBoundary";
 import "../views/report-controls.css";
@@ -19,6 +20,7 @@ const ArchivePage = lazy(loadArchive);
 
 const DailyReportReader = lazy(() => import("./DailyReportReader"));
 const TopicPages = lazy(() => import("./TopicPages"));
+const TopicDirectoryRoute = lazy(loadTopicDirectory);
 const Contributors = lazy(() => import("./Contributors"));
 const ResearchQuery = lazy(() => import("./ResearchQuery"));
 const ContentFeedback = lazy(() => import("./ContentFeedback"));
@@ -65,6 +67,7 @@ export default function DocxPreview() {
   const workloadRoute = !!useMatch("/workloads/:slug?");
   const groupRoute = /^\/group-mods(?:\/|$)/.test(pathname);
   const topicRoute = /^\/topics(?:\/|$)/.test(pathname);
+  const topicDirectoryRoute = /^\/topics\/?$/.test(pathname);
   const feedbackRoute = pathname === "/feedback" && import.meta.env.VITE_WORKBENCH_MODE === "enabled";
   const result = useJson<Catalog>(sourceRoute || authRoute || topicRoute || groupRoute || feedbackRoute || workloadRoute ? undefined : "catalog.json");
   const catalog = result?.data;
@@ -76,7 +79,8 @@ export default function DocxPreview() {
   const workbenchRoute = !!research || pathname === "/research/admin" || pathname === "/research/archives";
   const overview = pathname === "/";
   const flow = useJson<FlowIndex>(overview ? "flow-index.json" : undefined);
-  const topics = useJson<TopicIndex>(topicRoute ? "topics.json" : undefined);
+  const needsTopicIndex = topicRoute && (!topicDirectoryRoute || import.meta.env.DEV);
+  const topics = useJson<TopicIndex>(needsTopicIndex ? "topics.json" : undefined);
 
   return (
     <SiteLayout catalog={catalog} days={days} wide={overview || workbenchRoute || workloadRoute}>
@@ -102,7 +106,10 @@ export default function DocxPreview() {
         </Suspense>
       ) : topicRoute ? (
         <Suspense fallback={<div className="overview-status-card" role="status">正在打开专题…</div>}>
-          <Routes><Route path="/topics/:topicId?" element={<TopicPages index={topics?.data} error={topics?.error} />} /></Routes>
+          <AsyncLoadBoundary key={topicDirectoryRoute ? "topic-directory" : "topic-detail"} fallback={<PageLoadError />}>
+            {topicDirectoryRoute ? <TopicDirectoryRoute index={topics?.data} error={topics?.error} /> :
+              <Routes><Route path="/topics/:topicId" element={<TopicPages index={topics?.data} error={topics?.error} />} /></Routes>}
+          </AsyncLoadBoundary>
         </Suspense>
       ) : result?.error ? (
         <div className="overview-status-card error" role="alert">

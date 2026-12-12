@@ -15,7 +15,7 @@ export type MemberPatch = { status?: string; daily_generation_limit?: number; ac
 export type Session = { authenticated: true; member: Member; csrf_token: string; expires_at: string };
 export type Study = {
   id: string; name: string; description: string; createdAt: string; updatedAt: string;
-  expiresAt?: string; reportCount: number; activeJobCount: number;
+  expiresAt?: string; reportCount: number; activeJobCount: number; evidenceCount?: number;
 };
 export type Conversation = Study & { projectId: string | null; storageStudyId: string; requestCount: number; legacy: boolean; latestJob?: Job };
 export type OwnerReport = Job & { projectId?: string; projectName?: string; conversationId?: string; conversationName?: string };
@@ -169,7 +169,8 @@ export function parseStudy(value: unknown): Study {
   }
   return { id: identifier(data.id), name: data.name, description: str(data.description), createdAt: data.createdAt,
     updatedAt: data.updatedAt, expiresAt: str(data.expiresAt) || undefined,
-    reportCount: data.reportCount, activeJobCount: data.activeJobCount };
+    reportCount: data.reportCount, activeJobCount: data.activeJobCount,
+    ...(Number.isInteger(data.evidenceCount) && data.evidenceCount >= 0 ? { evidenceCount: data.evidenceCount as number } : {}) };
 }
 export function jobPath(studyId: string, jobId: string) {
   return `/api/research/studies/${identifier(studyId)}/jobs/${identifier(jobId)}`;

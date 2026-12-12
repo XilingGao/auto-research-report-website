@@ -4343,6 +4343,243 @@
         "invalidationReason": "source_unavailable"
       },
       "valid": false
+    },
+    {
+      "name": "CreateSkillRun valid",
+      "model": "CreateSkillRun",
+      "valid": true,
+      "value": {
+        "skillKey": "paper_reading",
+        "workflowVersion": "v1",
+        "manifestId": "m1",
+        "requestKey": "once"
+      }
+    },
+    {
+      "name": "CreateSkillRun extra",
+      "model": "CreateSkillRun",
+      "valid": false,
+      "value": {
+        "skillKey": "paper_reading",
+        "workflowVersion": "v1",
+        "manifestId": "m1",
+        "requestKey": "once",
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "CreateSkillRun weak type",
+      "model": "CreateSkillRun",
+      "valid": false,
+      "value": {
+        "skillKey": "paper_reading",
+        "workflowVersion": 1,
+        "manifestId": "m1",
+        "requestKey": "once"
+      }
+    },
+    {
+      "name": "ResumeSkillRun valid",
+      "model": "ResumeSkillRun",
+      "valid": true,
+      "value": {
+        "expectedRevision": 1,
+        "requestKey": "resume-once"
+      }
+    },
+    {
+      "name": "ResumeSkillRun extra",
+      "model": "ResumeSkillRun",
+      "valid": false,
+      "value": {
+        "expectedRevision": 1,
+        "requestKey": "resume-once",
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "ResumeSkillRun weak type",
+      "model": "ResumeSkillRun",
+      "valid": false,
+      "value": {
+        "expectedRevision": "1",
+        "requestKey": "resume-once"
+      }
+    },
+    {
+      "name": "CancelSkillRun valid",
+      "model": "CancelSkillRun",
+      "valid": true,
+      "value": {
+        "expectedRevision": 1
+      }
+    },
+    {
+      "name": "CancelSkillRun extra",
+      "model": "CancelSkillRun",
+      "valid": false,
+      "value": {
+        "expectedRevision": 1,
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "CancelSkillRun weak type",
+      "model": "CancelSkillRun",
+      "valid": false,
+      "value": {
+        "expectedRevision": true
+      }
+    },
+    {
+      "name": "SkillArtifactIndex valid",
+      "model": "SkillArtifactIndex",
+      "valid": true,
+      "value": {
+        "id": "a1",
+        "revision": 1,
+        "kind": "reading_note",
+        "state": "partial"
+      }
+    },
+    {
+      "name": "SkillArtifactIndex extra",
+      "model": "SkillArtifactIndex",
+      "valid": false,
+      "value": {
+        "id": "a1",
+        "revision": 1,
+        "kind": "reading_note",
+        "state": "partial",
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "SkillArtifactIndex weak type",
+      "model": "SkillArtifactIndex",
+      "valid": false,
+      "value": {
+        "id": "a1",
+        "revision": "1",
+        "kind": "reading_note",
+        "state": "partial"
+      }
+    },
+    {
+      "name": "SkillRunView valid",
+      "model": "SkillRunView",
+      "valid": true,
+      "value": {
+        "id": "r1",
+        "projectId": "p1",
+        "sessionId": "s1",
+        "manifestId": "m1",
+        "skillKey": "paper_reading",
+        "workflowVersion": "reading/1",
+        "revision": 1,
+        "state": "running",
+        "phase": "read",
+        "heartbeatAt": "2026-12-10T12:00:00Z",
+        "completedStages": [
+          "identify"
+        ],
+        "nextStage": "synthesize",
+        "errorCode": null,
+        "artifacts": [],
+        "receipts": [],
+        "sourceRedacted": false
+      }
+    },
+    {
+      "name": "SkillRunView extra",
+      "model": "SkillRunView",
+      "valid": false,
+      "value": {
+        "id": "r1",
+        "projectId": "p1",
+        "sessionId": "s1",
+        "manifestId": "m1",
+        "skillKey": "paper_reading",
+        "workflowVersion": "reading/1",
+        "revision": 1,
+        "state": "running",
+        "phase": "read",
+        "heartbeatAt": "2026-12-10T12:00:00Z",
+        "completedStages": [
+          "identify"
+        ],
+        "nextStage": "synthesize",
+        "errorCode": null,
+        "artifacts": [],
+        "receipts": [],
+        "sourceRedacted": false,
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "SkillRunView weak type",
+      "model": "SkillRunView",
+      "valid": false,
+      "value": {
+        "id": "r1",
+        "projectId": "p1",
+        "sessionId": "s1",
+        "manifestId": "m1",
+        "skillKey": "paper_reading",
+        "workflowVersion": "reading/1",
+        "revision": 1,
+        "state": "running",
+        "phase": "read",
+        "heartbeatAt": "2026-12-10T12:00:00Z",
+        "completedStages": [
+          "identify"
+        ],
+        "nextStage": "synthesize",
+        "errorCode": null,
+        "artifacts": [],
+        "receipts": [],
+        "sourceRedacted": 0
+      }
+    },
+    {
+      "name": "SnapshotRequiredData valid",
+      "model": "SnapshotRequiredData",
+      "valid": true,
+      "value": {
+        "snapshotPath": "/api/agent/skill-runs/r1"
+      }
+    },
+    {
+      "name": "SnapshotRequiredData extra",
+      "model": "SnapshotRequiredData",
+      "valid": false,
+      "value": {
+        "snapshotPath": "/api/agent/skill-runs/r1",
+        "extra": "forbidden"
+      }
+    },
+    {
+      "name": "SnapshotRequiredData weak type",
+      "model": "SnapshotRequiredData",
+      "valid": false,
+      "value": {
+        "snapshotPath": 1
+      }
+    },
+    {
+      "name": "snapshot required event",
+      "model": "SkillSseEnvelope",
+      "valid": true,
+      "value": {
+        "schemaVersion": 1,
+        "runId": "r1",
+        "seq": 7,
+        "type": "snapshot_required",
+        "revision": 2,
+        "data": {
+          "snapshotPath": "/api/agent/skill-runs/r1"
+        }
+      }
     }
   ],
   "arxivCases": [

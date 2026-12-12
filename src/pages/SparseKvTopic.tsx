@@ -3,7 +3,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import AclGraphAnalysis from "./AclGraphAnalysis";
 import { resolveAclGraphSearch } from "./AclGraphTopic";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
 import { getAclGraphRepositoryCounts } from "./aclgraph-analysis";
 import { sparseKvProblems, sparseKvStats } from "./sparse-kv-data";
@@ -26,14 +25,7 @@ function analysisLink(problem: string, card?: string) {
   return `${path}?${search}`;
 }
 
-export function SparseKvTopicCard({ topic }: { topic: Topic }) {
-  return <TopicDirectoryCard
-    title={topic.title} description={topic.description} path={path}
-    summary={`${sparseKvStats.problems} 个技术问题 · ${sparseKvStats.prs} 条工程 PR`}
-    detail={`${sparseKvStats.papers} 篇论文`}
-    repositories={prCounts} sections={sections}
-  />;
-}
+export { SparseKvTopicCard } from "./TopicDirectoryCards";
 
 const history = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const nativeSelection = ["B", "F", "H"];

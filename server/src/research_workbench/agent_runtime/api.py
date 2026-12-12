@@ -301,6 +301,37 @@ def build_agent_runtime_router(
 
     router.authenticate = authenticate
 
+    def detached_request(request):
+        # Authentication publishes only opaque status fields back on the loop.
+        scope = dict(request.scope)
+        scope["state"] = dict(scope.get("state", {}))
+        return Request(scope)
+
+    async def authenticate_async(request, member, *, stream=False, session_id=None):
+        from .context_work import context_work
+        from .sse import TurnRuntimeState
+
+        detached = detached_request(request)
+        pending = TurnRuntimeState("authentication", member_field(member, "user_id"), "", 0)
+
+        def check(worker, snapshot):
+            result = authenticate(detached, member, stream=stream)
+            if session_id is not None:
+                worker.session(result[0], session_id)
+                authenticate(detached, member, write=True)
+            return result
+
+        try:
+            return await context_work(service, pending, check, content=False)
+        finally:
+            for name in (
+                "agent_authz_version",
+                "agent_auth_session_hash",
+                "agent_handshake_reason",
+            ):
+                if hasattr(detached.state, name):
+                    setattr(request.state, name, getattr(detached.state, name))
+
     @router.post("/sessions", status_code=201)
     async def create_session(request: Request, member=Depends(member_dependency)):
         owner, epoch, session_hash = authenticate(request, member, write=True)
@@ -418,9 +449,7 @@ def build_agent_runtime_router(
 
     @router.post("/sessions/{session_id}/turns", status_code=201)
     async def create_turn(session_id: str, request: Request, member=Depends(member_dependency)):
-        owner, epoch, _ = authenticate(request, member)
-        service.session(owner, session_id)
-        authenticate(request, member, write=True)
+        owner, epoch, _ = await authenticate_async(request, member, session_id=session_id)
         keys = request.headers.getlist("idempotency-key")
         if len(keys) != 1:
             raise fail("invalid_request")
@@ -436,6 +465,67 @@ def build_agent_runtime_router(
             raise fail("invalid_request")
         if "tool" in body:
             service.skills.registry.resolve(body["tool"], body.get("arguments", {}))
+        if isinstance(body.get("references"), list) and any(
+            isinstance(chip, dict) and chip.get("kind") == "local_file"
+            for chip in body["references"]
+        ):
+            check_budget = getattr(service.answer_generator, "check_budget", None)
+            if check_budget is not None:
+                check_budget(body["message"])
+            from .context_work import context_work
+            from .engine import SkillContext
+            from .sse import TurnRuntimeState
+
+            detached = detached_request(request)
+            pending = TurnRuntimeState("pending", owner, session_id, epoch)
+
+            def reserve_local(worker, snapshot):
+                authenticate(detached, member, write=True)
+                normalized = dict(body)
+                normalized["references"] = worker.references.resolve(
+                    owner, normalized["references"], context=SkillContext(worker.skills, snapshot)
+                )
+                if "excludedFileIds" in normalized:
+                    from ..local_files.retrieval import validate_exclusions
+
+                    normalized["excludedFileIds"] = validate_exclusions(
+                        worker,
+                        owner,
+                        session_id,
+                        normalized["excludedFileIds"],
+                        normalized["references"],
+                    )
+                try:
+                    versions = worker.references.snapshot_arguments(
+                        owner, normalized.get("tool"), normalized.get("arguments", {})
+                    )
+                except AgentRuntimeError:
+                    versions = None
+                if normalized.get("tool") in {"research_query", "research_query_draft"}:
+                    arguments = normalized.get("arguments", {})
+                    for project_key in ("projectId", "studyId"):
+                        if project_key in arguments and arguments[project_key] is not None:
+                            if not isinstance(arguments[project_key], str):
+                                raise fail("invalid_request")
+                            worker.project_settings(owner, arguments[project_key])
+                return worker.ledger.reserve_turn(
+                    owner,
+                    session_id,
+                    normalized,
+                    idempotency_key=key,
+                    authz_version=epoch,
+                    report_argument_versions=versions,
+                )
+
+            row = await context_work(service, pending, reserve_local)
+            return dict(
+                turnId=row["turn_id"],
+                sessionId=session_id,
+                state=row["state"],
+                eventsUrl=f"/api/agent/turns/{row['turn_id']}/events",
+                reservationId=row["turn_id"],
+                requestedSkill=requested_skill(body),
+            )
         if "references" in body:
             from .engine import SkillContext
             from .sse import TurnRuntimeState
@@ -509,10 +599,10 @@ def build_agent_runtime_router(
     @router.get("/turns/{turn_id}/events")
     @router.post("/turns/{turn_id}/events")
     async def events(turn_id: str, request: Request, member=Depends(member_dependency)):
-        owner, _, session_hash = authenticate(request, member, stream=True)
+        owner, _, session_hash = await authenticate_async(request, member, stream=True)
         if request.method == "POST":
             await strict_body(request, set(), optional=True)
-        state = service.state(owner, turn_id)
+        state = await service.load_state(owner, turn_id)
         request.state.agent_observed_turn = state.turn_id
         headers = request.headers.getlist("last-event-id")
         if len(headers) > 1:

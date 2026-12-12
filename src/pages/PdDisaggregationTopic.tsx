@@ -4,7 +4,6 @@ import AclGraphAnalysis from "./AclGraphAnalysis";
 import { resolveAclGraphSearch } from "./AclGraphTopic";
 import PdDisaggregationGuide from "./PdDisaggregationGuide";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
 import { getAclGraphAnalysisStats, type AclGraphProblem } from "./aclgraph-analysis";
 import { pdProblems } from "./pd-disaggregation-data";
@@ -50,17 +49,7 @@ function ProgressLinks({ id, papers, prs }: AclGraphProblem) {
   </ul>;
 }
 
-export function PdDisaggregationTopicCard({ topic }: { topic: Topic }) {
-  return <TopicDirectoryCard
-    title={topic.title}
-    description={topic.description}
-    path={path}
-    summary={`${pdStats.problems} 个技术问题 · ${pdStats.prs} 条工程 PR`}
-    detail={`${pdStats.papers} 篇论文 · 含 SGLang 工程实现`}
-    repositories={{ vllm: pdStats.upstreamPrs, "vllm-ascend": pdStats.ascendPrs }}
-    sections={sections}
-  />;
-}
+export { PdDisaggregationTopicCard } from "./TopicDirectoryCards";
 
 export default function PdDisaggregationTopic({ topic }: { topic: Topic }) {
   const [query, setQuery] = useSearchParams();

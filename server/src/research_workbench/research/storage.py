@@ -321,6 +321,16 @@ class ResearchStore(WorkspaceStoreMixin, CatalogStoreMixin, DeliveryStoreMixin):
                 (fact["objectId"], fact["ownerUserId"]),
             )
         elif fact["kind"] == "study":
+            from ..agent_skills.run_revocation import revoke_private_scope
+
+            revoke_private_scope(
+                self.path.parent,
+                fact["ownerUserId"],
+                revocation_dir=getattr(self, "revocation_dir", None),
+                reason="project_deleted",
+                project=fact["objectId"],
+                now=fact["at"],
+            )
             conn.execute(
                 "DELETE FROM wb_research_studies WHERE id=? AND owner_user_id=?",
                 (fact["objectId"], fact["ownerUserId"]),

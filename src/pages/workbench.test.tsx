@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { Blob as NodeBlob } from "node:buffer";
 import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -23,6 +24,7 @@ function show(path = "/research?study=s1", strict = false) {
 function wireJob(job: Job) { return { ...job, quality: job.quality ? { reviewStatus: job.quality.reviewOutcome, synthesisStatus: job.quality.synthesisOutcome, issues: job.quality.issues, issuesTruncated: job.quality.issuesTruncated } : { reviewStatus: job.reviewOutcome ?? job.reviewStatus, synthesisStatus: job.synthesisOutcome ?? job.synthesisStatus, issues: [], issuesTruncated: false } }; }
 function summarize(study: Study) { return { ...study, reportCount: jobs.filter((j) => j.studyId === study.id && j.status === "complete" && !j.reportExpired).length, activeJobCount: jobs.filter((j) => j.studyId === study.id && ["running", "queued"].includes(j.status)).length }; }
 beforeEach(() => {
+  vi.stubGlobal("Blob", NodeBlob);
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-29T00:00:00Z"));
   vi.stubEnv("VITE_WORKBENCH_MODE", "enabled");
   vi.stubEnv("VITE_WORKBENCH_ORIGIN", "");

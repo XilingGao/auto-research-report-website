@@ -1,19 +1,31 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import KvQuantizationExample from "./KvQuantizationExample";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import index from "../../public/word-reports/topics.json";
 import TopicPages, { type TopicIndex } from "./TopicPages";
 import { filterAclGraphProblems } from "./AclGraphAnalysis";
 import { validateAclGraphProblems } from "./aclgraph-analysis";
 import { kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
 
-function renderTopic(path: string) {
-  return renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>
+function topicRoute(path: string) {
+  return <MemoryRouter initialEntries={[path]}>
     <Routes>
       <Route path="/topics/:topicId" element={<TopicPages index={index as unknown as TopicIndex} />} />
     </Routes>
-  </MemoryRouter>);
+  </MemoryRouter>;
 }
+
+function renderTopic(path: string) {
+  return renderToStaticMarkup(topicRoute(path));
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("KV cache quantization topic", () => {
   it("uses source-backed, individually searchable cards", () => {
@@ -56,14 +68,71 @@ describe("KV cache quantization topic", () => {
     }
   });
 
+  it("keeps the outlier in its own pair and rounds exact half-steps up", () => {
+    render(<KvQuantizationExample />);
+    const readRow = (value: string) => {
+      const row = screen.getByRole("rowheader", { name: value }).closest("tr")!;
+      return within(row).getAllByRole("cell").map(cell => cell.textContent);
+    };
+    expect(readRow("0.3")).toEqual(["1.143", "0", "0.000", "0.300"]);
+    fireEvent.click(screen.getByRole("button", { name: "每两个数一组" }));
+    expect(readRow("0.3")).toEqual(["0.043", "7", "0.300", "0.000"]);
+    expect(readRow("0.5")).toEqual(["1.143", "0", "0.000", "0.500"]);
+    fireEvent.click(screen.getByRole("button", { name: "四个数一组" }));
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "1.4" } });
+    expect(readRow("0.3")).toEqual(["0.200", "2", "0.400", "0.100"]);
+  });
+
+  it("keeps the material query and type selected when the reader closes a search hit", () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+    render(topicRoute("/topics/kv-quantization?view=analysis&panel=materials&q=%23693&kind=pr"));
+    fireEvent.click(screen.getByRole("button", { name: /#693/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("195/200");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("#693");
+    expect(screen.getByRole("button", { name: "工程 PR" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lists takeaways in the directory and displays just the requested problem", () => {
+    const analysis = "/topics/kv-quantization?view=analysis";
+    const home = renderTopic(analysis);
+    expect(home).toContain("panel=materials");
+    expect(home).not.toContain('class="acl-problem-section"');
+    for (const problem of kvQuantizationProblems) {
+      expect(home).toContain(problem.gap.keyTakeaway);
+      const reader = renderTopic(analysis + "&problem=" + problem.id);
+      expect(reader.match(/class="acl-problem-section"/g)).toHaveLength(1);
+      expect(reader).toContain('id="problem-' + problem.id + '"');
+    }
+  });
+
+  it("allows browsing all material and filtering before entering a search term", () => {
+    const path = "/topics/kv-quantization?view=analysis&panel=materials";
+    const all = renderTopic(path);
+    const papers = renderTopic(path + "&kind=paper");
+    for (const problem of kvQuantizationProblems) {
+      for (const paper of problem.papers) expect(papers).toContain(paper.title);
+      for (const pr of problem.prs) {
+        expect(all).toContain(pr.displayTitle);
+        expect(papers).not.toContain(pr.displayTitle);
+      }
+    }
+    const match = renderTopic(path + "&kind=pr&q=%23693");
+    expect(match).toContain("MMLU-Pro、GSM8K");
+    expect(match).not.toContain("KIVI: A Tuning-Free");
+  });
+
   it("connects the reading aids to the canonical evidence cards and source", () => {
-    const html = renderTopic("/topics/kv-quantization?view=analysis");
-    const grouping = html.match(/<figure[^>]*aria-labelledby="kv-grouping-title"[^>]*>([\s\S]*?)<\/figure>/)?.[1];
+    const granularity = renderTopic("/topics/kv-quantization?view=analysis&problem=quantization-granularity");
+    const grouping = granularity.match(/<figure[^>]*aria-labelledby="kv-grouping-title"[^>]*>([\s\S]*?)<\/figure>/)?.[1];
     expect(grouping).toContain("K 按通道，同一列一组");
     expect(grouping).toContain("V 按 token，同一行一组");
     expect(grouping).toContain("problem=quantization-granularity&amp;card=paper-kivi");
 
-    const serving = html.match(/<section[^>]*aria-labelledby="kv-serving-metrics-title"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+    const service = renderTopic("/topics/kv-quantization?view=analysis&problem=serving-benefit");
+    const serving = service.match(/<section[^>]*aria-labelledby="kv-serving-metrics-title"[^>]*>([\s\S]*?)<\/section>/)?.[1];
     expect(serving).toContain("problem=paged-layout&amp;card=pr-ascend-11228");
     expect(serving).toContain("problem=attention-consumption&amp;card=pr-vllm-24914");
     expect(serving).toContain("problem=serving-benefit&amp;card=paper-rethinking");

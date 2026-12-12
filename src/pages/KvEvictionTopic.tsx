@@ -6,7 +6,6 @@ import KvEvictionGuide from "./KvEvictionGuide";
 import { KV_EVICTION_DESCRIPTION, KV_EVICTION_PATH, KV_EVICTION_PROBLEMS, KV_EVICTION_SOURCES, KV_EVICTION_TITLE } from "./kv-eviction-data";
 import { getAclGraphAnalysisStats, getAclGraphRepositoryCounts } from "./aclgraph-analysis";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import "./kv-eviction.css";
 
 const sections = [
@@ -17,12 +16,7 @@ const sections = [
 export const kvEvictionStats = getAclGraphAnalysisStats(KV_EVICTION_PROBLEMS);
 const repositories = getAclGraphRepositoryCounts(KV_EVICTION_PROBLEMS);
 
-export function KvEvictionTopicCard() {
-  return <TopicDirectoryCard title={KV_EVICTION_TITLE} description={KV_EVICTION_DESCRIPTION} path={KV_EVICTION_PATH}
-    summary={`${kvEvictionStats.problems} 个问题 · ${kvEvictionStats.papers} 篇论文 · ${kvEvictionStats.prs} 条工程 PR`}
-    repositories={{ vllm: repositories["vllm-project/vllm"], SGLang: repositories["sgl-project/sglang"] }}
-    sections={sections} />;
-}
+export { KvEvictionTopicCard } from "./TopicDirectoryCards";
 
 export default function KvEvictionTopic() {
   const [query, setQuery] = useSearchParams();

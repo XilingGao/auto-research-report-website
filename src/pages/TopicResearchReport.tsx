@@ -5,7 +5,6 @@ import { ArrowRight, ArrowUpRight, BookOpen, Download, FileText, GitPullRequest,
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
 import { safeTopicSource, loadFrozenVersion, revealTopicPart, reportOverview, sectionLead, type EvidenceDetail, type FrozenVersion, type Reference, type ResearchReport } from "./topic-report";
 import { EvidenceList, EvidenceTimeline } from "./TopicEvidence";
@@ -254,24 +253,7 @@ function ReportUpdateOverview({ report, topic }: { report: ResearchReport; topic
   </>;
 }
 
-export function TopicReportCard({ topic, report }: { topic: Topic; report: ResearchReport }) {
-  const papers = report.references.filter(ref => ref.kind === "paper").length;
-  return (
-    <TopicDirectoryCard
-      title={report.title}
-      description={report.abstract}
-      path={`/topics/${topic.id}`}
-      status="动态综述"
-      summary={<time dateTime={report.asOf}>{report.asOf}</time>}
-      detail={<>
-        {papers} 篇论文 · {report.gaps.length} 个研究方向 · 修订 {report.revision}
-        {report.researchQuestions[0] && <span>核心研究问题：{report.researchQuestions[0]}</span>}
-      </>}
-      repositories={topic.counts.byRepository}
-      sections={[{ label: "阅读报告" }]}
-    />
-  );
-}
+export { TopicReportCard } from "./TopicDirectoryCards";
 
 export default function TopicResearchReport({ topic, report, embedded = false }: { topic: Topic; report: ResearchReport; embedded?: boolean }) {
   const [query, setQuery] = useSearchParams();

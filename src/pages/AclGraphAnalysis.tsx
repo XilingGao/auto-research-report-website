@@ -108,6 +108,7 @@ export default function AclGraphAnalysis({
   renderProgressLinks,
   renderProblemReading,
   paginateProblems = false,
+  browseAllMaterials = false,
 }: {
   problems?: readonly AclGraphProblem[]; heading?: string; eyebrow?: string; testId?: string;
   topic?: AnalysisTopic;
@@ -122,6 +123,7 @@ export default function AclGraphAnalysis({
   renderProgressLinks?: (problem: AclGraphProblem) => ReactNode;
   renderProblemReading?: (problem: AclGraphProblem, openCard: (card: AclGraphCard, context?: EvidenceContext) => void) => ReactNode;
   paginateProblems?: boolean;
+  browseAllMaterials?: boolean;
 }) {
   const problems = useMemo(() => problemGroups ? problemGroups.flatMap(group => group.problems) : ungroupedProblems, [problemGroups, ungroupedProblems]);
   const labels: ProblemLabels = {
@@ -160,10 +162,10 @@ export default function AclGraphAnalysis({
   const searchKind = query.get("kind");
   const kindFilter = isMaterialSearch ? (searchKind === "paper" || searchKind === "pr" ? searchKind : "all") : inlineKind;
   const keyword = isMaterialSearch ? query.get("q") ?? "" : inlineKeyword;
-  const hasMaterialQuery = isMaterialSearch && keyword.trim() !== "";
+  const showMaterialResults = isMaterialSearch && (browseAllMaterials || keyword.trim() !== "");
   const filteredProblems = selectedProblem
     ? [{ problem: selectedProblem, papers: selectedProblem.papers, prs: selectedProblem.prs, totalVisible: selectedProblem.papers.length + selectedProblem.prs.length }]
-    : !paginateProblems || hasMaterialQuery ? filterAclGraphProblems(problems, kindFilter, keyword, isMaterialSearch, generalTopic) : [];
+    : !paginateProblems || showMaterialResults ? filterAclGraphProblems(problems, kindFilter, keyword, isMaterialSearch, generalTopic) : [];
   const adjacent = activeEntry ? getAdjacentAclGraphCards(activeEntry.card.id, problems) : undefined;
   const previous = navScope === "problem" ? adjacent?.withinProblem.previous : adjacent?.previous;
   const next = navScope === "problem" ? adjacent?.withinProblem.next : adjacent?.next;
@@ -392,7 +394,9 @@ export default function AclGraphAnalysis({
     {isMaterialSearch && <header className="acl-material-heading">
       <Link className="acl-material-return" to={problemLink()}><ArrowLeft size={16} aria-hidden="true" /> 问题目录</Link>
       <h2>搜索论文与 PR</h2>
-      <p>搜索范围涵盖本专题全部问题的论文与工程 PR。</p>
+      <p>{browseAllMaterials
+        ? `共 ${stats.papers} 篇论文、${stats.prs} 条工程 PR。输入关键词或 PR 编号可缩小范围。`
+        : "搜索范围涵盖本专题全部问题的论文与工程 PR。"}</p>
     </header>}
     {!paginateProblems && <header className="acl-analysis-overview">
       {copy.eyebrow !== "" && <p className="acl-analysis-eyebrow">{copy.eyebrow ?? eyebrow}</p>}
@@ -442,7 +446,7 @@ export default function AclGraphAnalysis({
         {keyword && <button type="button" aria-label="清空卡片搜索" onClick={() => changeKeyword("")}><X size={15} aria-hidden="true" /></button>}
       </div>
     </div>}
-    {hasMaterialQuery && <div className="acl-material-results-toolbar">
+    {showMaterialResults && <div className="acl-material-results-toolbar">
       <p role="status">{filteredProblems.reduce((count, row) => count + row.totalVisible, 0)} 条匹配材料</p>
       {typeFilters}
     </div>}
@@ -458,7 +462,7 @@ export default function AclGraphAnalysis({
       </ol>
     </nav>}
     {problems.length === 0 ? <div className="acl-analysis-empty" role="status">{labels.empty}</div>
-      : isProblemOverview || (isMaterialSearch && !hasMaterialQuery) ? null
+      : isProblemOverview || (isMaterialSearch && !showMaterialResults) ? null
       : filteredProblems.length === 0 ? <div className="acl-analysis-empty" role="status">
         <p>当前筛选条件下没有匹配的论文或 PR 卡片</p>
         {!isMaterialSearch && <button type="button" onClick={resetFilters}>重置筛选</button>}

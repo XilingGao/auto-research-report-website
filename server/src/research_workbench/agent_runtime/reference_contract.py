@@ -539,12 +539,24 @@ class ReferenceResolver:
                     reportVersion=found["report"]["report_version"],
                 )
             elif chip["kind"] == "local_file":
-                from ..local_files.policy import allowed
+                from types import SimpleNamespace
+
+                from ..local_files.policy import allowed, verify_selected_versions
 
                 with (
                     self.service.kb_store.connection(owner) as db,
                     self.service.control_store.connection() as control,
                 ):
+                    if context is not None:
+                        verify_selected_versions(
+                            db,
+                            control,
+                            SimpleNamespace(
+                                references=[chip],
+                                session_id=context.session_id,
+                                owner_user_id=owner,
+                            ),
+                        )
                     file = db.execute(
                         "SELECT * FROM local_files WHERE file_id=? AND deleted_at IS NULL AND parse_version IS NOT NULL",
                         (chip["fileId"],),

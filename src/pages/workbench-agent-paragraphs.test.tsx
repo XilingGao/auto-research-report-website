@@ -97,7 +97,7 @@ it("retains only the known prefix on a journal gap and clears private paragraphs
   expect(agentWorkspaceReducer(state,{type:"SELECT_SESSION",sessionId:"s2",projectId:null}).activeTurn).toBeNull();expect(JSON.stringify(agentWorkspaceReducer(state,{type:"RESET_ALL"}))).not.toContain("PRIVATE_PARAGRAPH");
 });
 it("uses the capacity message for HTTP errors and restores original question and selection after an SSE rejection", () => {
-  const code="local_file_context_too_large",error=parseAgentApiError(new Response(null,{status:413}),{detail:{code,message:"backend diagnostic"}});expect(error.message).toBe("本轮引用内容过长，请减少选中的文件后重试");expect(error.failureCategory).toBe("not_sent");
+  const code="local_file_context_too_large",error=parseAgentApiError(new Response(null,{status:413}),{detail:{code,message:"backend diagnostic"}});expect(error.message).toBe("所选内容超出本轮可处理范围，请缩小页码或问题范围；如勾选了多份文件，可适当减少选中文件。");expect(error.failureCategory).toBe("not_sent");
   let state=running();state=agentWorkspaceReducer(state,{type:"SSE_EVENT",event:event("error",{code,message:"backend diagnostic",retryable:false,traceId:"trace"},1)});
   expect(state.composer.text).toBe("  The original question?\n");expect(state.composer.references).toEqual([{id:"local:a",kind:"local_file",label:"Paper",fileId:"a",parseVersion:"v1"}]);expect(state.activeTurn!.failure!.message).toBe(error.message);
 });

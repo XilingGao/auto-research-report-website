@@ -53,6 +53,8 @@ PRIVATE_FTS_TABLES = {
 }
 RESEARCH_TABLES = {
     "agent_research_schema",
+    "agent_skill_stage_attempts",
+    "agent_skill_run_events",
     "agent_project_evidence",
     "agent_material_manifests",
     "agent_skill_runs",
@@ -194,8 +196,8 @@ def test_exact_control_private_and_fts_tables_match_documented_contract(control,
         assert {
             row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
         } == PRIVATE_BUSINESS_TABLES | PRIVATE_FTS_TABLES | RESEARCH_TABLES
-        assert len(RESEARCH_TABLES) == 8
-        assert tuple(db.execute("SELECT * FROM agent_research_schema").fetchone()) == (1, 1)
+        assert len(RESEARCH_TABLES) == 10
+        assert tuple(db.execute("SELECT * FROM agent_research_schema").fetchone()) == (1, 2)
         assert tuple(
             db.execute("SELECT owner_user_id,schema_version FROM agent_kb_meta").fetchone()
         ) == (OWNER, 1)

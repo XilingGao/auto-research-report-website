@@ -125,6 +125,8 @@ def compact_files(files):
         item["segments"] = rows
         if coverage:
             item["coverage"] = coverage
+        if file.get("selection"):
+            item["selection"] = file["selection"]
         result.append(item)
     return result
 

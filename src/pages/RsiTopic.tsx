@@ -4,7 +4,6 @@ import AclGraphAnalysis from "./AclGraphAnalysis";
 import { findAclGraphCardById, type AclGraphProblem } from "./aclgraph-analysis";
 import RsiGuide from "./RsiGuide";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
 import { resolveRsiProblemId, rsiAnalysisPath, rsiPath, rsiProblemGroups, rsiProblems, rsiRepositoryCounts, rsiResearchCutoff, rsinferSource, rsiStats } from "./rsi-analysis";
 
@@ -68,23 +67,7 @@ function renderProblemReferences(problem: AclGraphProblem) {
   </div>;
 }
 
-export function RsiTopicCard({ topic }: { topic: Topic }) {
-  return <TopicDirectoryCard
-    title={topic.title}
-    description={topic.description}
-    path={rsiPath}
-    summary={`${rsiProblemGroups.length} 部分 · ${rsiStats.problems} 个问题`}
-    detail={`${rsiStats.papers} 篇论文与报告 · ${rsiStats.prs} 条工程 PR`}
-    repositories={rsiRepositoryCounts}
-    repositoryLabels={{
-      "open-agent-infra/RSInfer": "RSInfer",
-      "sgl-project/sglang": "SGLang",
-      "InternLM/lmdeploy": "LMDeploy",
-      "flashinfer-ai/flashinfer": "FlashInfer",
-    }}
-    sections={sections}
-  />;
-}
+export { RsiTopicCard } from "./TopicDirectoryCards";
 
 export default function RsiTopic({ topic }: { topic: Topic }) {
   const [query, setQuery] = useSearchParams();

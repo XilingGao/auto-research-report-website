@@ -6,7 +6,7 @@ import json
 from importlib.resources import files
 from pathlib import Path
 
-PRODUCER_COMMIT = "77acdb0eca1b59d036c6ad0d128a2e97fa9b66ff"
+PRODUCER_COMMIT = "7463944f8cb4f845ef70efeb6ce7c78c9485128b"
 
 
 def verify_producer():

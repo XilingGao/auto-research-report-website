@@ -1,4 +1,4 @@
-"""Additive v1 research tables in an already authenticated owner's private KB.
+"""Additive research migrations in an already authenticated owner's private KB.
 
 The caller owns the connection, not an enclosing transaction. Never use
 executescript here: SQLite would commit before executing its statements.
@@ -6,7 +6,7 @@ executescript here: SQLite would commit before executing its statements.
 
 import sqlite3
 
-RESEARCH_SCHEMA_VERSION = 1
+RESEARCH_SCHEMA_VERSION = 2
 
 DDL = (
     """CREATE TABLE agent_research_schema (
@@ -76,40 +76,75 @@ DDL = (
 )
 
 
-def _current(conn: sqlite3.Connection) -> bool:
+V2_DDL = (
+    "ALTER TABLE agent_skill_runs ADD COLUMN lease_token TEXT",
+    "ALTER TABLE agent_skill_runs ADD COLUMN lease_epoch INTEGER NOT NULL DEFAULT 0 CHECK(lease_epoch>=0)",
+    "ALTER TABLE agent_skill_runs ADD COLUMN lease_until REAL",
+    "ALTER TABLE agent_skill_runs ADD COLUMN event_seq INTEGER NOT NULL DEFAULT 0 CHECK(event_seq>=0)",
+    """CREATE TABLE agent_skill_stage_attempts (
+      run_id TEXT NOT NULL REFERENCES agent_skill_runs(run_id), workflow_version TEXT NOT NULL,
+      stage TEXT NOT NULL, attempt INTEGER NOT NULL CHECK(attempt>0), lease_epoch INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('running','completed','failed','timed_out','cancelled','revoked')),
+      billing_state TEXT NOT NULL CHECK(billing_state IN ('none','reserved','settled','unknown_pending')),
+      cost_units INTEGER NOT NULL DEFAULT 0 CHECK(cost_units>=0),
+      started_at REAL NOT NULL, finished_at REAL,
+      PRIMARY KEY(run_id,workflow_version,stage,attempt))""",
+    """CREATE TABLE agent_skill_run_events (
+      run_id TEXT NOT NULL REFERENCES agent_skill_runs(run_id), seq INTEGER NOT NULL CHECK(seq>0),
+      event_type TEXT NOT NULL CHECK(event_type IN
+        ('run.phase','run.heartbeat','artifact.updated','run.terminal','source.revoked')),
+      revision INTEGER NOT NULL CHECK(revision>0), payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+      created_at REAL NOT NULL, PRIMARY KEY(run_id,seq))""",
+    # Only the version marker is replaced: the v1 marker has CHECK(version=1).
+    "DROP TABLE agent_research_schema",
+    """CREATE TABLE agent_research_schema (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2))""",
+    "INSERT INTO agent_research_schema VALUES(1,2)",
+)
+
+
+def _current(conn: sqlite3.Connection) -> int:
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_research_schema'"
     ).fetchone():
-        return False
+        return 0
     rows = conn.execute("SELECT singleton,version FROM agent_research_schema").fetchall()
-    if len(rows) != 1 or tuple(rows[0]) != (1, RESEARCH_SCHEMA_VERSION):
+    if len(rows) != 1 or tuple(rows[0]) not in {(1, 1), (1, 2)}:
         raise ValueError("unsupported or incomplete research schema")
-    return True
+    return rows[0][1]
 
 
-def ensure_research_schema(conn: sqlite3.Connection) -> None:
+def ensure_research_schema(conn: sqlite3.Connection, *, version=RESEARCH_SCHEMA_VERSION) -> None:
     """Install all eight tables and the marker atomically; reopening stays read-only.
 
     foreign_keys is connection-local and cannot be enabled inside a transaction.
     Refuse nesting rather than committing or rolling back the caller's work.
     The second version check handles concurrent first opens after the writer lock.
     """
+    if version not in {1, 2}:
+        raise ValueError("unsupported research schema version")
     if conn.in_transaction:
         raise ValueError("research migration requires a connection without a transaction")
     conn.execute("PRAGMA foreign_keys = ON")
     if conn.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
         raise ValueError("research migration requires foreign key enforcement")
-    if _current(conn):
+    if _current(conn) == version:
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
-        if not _current(conn):
+        current = _current(conn)
+        if current > version:
+            raise ValueError("research schema downgrade is unsupported")
+        if not current:
             for statement in DDL:
                 conn.execute(statement)
             conn.execute(
                 "INSERT INTO agent_research_schema(singleton,version) VALUES(1,?)",
-                (RESEARCH_SCHEMA_VERSION,),
+                (1,),
             )
+        if version == 2 and current < 2:
+            for statement in V2_DDL:
+                conn.execute(statement)
         conn.commit()
     except BaseException:
         conn.rollback()

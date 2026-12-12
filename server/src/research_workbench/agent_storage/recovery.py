@@ -936,16 +936,22 @@ def _verify_private(db, owner):
             "agent_research_dependencies",
         }
         if tables(db) & research_tables:
-            if tables(db) & research_tables != research_tables or db.execute(
-                "SELECT singleton,version FROM agent_research_schema"
-            ).fetchall() != [(1, 1)]:
+            marker = (
+                db.execute("SELECT singleton,version FROM agent_research_schema").fetchall()
+                if "agent_research_schema" in tables(db)
+                else []
+            )
+            if tables(db) & research_tables != research_tables or marker not in [
+                [(1, 1)],
+                [(1, 2)],
+            ]:
                 raise OperationError("private_schema_invalid", 4)
             from .research_schema import ensure_research_schema
 
             # Only the in-memory reference is migrated. The candidate remains
             # unchanged, including complete old backups without research tables.
             expected.commit()
-            ensure_research_schema(expected)
+            ensure_research_schema(expected, version=marker[0][1])
 
         memory_tables = {
             "agent_memory_schema",

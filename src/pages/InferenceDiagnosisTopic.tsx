@@ -1,7 +1,6 @@
 import { Fragment, useEffect, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import AclGraphAnalysis from "./AclGraphAnalysis";
 import { resolveAclGraphSearch } from "./AclGraphTopic";
 import { getAclGraphAnalysisStats, safeAnalysisUrl } from "./aclgraph-analysis";
@@ -83,10 +82,7 @@ function Guide() {
   </article>;
 }
 
-export function InferenceDiagnosisTopicCard() {
-  const stats = getAclGraphAnalysisStats(problems);
-  return <TopicDirectoryCard title={title} path={path} description={description} status="技术专题 · 性能分析与优化决策" summary={`${stats.problems} 个问题 · ${stats.prs} 条工程 PR`} detail={`${stats.papers} 篇论文 · 正文重点核读`} repositories={{ vllm: stats.upstreamPrs }} sections={sections} />;
-}
+export { InferenceDiagnosisTopicCard } from "./TopicDirectoryCards";
 
 export default function InferenceDiagnosisTopic() {
   const [query, setQuery] = useSearchParams();

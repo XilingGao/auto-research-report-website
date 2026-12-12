@@ -102,13 +102,13 @@ def revoke_manifests(db, sources):
     revoke_manifest_records(db, identities, reason="source_unavailable")
 
 
-def revoke_manifest_records(db, manifest_ids, *, reason, excluded_evidence_ids=()):
+def revoke_manifest_records(db, manifest_ids, *, reason, excluded_evidence_ids=(), now=None):
     """Shared no-content revocation representation, inside the caller's writer."""
     for identity in manifest_ids:
-        _revoke(db, identity, reason, excluded_evidence_ids=excluded_evidence_ids)
+        _revoke(db, identity, reason, excluded_evidence_ids=excluded_evidence_ids, now=now)
 
 
-def _revoke(db, identity, reason, *, excluded_evidence_ids=()):
+def _revoke(db, identity, reason, *, excluded_evidence_ids=(), now=None):
     # Erase the query too: a user may have typed private prose in it. Keep only
     # content-free receipts and confirmation key metadata for replay protection.
     row = db.execute(
@@ -134,6 +134,19 @@ def _revoke(db, identity, reason, *, excluded_evidence_ids=()):
     db.execute(
         "UPDATE agent_material_manifests SET state='revoked',body_json=? WHERE manifest_id=?",
         (canonical(clean), identity),
+    )
+    from .run_revocation import revoke_runs
+
+    revoke_runs(
+        db,
+        [
+            row[0]
+            for row in db.execute(
+                "SELECT run_id FROM agent_skill_runs WHERE manifest_id=?", (identity,)
+            )
+        ],
+        reason=reason,
+        now=now,
     )
 
 

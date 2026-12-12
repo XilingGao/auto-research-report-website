@@ -258,7 +258,9 @@ def test_selected_versions_reach_actual_request_complete_ordered_and_unrouted(fi
 
 
 @pytest.mark.parametrize(
-    "options", [dict(max_request_bytes=4096), dict(context_window_tokens=4096, max_tokens=64)]
+    # The mandatory prompt fits; the single unshrinkable file segment does not.
+    "options",
+    [dict(max_request_bytes=4096), dict(context_window_tokens=5000, max_tokens=64)],
 )
 def test_required_file_over_limit_never_calls_provider_and_releases_reservation(files, options):
     file = h.ready(files, text="Long selected material with position and original text. " * 250)
@@ -774,8 +776,12 @@ def test_cancellation_preserves_visible_paragraph_without_resending(files, disco
     class Paused(httpx.AsyncByteStream):
         async def __aiter__(self):
             async def cancel_later():
-                await asyncio.sleep(0.1)
                 state = next(state for state in files[3].states.values() if not state.terminal)
+                # Context/authorization now runs on bounded workers. Cancel after
+                # the paragraph reaches the runtime, independent of disk speed.
+                async with asyncio.timeout(5):
+                    while not (getattr(state, "answer_progress", None) or {}).get("paragraphs"):
+                        await asyncio.sleep(0.005)
                 if disconnected:
                     state.allow_new_side_effects = False
                 await files[3].cancel_turn(state.turn_id)

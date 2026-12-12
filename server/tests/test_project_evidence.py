@@ -582,7 +582,7 @@ def test_unlink_marks_review_only_project_dependencies_without_orphans(evidence,
                 ),
             )
             db.execute(
-                "INSERT INTO agent_skill_runs VALUES(?,?,?,?,'paper_reading','v1','completed',NULL,NULL,1,?,'{}',?,?)",
+                "INSERT INTO agent_skill_runs(run_id,study_id,session_id,manifest_id,skill_key,workflow_version,state,phase,heartbeat_at,revision,request_key,checkpoint_json,created_at,updated_at) VALUES(?,?,?,?,'paper_reading','v1','completed',NULL,NULL,1,?,'{}',?,?)",
                 (
                     "run" + suffix,
                     item["projectId"],

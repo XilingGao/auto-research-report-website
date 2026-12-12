@@ -31,6 +31,13 @@ Timestamp = Annotated[
 IdList = Annotated[list[Id], Field(max_length=1000)]
 TextList = Annotated[list[ShortText], Field(max_length=1000)]
 RunState = Literal["queued", "running", "partial", "completed", "failed", "cancelled", "revoked"]
+SkillKey = Literal[
+    "deep_research", "paper_reading", "review_diagnosis", "problem_definition", "method_design"
+]
+ArtifactKind = Literal[
+    "reading_note", "ppt_outline", "review", "route_card", "experiment_plan", "research_report"
+]
+ArtifactState = Literal["partial", "ready", "revoked"]
 RetentionClass = Literal["metadata", "source_excerpt", "user_summary", "user_note"]
 
 # Canonical wire identities deliberately exclude prefixes, URLs and versions.
@@ -432,9 +439,7 @@ class SkillRun(StrictContract):
     projectId: Id
     sessionId: Id
     manifestId: Id
-    skillKey: Literal[
-        "deep_research", "paper_reading", "review_diagnosis", "problem_definition", "method_design"
-    ]
+    skillKey: SkillKey
     workflowVersion: Id
     revision: Revision
     state: RunState
@@ -450,16 +455,47 @@ class SkillArtifact(StrictContract):
     runId: Id
     revision: Revision
     schemaVersion: SchemaVersion
-    kind: Literal[
-        "reading_note", "ppt_outline", "review", "route_card", "experiment_plan", "research_report"
-    ]
+    kind: ArtifactKind
     markdown: Annotated[str, Field(max_length=200_000)]
     evidenceIds: IdList
     judgmentIds: IdList
-    state: Literal["partial", "ready", "revoked"]
+    state: ArtifactState
     readLimitations: TextList
     retentionClass: RetentionClass
     readableUntil: Timestamp | None
+
+
+class CreateSkillRun(StrictContract):
+    skillKey: SkillKey
+    workflowVersion: Id
+    manifestId: Id
+    requestKey: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")]
+
+
+class ResumeSkillRun(StrictContract):
+    expectedRevision: Revision
+    requestKey: Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[!-~]+$")]
+
+
+class CancelSkillRun(StrictContract):
+    expectedRevision: Revision
+
+
+class SkillArtifactIndex(StrictContract):
+    id: Id
+    revision: Revision
+    kind: ArtifactKind
+    state: ArtifactState
+
+
+class SkillRunView(SkillRun):
+    artifacts: Annotated[list[SkillArtifactIndex], Field(max_length=1000)]
+    receipts: Annotated[list[MaterialReceipt], Field(max_length=1000)]
+    sourceRedacted: bool
+
+
+class SnapshotRequiredData(StrictContract):
+    snapshotPath: Annotated[str, Field(min_length=1, max_length=500)]
 
 
 class RunPhaseData(StrictContract):
@@ -493,6 +529,7 @@ EVENT_DATA_MODELS = {
     "artifact.updated": ArtifactUpdatedData,
     "run.terminal": RunTerminalData,
     "source.revoked": SourceRevokedData,
+    "snapshot_required": SnapshotRequiredData,
 }
 
 
@@ -514,11 +551,21 @@ class SkillSseEnvelope(StrictContract):
     runId: Id
     seq: Annotated[int, Field(ge=1, le=9_007_199_254_740_991)]
     type: Literal[
-        "run.phase", "run.heartbeat", "artifact.updated", "run.terminal", "source.revoked"
+        "run.phase",
+        "run.heartbeat",
+        "artifact.updated",
+        "run.terminal",
+        "source.revoked",
+        "snapshot_required",
     ]
     revision: Revision
     data: (
-        RunPhaseData | RunHeartbeatData | ArtifactUpdatedData | RunTerminalData | SourceRevokedData
+        RunPhaseData
+        | RunHeartbeatData
+        | ArtifactUpdatedData
+        | RunTerminalData
+        | SourceRevokedData
+        | SnapshotRequiredData
     )
 
     @field_validator("data", mode="before")
@@ -548,6 +595,12 @@ CONTRACT_MODELS = (
     MechanismMatrixEntry,
     SkillRun,
     SkillArtifact,
+    CreateSkillRun,
+    ResumeSkillRun,
+    CancelSkillRun,
+    SkillArtifactIndex,
+    SkillRunView,
+    SnapshotRequiredData,
     RunPhaseData,
     RunHeartbeatData,
     ArtifactUpdatedData,

@@ -302,7 +302,8 @@ def test_actual_qa_evidence_selection_exclusion_and_history(files, env):
         json=dict(message="test", references=[chip]),
         headers={"Idempotency-Key": str(uuid4())},
     )
-    assert forbidden.status_code == 404
+    assert forbidden.status_code == 403
+    assert forbidden.json()["detail"]["code"] == "file_scope_unavailable"
     service.delete(OWNER, file["fileId"])
     replay = client.get(created.json()["eventsUrl"])
     assert replay.status_code == 409

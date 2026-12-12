@@ -14,6 +14,8 @@ from research_workbench.agent_storage.user_kb_store import UserKBStore, _execute
 OWNER = "11111111-1111-4111-8111-111111111111"
 TABLES = {
     "agent_research_schema",
+    "agent_skill_stage_attempts",
+    "agent_skill_run_events",
     "agent_project_evidence",
     "agent_material_manifests",
     "agent_skill_runs",
@@ -148,7 +150,7 @@ def test_legacy_upgrade_preserves_every_old_schema_object_and_data(db):
     old_dump = list(db.iterdump())
     schema.ensure_research_schema(db)
     assert installed_tables(db) & TABLES == TABLES
-    assert db.execute("SELECT * FROM agent_research_schema").fetchall() == [(1, 1)]
+    assert db.execute("SELECT * FROM agent_research_schema").fetchall() == [(1, 2)]
     for kind, name, sql in before:
         assert db.execute(
             "SELECT type,sql FROM sqlite_master WHERE name=?", (name,)
@@ -179,7 +181,7 @@ def test_new_owner_and_repeated_open_use_the_minimal_hook(tmp_path):
                 assert installed_tables(conn) & TABLES == TABLES
                 assert tuple(conn.execute("SELECT * FROM agent_research_schema").fetchone()) == (
                     1,
-                    1,
+                    2,
                 )
                 assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         finally:
@@ -248,7 +250,7 @@ def test_concurrent_first_migrations_and_reopens(tmp_path):
             return conn.execute("SELECT * FROM agent_research_schema").fetchall()
 
     with ThreadPoolExecutor(max_workers=8) as workers:
-        assert list(workers.map(migrate, range(8))) == [[(1, 1)]] * 8
+        assert list(workers.map(migrate, range(8))) == [[(1, 2)]] * 8
     with closing(sqlite3.connect(path, isolation_level=None)) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -394,7 +396,7 @@ def test_recovery_rejects_partial_new_tables_including_missing_marker(db, missin
     assert list(db.iterdump()) == before
 
 
-@pytest.mark.parametrize("marker", [[], [(1, 2)], [(2, 1)], [(1, 1), (2, 1)]])
+@pytest.mark.parametrize("marker", [[], [(1, 3)], [(2, 1)], [(1, 1), (2, 1)]])
 def test_recovery_rejects_missing_illegal_or_duplicate_version_marker(db, marker):
     schema.ensure_research_schema(db)
     db.execute("DROP TABLE agent_research_schema")

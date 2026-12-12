@@ -32,6 +32,8 @@ SAFE_ERROR_MESSAGES = {
     "authz_stale": "Please authenticate again.",
     "forbidden": "This operation is not permitted.",
     "not_found": "The requested resource was not found.",
+    "file_scope_unavailable": "当前对话或项目已无此文件的使用范围。",
+    "source_deleted": "来源已删除。",
     "idempotency_conflict": "The request conflicts with an earlier operation.",
     "stream_conflict": "The stream limit has been reached.",
     "stream_resume_unavailable": "This stream cannot be resumed.",
@@ -45,7 +47,7 @@ SAFE_ERROR_MESSAGES = {
     "answer_invalid_response": "The answer service returned an invalid response.",
     "answer_empty": "The answer service returned no usable text.",
     "tool_failed": "The tool could not complete the operation.",
-    "local_file_context_too_large": "本轮引用内容过长，请减少选中的文件后重试",
+    "local_file_context_too_large": "所选内容超出本轮可处理范围，请缩小页码或问题范围；如勾选了多份文件，可适当减少选中文件。",
     "internal_error": "The operation could not be completed.",
     "cancelled": "The turn was cancelled.",
 }
@@ -57,6 +59,8 @@ ERROR_STATUS = dict(
     authz_stale=401,
     forbidden=403,
     not_found=404,
+    file_scope_unavailable=403,
+    source_deleted=410,
     idempotency_conflict=409,
     stream_conflict=409,
     stream_resume_unavailable=409,
@@ -980,35 +984,42 @@ class CancellableSSEResponse(Response):
         pending_frame = None
         response_started = False
 
-        def authorized():
-            service.authorize_state(state, auth_session_hash=handle.auth_session_hash, write=True)
-            if (
-                state.revoked_event.is_set()
-                or handle.superseded.is_set()
-                or not coordinator._lease_current(
-                    state, handle.connection_id, handle.fence, renew=True
-                )
+        def checked(worker, snapshot, frame):
+            worker.authorize_state(snapshot, auth_session_hash=handle.auth_session_hash, write=True)
+            if snapshot.revoked_event.is_set() or not worker.streams._lease_current(
+                snapshot, handle.connection_id, handle.fence, renew=True
             ):
                 return False
-            if pending_frame and pending_frame.startswith(b"id: "):
-                seq = int(pending_frame.split(b"\n", 1)[0].rsplit(b":", 1)[1])
-                with service.kb_store.connection(state.owner_user_id) as db:
+            if frame and frame.startswith(b"id: "):
+                seq = int(frame.split(b"\n", 1)[0].rsplit(b":", 1)[1])
+                with worker.kb_store.connection(snapshot.owner_user_id) as db:
                     row = db.execute(
                         "SELECT * FROM agent_turn_events WHERE turn_id=? AND seq=?",
-                        (state.turn_id, seq),
+                        (snapshot.turn_id, seq),
                     ).fetchone()
                 if (
                     row is None
-                    or service.journal.frame(state.owner_user_id, state.turn_id, dict(row))
-                    != pending_frame
+                    or worker.journal.frame(snapshot.owner_user_id, snapshot.turn_id, dict(row))
+                    != frame
                 ):
                     return False
             return True
 
+        async def authorized():
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                result = await context_work(
+                    service, state, checked, pending_frame, content=False, cancellable=False
+                )
+            else:
+                result = checked(service, state, pending_frame)
+            return result and not state.revoked_event.is_set() and not handle.superseded.is_set()
+
         async def watch_authority():
             while not abort.is_set():
                 try:
-                    if not authorized():
+                    if not await authorized():
                         abort.set()
                         return
                 except AgentRuntimeError as exc:
@@ -1067,7 +1078,7 @@ class CancellableSSEResponse(Response):
                     pending_frame = producer.result()
                 except StopAsyncIteration:
                     break
-                if not authorized():
+                if not await authorized():
                     abort.set()
                     break
                 if not await guarded_send(
@@ -1140,6 +1151,63 @@ class StreamCoordinator:
         return state
 
     async def _reconcile_locked(self, state):
+        if getattr(state, "local_context_turn", False):
+            from .context_work import context_work
+
+            def reconcile(worker, snapshot):
+                result = worker.streams._reconcile_storage(snapshot)
+                values = {
+                    name: getattr(snapshot, name)
+                    for name in (
+                        "terminal",
+                        "cancelled",
+                        "allow_new_side_effects",
+                        "disconnect_deadline",
+                        "disconnect_monotonic_deadline",
+                    )
+                }
+                return (
+                    result,
+                    values,
+                    snapshot.connected.is_set(),
+                    snapshot.superseded_event.is_set(),
+                )
+
+            (cancel, grace_expired), values, connected, superseded = await context_work(
+                self.service, state, reconcile, content=False, cancellable=False
+            )
+            state.terminal |= values.pop("terminal")
+            state.cancelled |= values.pop("cancelled")
+            for name, value in values.items():
+                setattr(state, name, value)
+            (state.connected.set if connected else state.connected.clear)()
+            if superseded:
+                state.superseded_event.set()
+        else:
+            cancel, grace_expired = self._reconcile_storage(state)
+        if state.terminal:
+            state.allow_new_side_effects = False
+            state.cancel_event.set()
+            state.thread_cancel_event.set()
+            state.connected.set()
+            if (
+                state.task is not None
+                and state.task is not asyncio.current_task()
+                and not state.task.done()
+            ):
+                state.task.cancel()
+        if grace_expired:
+            observe_lifecycle(
+                "grace_expired",
+                at=self.service.clock(),
+                turn_id=state.turn_id,
+                reason="cancelled",
+                status="cancelled",
+            )
+        if cancel:
+            await self.service.cancel_locked(state)
+
+    def _reconcile_storage(self, state):
         service = self.service
         cancel = False
         grace_expired = False
@@ -1164,15 +1232,6 @@ class StreamCoordinator:
                         or bool(meta.get("cancelRequested"))
                     )
                     state.allow_new_side_effects = False
-                    state.cancel_event.set()
-                    state.thread_cancel_event.set()
-                    state.connected.set()
-                    if (
-                        state.task is not None
-                        and state.task is not asyncio.current_task()
-                        and not state.task.done()
-                    ):
-                        state.task.cancel()
                 deadline = meta.get("disconnectDeadline")
                 if not state.terminal and lease is not None:
                     if lease["fence"] > meta.get("disconnectFence", 0):
@@ -1221,48 +1280,29 @@ class StreamCoordinator:
                     state.allow_new_side_effects = False
         # Settlement may take its own control-plane writer lock. The durable intent
         # above prevents any subsequent connection from reviving this execution.
-        if grace_expired:
-            observe_lifecycle(
-                "grace_expired",
-                at=service.clock(),
-                turn_id=state.turn_id,
-                reason="cancelled",
-                status="cancelled",
-            )
-        if cancel:
-            await self.service.cancel_locked(state)
+        return cancel, grace_expired
 
     async def connect(self, state, *, auth_session_hash, last_event_id=None):
         service = self.service
         async with state.lock:
             await self._reconcile_locked(state)
-            service.authorize_state(state, auth_session_hash=auth_session_hash, write=True)
-            after = service.journal.validate_replay(
-                state.owner_user_id, state.turn_id, last_event_id
-            )
             connection_id = str(uuid4())
-            lease = service.ledger.control_call(
-                service.control_store.acquire_stream_lease,
-                state.owner_user_id,
-                state.turn_id,
-                auth_session_hash=auth_session_hash,
-                connection_id=connection_id,
-                authz_version=state.authz_version,
-                lease_seconds=self.lease_seconds,
-            )
-            # Deletion on another worker can commit after the initial session read
-            # and before lease acquisition. Serialize this final private write with
-            # erasure, and remove only our own lease if the session has gone away.
             try:
-                with service.kb_store.transaction(state.owner_user_id):
-                    session = service.live_session(state.owner_user_id, state.session_id)
-                    if session["archived_at"] is not None:
-                        raise fail("stream_resume_unavailable")
-                    service.journal.update_metadata(
-                        state.owner_user_id,
-                        state.turn_id,
-                        fence=lease["fence"],
-                        disconnectDeadline=None,
+                if getattr(state, "local_context_turn", False):
+                    from .context_work import context_work
+
+                    after, lease = await context_work(
+                        service,
+                        state,
+                        lambda worker, snapshot: worker.streams._prepare_connection(
+                            snapshot, auth_session_hash, last_event_id, connection_id
+                        ),
+                        content=False,
+                        cancellable=False,
+                    )
+                else:
+                    after, lease = self._prepare_connection(
+                        state, auth_session_hash, last_event_id, connection_id
                     )
             except BaseException as exc:
                 if isinstance(exc, AgentRuntimeError) and exc.code == "not_found":
@@ -1280,17 +1320,6 @@ class StreamCoordinator:
                             and not task.done()
                         ):
                             task.cancel()
-                with service.control_store.transaction() as control:
-                    deleted = isinstance(exc, AgentRuntimeError) and exc.code == "not_found"
-                    control.execute(
-                        (
-                            "DELETE FROM wb_agent_stream_leases"
-                            if deleted
-                            else "UPDATE wb_agent_stream_leases SET lease_until=0"
-                        )
-                        + " WHERE turn_id=? AND connection_id=? AND fence=?",
-                        (state.turn_id, connection_id, lease["fence"]),
-                    )
                 raise
             # Expired leases are retained as durable fence high-water marks.
             fence = lease["fence"]
@@ -1312,6 +1341,46 @@ class StreamCoordinator:
                 auth_session_hash,
                 superseded,
             )
+
+    def _prepare_connection(self, state, auth_session_hash, last_event_id, connection_id):
+        service = self.service
+        service.authorize_state(state, auth_session_hash=auth_session_hash, write=True)
+        after = service.journal.validate_replay(state.owner_user_id, state.turn_id, last_event_id)
+        lease = service.ledger.control_call(
+            service.control_store.acquire_stream_lease,
+            state.owner_user_id,
+            state.turn_id,
+            auth_session_hash=auth_session_hash,
+            connection_id=connection_id,
+            authz_version=state.authz_version,
+            lease_seconds=self.lease_seconds,
+        )
+        try:
+            # Serialize final private validation with erasure after lease admission.
+            with service.kb_store.transaction(state.owner_user_id):
+                session = service.live_session(state.owner_user_id, state.session_id)
+                if session["archived_at"] is not None:
+                    raise fail("stream_resume_unavailable")
+                service.journal.update_metadata(
+                    state.owner_user_id,
+                    state.turn_id,
+                    fence=lease["fence"],
+                    disconnectDeadline=None,
+                )
+        except BaseException as exc:
+            with service.control_store.transaction() as control:
+                deleted = isinstance(exc, AgentRuntimeError) and exc.code == "not_found"
+                control.execute(
+                    (
+                        "DELETE FROM wb_agent_stream_leases"
+                        if deleted
+                        else "UPDATE wb_agent_stream_leases SET lease_until=0"
+                    )
+                    + " WHERE turn_id=? AND connection_id=? AND fence=?",
+                    (state.turn_id, connection_id, lease["fence"]),
+                )
+            raise
+        return after, lease
 
     def _lease_current(self, state, connection_id, fence, *, renew=False):
         service = self.service
@@ -1352,25 +1421,49 @@ class StreamCoordinator:
     async def stream(self, state, connection_id, fence, superseded, after):
         service = self.service
         last_ping = monotonic()
+
+        async def read(function):
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                return await context_work(
+                    service, state, function, content=False, cancellable=False
+                )
+            return function(service, state)
+
+        def authorized(worker, snapshot, *, renew=False):
+            worker.authorize_state(snapshot, write=True)
+            return not snapshot.revoked_event.is_set() and worker.streams._lease_current(
+                snapshot, connection_id, fence, renew=renew
+            )
+
         try:
             while not superseded.is_set():
-                service.authorize_state(state, write=True)
-                if state.revoked_event.is_set() or not self._lease_current(
-                    state, connection_id, fence, renew=True
-                ):
+
+                def page_read(worker, snapshot):
+                    if not authorized(worker, snapshot, renew=True):
+                        return None
+                    return worker.journal.page(snapshot.owner_user_id, snapshot.turn_id, after)
+
+                page = await read(page_read)
+                if page is None or state.revoked_event.is_set() or superseded.is_set():
                     return
                 # The full window was authorized before headers. Recheck bounds
                 # and gaps here; frame() reauthorizes the actual content at yield.
-                page = service.journal.page(state.owner_user_id, state.turn_id, after)
                 for event in page:
                     if superseded.is_set() or state.revoked_event.is_set():
                         return
-                    service.authorize_state(state, write=True)
-                    if not self._lease_current(state, connection_id, fence):
-                        return
                     if event["seq"] != after + 1:
                         return
-                    frame = service.journal.frame(state.owner_user_id, state.turn_id, event)
+
+                    def frame_read(worker, snapshot):
+                        if not authorized(worker, snapshot):
+                            return None
+                        return worker.journal.frame(snapshot.owner_user_id, snapshot.turn_id, event)
+
+                    frame = await read(frame_read)
+                    if frame is None or superseded.is_set() or state.revoked_event.is_set():
+                        return
                     after = event["seq"]
                     yield frame
                     if event["event_type"] == "turn.completed":
@@ -1379,23 +1472,27 @@ class StreamCoordinator:
                         break
                 if superseded.is_set() or state.revoked_event.is_set():
                     return
-                service.authorize_state(state, write=True)
-                if not self._lease_current(state, connection_id, fence):
+                if not await read(authorized):
                     return
                 if monotonic() - last_ping >= self.heartbeat_seconds:
                     last_ping = monotonic()
                     yield b": ping\n\n"
-                with service.kb_store.connection(state.owner_user_id) as db:
-                    private = db.execute(
-                        "SELECT state FROM agent_turns WHERE turn_id=?", (state.turn_id,)
-                    ).fetchone()
-                if private and private[0] in TERMINAL_STATES:
+
+                def private_read(worker, snapshot):
+                    with worker.kb_store.connection(snapshot.owner_user_id) as db:
+                        private = db.execute(
+                            "SELECT state FROM agent_turns WHERE turn_id=?", (snapshot.turn_id,)
+                        ).fetchone()
+                        return private[0] if private else None, worker.streams.metadata_high(
+                            db, snapshot.turn_id
+                        )
+
+                private, high = await read(private_read)
+                if private in TERMINAL_STATES:
                     state.terminal = True
                 if state.terminal and not page:
                     # A terminal event may have been appended while a heartbeat
                     # yield was suspended. Re-read before deciding to close.
-                    with service.kb_store.connection(state.owner_user_id) as db:
-                        high = self.metadata_high(db, state.turn_id)
                     if high <= after:
                         return
                     continue
@@ -1423,26 +1520,51 @@ class StreamCoordinator:
 
     async def disconnect(self, state, connection_id, fence):
         service = self.service
-        async with state.lock:
-            with service.control_store.transaction() as db:
-                removed = db.execute(
+        local = getattr(state, "local_context_turn", False)
+
+        async def work(function):
+            if local:
+                from .context_work import context_work
+
+                return await context_work(
+                    service, state, function, content=False, cancellable=False
+                )
+            return function(service, state)
+
+        def release(worker, snapshot):
+            with worker.control_store.transaction() as db:
+                return db.execute(
                     "UPDATE wb_agent_stream_leases SET lease_until=0 WHERE turn_id=? AND connection_id=? AND fence=? AND lease_until!=0",
-                    (state.turn_id, connection_id, fence),
+                    (snapshot.turn_id, connection_id, fence),
                 ).rowcount
+
+        def private_status(worker, snapshot):
+            with worker.kb_store.connection(snapshot.owner_user_id) as db:
+                row = db.execute(
+                    "SELECT state FROM agent_turns WHERE turn_id=?", (snapshot.turn_id,)
+                ).fetchone()
+                return row[0] if row else None
+
+        def lease(worker, snapshot):
+            with worker.control_store.connection() as db:
+                row = db.execute(
+                    "SELECT * FROM wb_agent_stream_leases WHERE turn_id=?", (snapshot.turn_id,)
+                ).fetchone()
+                return dict(row) if row else None
+
+        async with state.lock:
+            removed = await work(release)
             if state.connection_id != connection_id or state.fence != fence:
                 return
             state.connection_id = None
             if not removed:
                 # Stream ownership moved. Execution continues under the live lease.
-                self.refresh_execution_connection(state)
+                self._apply_execution_connection(state, await work(lease))
                 state.superseded_event.set()
                 return
             observe_lifecycle("disconnect", at=service.clock(), turn_id=state.turn_id)
-            with service.kb_store.connection(state.owner_user_id) as db:
-                private = db.execute(
-                    "SELECT state FROM agent_turns WHERE turn_id=?", (state.turn_id,)
-                ).fetchone()
-            state.terminal |= private is None or private[0] in TERMINAL_STATES
+            private = await work(private_status)
+            state.terminal |= private is None or private in TERMINAL_STATES
             state.allow_new_side_effects = False
             state.connected.clear()
             if state.terminal:
@@ -1450,11 +1572,14 @@ class StreamCoordinator:
             if not state.terminal and removed:
                 state.disconnect_deadline = service.clock() + self.disconnect_grace_seconds
                 state.disconnect_monotonic_deadline = monotonic() + self.disconnect_grace_seconds
-                service.journal.update_metadata(
-                    state.owner_user_id,
-                    state.turn_id,
-                    disconnectDeadline=state.disconnect_deadline,
-                    disconnectFence=fence,
+                deadline = state.disconnect_deadline
+                await work(
+                    lambda worker, snapshot: worker.journal.update_metadata(
+                        snapshot.owner_user_id,
+                        snapshot.turn_id,
+                        disconnectDeadline=deadline,
+                        disconnectFence=fence,
+                    )
                 )
                 if state.watcher is None or state.watcher.done():
                     state.watcher = asyncio.create_task(self._watch(state))

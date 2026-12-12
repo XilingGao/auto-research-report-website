@@ -9,6 +9,7 @@ import WorkbenchAgentMenu from "./WorkbenchAgentMenu";
 
 export interface WorkbenchAgentSessionListProps {
   state: AgentWorkspaceState; memberRole?: MemberRole; disabled?: boolean; busy?: boolean; collapsed?: boolean;
+  evidenceCounts?: Readonly<Record<string, number>>;
   onSearch: (query: string) => void; onToggleProject: (id: string) => void; onSelectProject: (id: string) => void;
   onSelectSession: (session: AgentSession) => void; onNewSession: (projectId: string | null) => void;
   onCreateProject: (name: string) => Promise<void>; onRenameProject: (id: string, name: string) => Promise<void>; onDeleteProject: (id: string) => Promise<void>;
@@ -63,6 +64,7 @@ export default function WorkbenchAgentSessionList(props: WorkbenchAgentSessionLi
         onDragOver={event => over(event, project.id)} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropTarget(null); }} onDrop={event => drop(event, project.id)}>
         <button className="wb-agent-project-toggle" aria-expanded={expanded} aria-label={`${expanded ? "折叠" : "展开"}项目：${project.name}`} title={expanded ? "折叠项目" : "展开项目"} onClick={() => props.onToggleProject(project.id)}><ChevronRight size={14} className="wb-agent-chevron" aria-hidden="true" /></button>
         <button className="wb-agent-project-link" title={project.name} aria-current={state.activeProjectId === project.id ? "page" : undefined} onClick={() => props.onSelectProject(project.id)}><Folder size={16} aria-hidden="true" /><span>{project.name}</span></button>
+        <small className="wb-project-evidence-count" aria-label={`${project.name} 证据条数`}>{props.evidenceCounts?.[project.id] ?? project.evidenceCount ?? "—"}</small>
         <WorkbenchAgentMenu label={`项目操作：${project.name}`}>
           <button role="menuitem" disabled={writeDisabled} onClick={() => props.onNewSession(project.id)}><Plus size={15} aria-hidden="true" />在此项目新建对话</button>
           <button role="menuitem" onClick={() => props.onProjectSettings(project.id)}><BookOpen size={15} aria-hidden="true" />可用资料…</button>

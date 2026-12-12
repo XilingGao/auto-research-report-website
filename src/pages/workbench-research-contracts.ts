@@ -2,9 +2,13 @@
 // Bounds and cross-field checks are enforced by ResearchContracts.v1.schema.json.
 export type ArtifactUpdatedData = { "artifactId": string; "artifactRevision": number; "state": "partial" | "ready" | "revoked"; };
 
+export type CancelSkillRun = { "expectedRevision": number; };
+
 export type Conditions = { "hardware"?: (string | null); "model"?: (string | null); "precision"?: (string | null); "parallelism"?: (string | null); "workload"?: (string | null); "memoryBudget"?: (string | null); "baselineTuning"?: (string | null); "metric"?: (string | null); "unknownFields"?: Array<string>; };
 
 export type CreateMaterialManifest = { "projectId": string; "query": string; "days": number; "selections": Array<ManifestSelectionInput>; "mode": "deep_research" | "local_skill"; };
+
+export type CreateSkillRun = { "skillKey": "deep_research" | "paper_reading" | "review_diagnosis" | "problem_definition" | "method_design"; "workflowVersion": string; "manifestId": string; "requestKey": string; };
 
 export type EvidenceLocator = { "page": (number | null); "section": (string | null); "locationId": (string | null); "parseVersion": (string | null); };
 
@@ -32,6 +36,8 @@ export type ProjectEvidenceItem = { "id": string; "projectId": string; "sourceKe
 
 export type ResearchRunMaterialManifest = { "schemaVersion": 1; "id": string; "ownerId": string; "projectId": string; "sessionId": string; "revision": number; "authzVersion": number; "query": string; "days": number; "mode": "public_only" | "local_context" | "private_materials" | "deep_research" | "local_skill"; "digest": string; "materials": Array<MaterialSelection>; "receipts": Array<MaterialReceipt>; };
 
+export type ResumeSkillRun = { "expectedRevision": number; "requestKey": string; };
+
 export type RouteFields = { "nearestWorkGap"?: string; "sourceEvidence"?: string; "brokenAssumption"?: string; "coreBarrier"?: string; "criticalConditions"?: string; "withdrawalCriterion"?: string; };
 
 export type RunHeartbeatData = { "heartbeatAt": string; };
@@ -42,9 +48,15 @@ export type RunTerminalData = { "state": "partial" | "completed" | "failed" | "c
 
 export type SkillArtifact = { "id": string; "runId": string; "revision": number; "schemaVersion": 1; "kind": "reading_note" | "ppt_outline" | "review" | "route_card" | "experiment_plan" | "research_report"; "markdown": string; "evidenceIds": Array<string>; "judgmentIds": Array<string>; "state": "partial" | "ready" | "revoked"; "readLimitations": Array<string>; "retentionClass": "metadata" | "source_excerpt" | "user_summary" | "user_note"; "readableUntil": (string | null); };
 
+export type SkillArtifactIndex = { "id": string; "revision": number; "kind": "reading_note" | "ppt_outline" | "review" | "route_card" | "experiment_plan" | "research_report"; "state": "partial" | "ready" | "revoked"; };
+
 export type SkillRun = { "id": string; "projectId": string; "sessionId": string; "manifestId": string; "skillKey": "deep_research" | "paper_reading" | "review_diagnosis" | "problem_definition" | "method_design"; "workflowVersion": string; "revision": number; "state": "queued" | "running" | "partial" | "completed" | "failed" | "cancelled" | "revoked"; "phase": (string | null); "heartbeatAt": (string | null); "completedStages": Array<string>; "nextStage": (string | null); "errorCode": (string | null); };
 
-export type SkillSseEnvelope = { "schemaVersion": 1; "runId": string; "seq": number; "type": "run.phase" | "run.heartbeat" | "artifact.updated" | "run.terminal" | "source.revoked"; "revision": number; "data": (RunPhaseData | RunHeartbeatData | ArtifactUpdatedData | RunTerminalData | SourceRevokedData); } & ({ "type": "run.phase"; "data": RunPhaseData; } | { "type": "run.heartbeat"; "data": RunHeartbeatData; } | { "type": "artifact.updated"; "data": ArtifactUpdatedData; } | { "type": "run.terminal"; "data": RunTerminalData; } | { "type": "source.revoked"; "data": SourceRevokedData; });
+export type SkillRunView = { "id": string; "projectId": string; "sessionId": string; "manifestId": string; "skillKey": "deep_research" | "paper_reading" | "review_diagnosis" | "problem_definition" | "method_design"; "workflowVersion": string; "revision": number; "state": "queued" | "running" | "partial" | "completed" | "failed" | "cancelled" | "revoked"; "phase": (string | null); "heartbeatAt": (string | null); "completedStages": Array<string>; "nextStage": (string | null); "errorCode": (string | null); "artifacts": Array<SkillArtifactIndex>; "receipts": Array<MaterialReceipt>; "sourceRedacted": boolean; };
+
+export type SkillSseEnvelope = { "schemaVersion": 1; "runId": string; "seq": number; "type": "run.phase" | "run.heartbeat" | "artifact.updated" | "run.terminal" | "source.revoked" | "snapshot_required"; "revision": number; "data": (RunPhaseData | RunHeartbeatData | ArtifactUpdatedData | RunTerminalData | SourceRevokedData | SnapshotRequiredData); } & ({ "type": "run.phase"; "data": RunPhaseData; } | { "type": "run.heartbeat"; "data": RunHeartbeatData; } | { "type": "artifact.updated"; "data": ArtifactUpdatedData; } | { "type": "run.terminal"; "data": RunTerminalData; } | { "type": "source.revoked"; "data": SourceRevokedData; } | { "type": "snapshot_required"; "data": SnapshotRequiredData; });
+
+export type SnapshotRequiredData = { "snapshotPath": string; };
 
 export type SourceRevokedData = { "sourceKey": string; "reason": string; };
 

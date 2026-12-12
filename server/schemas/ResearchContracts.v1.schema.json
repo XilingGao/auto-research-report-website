@@ -34,6 +34,22 @@
       "title": "ArtifactUpdatedData",
       "type": "object"
     },
+    "CancelSkillRun": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedRevision": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Expectedrevision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expectedRevision"
+      ],
+      "title": "CancelSkillRun",
+      "type": "object"
+    },
     "Conditions": {
       "additionalProperties": false,
       "properties": {
@@ -220,6 +236,51 @@
         "mode"
       ],
       "title": "CreateMaterialManifest",
+      "type": "object"
+    },
+    "CreateSkillRun": {
+      "additionalProperties": false,
+      "properties": {
+        "manifestId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Manifestid",
+          "type": "string"
+        },
+        "requestKey": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[!-~]+$",
+          "title": "Requestkey",
+          "type": "string"
+        },
+        "skillKey": {
+          "enum": [
+            "deep_research",
+            "paper_reading",
+            "review_diagnosis",
+            "problem_definition",
+            "method_design"
+          ],
+          "title": "Skillkey",
+          "type": "string"
+        },
+        "workflowVersion": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Workflowversion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "skillKey",
+        "workflowVersion",
+        "manifestId",
+        "requestKey"
+      ],
+      "title": "CreateSkillRun",
       "type": "object"
     },
     "EvidenceLocator": {
@@ -1443,6 +1504,30 @@
       "title": "ResearchRunMaterialManifest",
       "type": "object"
     },
+    "ResumeSkillRun": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedRevision": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Expectedrevision",
+          "type": "integer"
+        },
+        "requestKey": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[!-~]+$",
+          "title": "Requestkey",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expectedRevision",
+        "requestKey"
+      ],
+      "title": "ResumeSkillRun",
+      "type": "object"
+    },
     "RouteFields": {
       "additionalProperties": false,
       "properties": {
@@ -1700,6 +1785,53 @@
       "title": "SkillArtifact",
       "type": "object"
     },
+    "SkillArtifactIndex": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "reading_note",
+            "ppt_outline",
+            "review",
+            "route_card",
+            "experiment_plan",
+            "research_report"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "revision": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "partial",
+            "ready",
+            "revoked"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "kind",
+        "state"
+      ],
+      "title": "SkillArtifactIndex",
+      "type": "object"
+    },
     "SkillRun": {
       "additionalProperties": false,
       "properties": {
@@ -1853,6 +1985,182 @@
       "title": "SkillRun",
       "type": "object"
     },
+    "SkillRunView": {
+      "additionalProperties": false,
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/SkillArtifactIndex"
+          },
+          "maxItems": 1000,
+          "title": "Artifacts",
+          "type": "array"
+        },
+        "completedStages": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S+$",
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Completedstages",
+          "type": "array"
+        },
+        "errorCode": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Errorcode"
+        },
+        "heartbeatAt": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Heartbeatat"
+        },
+        "id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "manifestId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Manifestid",
+          "type": "string"
+        },
+        "nextStage": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Nextstage"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^\\S+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Phase"
+        },
+        "projectId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Projectid",
+          "type": "string"
+        },
+        "receipts": {
+          "items": {
+            "$ref": "#/$defs/MaterialReceipt"
+          },
+          "maxItems": 1000,
+          "title": "Receipts",
+          "type": "array"
+        },
+        "revision": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "sessionId": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "skillKey": {
+          "enum": [
+            "deep_research",
+            "paper_reading",
+            "review_diagnosis",
+            "problem_definition",
+            "method_design"
+          ],
+          "title": "Skillkey",
+          "type": "string"
+        },
+        "sourceRedacted": {
+          "title": "Sourceredacted",
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "partial",
+            "completed",
+            "failed",
+            "cancelled",
+            "revoked"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "workflowVersion": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^\\S+$",
+          "title": "Workflowversion",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "sessionId",
+        "manifestId",
+        "skillKey",
+        "workflowVersion",
+        "revision",
+        "state",
+        "phase",
+        "heartbeatAt",
+        "completedStages",
+        "nextStage",
+        "errorCode",
+        "artifacts",
+        "receipts",
+        "sourceRedacted"
+      ],
+      "title": "SkillRunView",
+      "type": "object"
+    },
     "SkillSseEnvelope": {
       "additionalProperties": false,
       "oneOf": [
@@ -1925,6 +2233,20 @@
             "type",
             "data"
           ]
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/SnapshotRequiredData"
+            },
+            "type": {
+              "const": "snapshot_required"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ]
         }
       ],
       "properties": {
@@ -1944,6 +2266,9 @@
             },
             {
               "$ref": "#/$defs/SourceRevokedData"
+            },
+            {
+              "$ref": "#/$defs/SnapshotRequiredData"
             }
           ],
           "title": "Data"
@@ -1980,7 +2305,8 @@
             "run.heartbeat",
             "artifact.updated",
             "run.terminal",
-            "source.revoked"
+            "source.revoked",
+            "snapshot_required"
           ],
           "title": "Type",
           "type": "string"
@@ -1995,6 +2321,22 @@
         "data"
       ],
       "title": "SkillSseEnvelope",
+      "type": "object"
+    },
+    "SnapshotRequiredData": {
+      "additionalProperties": false,
+      "properties": {
+        "snapshotPath": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Snapshotpath",
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshotPath"
+      ],
+      "title": "SnapshotRequiredData",
       "type": "object"
     },
     "SourceRevokedData": {

@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import TopicDetailLayout from "./TopicDetailLayout";
-import TopicDirectoryCard from "./TopicDirectoryCard";
 import { useLocation, useSearchParams } from "react-router-dom";
 import AclGraphGuide from "./AclGraphGuide";
 import AclGraphAnalysis from "./AclGraphAnalysis";
@@ -46,21 +45,7 @@ export function resolveAclGraphSearch(query: URLSearchParams, problems: readonly
   return { section, problemId, cardId, normalizedParams, needsNormalize: normalizedParams.toString() !== query.toString() };
 }
 
-export function AclGraphTopicCard() {
-  const stats = getAclGraphAnalysisStats();
-  return (
-    <TopicDirectoryCard
-      title={title}
-      description={description}
-      path={path}
-      status="技术专题 · 问题驱动剖析"
-      summary={`${stats.problems} 大核心问题 · ${stats.prs} 条工程 PR`}
-      detail={`${stats.papers} 篇论文 · ${stats.fulltextPapers} 篇全文精读`}
-      repositories={{ vllm: stats.upstreamPrs, "vllm-ascend": stats.ascendPrs }}
-      sections={sections}
-    />
-  );
-}
+export { AclGraphTopicCard } from "./TopicDirectoryCards";
 
 export default function AclGraphTopic() {
   const [query, setQuery] = useSearchParams();

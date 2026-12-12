@@ -30,6 +30,13 @@ it("keeps public evidence views distinct and excludes private routes", () => {
   expect(publicPageRoute("#/topics/aclgraph?problem=p1&view=analysis&card=A&utm_source=x")).toBe(
     "/topics/aclgraph?view=analysis&card=A&problem=p1",
   );
+  const kv = "/topics/kv-quantization?view=analysis";
+  expect(publicPageRoute(kv + "&problem=paged-layout")).toBe(kv + "&problem=paged-layout");
+  const results = kv + "&panel=materials&kind=pr&q=GSM8K";
+  expect(publicPageRoute(results)).toBe(kv + "&panel=materials");
+  expect(publicPageRoute(results + "&problem=serving-benefit&card=pr-hust-693")).toBe(
+    kv + "&card=pr-hust-693&problem=serving-benefit",
+  );
   const pipeline = "/topics/pipeline-reordering?view=analysis&problem=operator-state";
   expect(publicPageRoute(pipeline)).toBe(pipeline);
   for (const p of [

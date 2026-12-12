@@ -8,9 +8,10 @@ import os
 import shutil
 import sqlite3
 import stat
+import threading
 from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Query, Request
@@ -272,6 +273,7 @@ def create_app(
     agent_systemone_client=None,
     agent_answer_generator=None,
     agent_skill_registry=None,
+    agent_skill_stage_executor=None,
     integration_secret_resolver=None,
     agent_heartbeat_seconds=None,
     agent_disconnect_grace_seconds=None,
@@ -360,6 +362,7 @@ def create_app(
             application.state.agent_cold_retention = None
             application.state.agent_outbox_task = None
             application.state.agent_unstarted_reconciler = None
+            application.state.skill_runs = None
             try:
                 # The archive gate above verifies both legacy and workspace v4.
                 # Detection itself is read-only; startup never upgrades a v3 DB.
@@ -577,6 +580,26 @@ def create_app(
                             clock=clock,
                         )
                     )
+                    from .agent_skills.skill_run_api import build_skill_run_router
+
+                    skill_runs_router = build_skill_run_router(
+                        runtime_router=runtime_router,
+                        member_dependency=require_agent_member,
+                        research_store=store,
+                        public_resolver=notes_router.service.public_source_resolver,
+                        clock=clock,
+                        executor=None
+                        if agent_skill_stage_executor is False
+                        else agent_skill_stage_executor,
+                    )
+                    if agent_skill_stage_executor is None and config.answer_llm.configured:
+                        from .agent_skills.nature_skill_executor import NatureSkillExecutor
+
+                        skill_runs_router.runner.executor = NatureSkillExecutor(
+                            skill_runs_router.service, config.answer_llm
+                        )
+                    application.state.skill_runs = skill_runs_router
+                    application.include_router(skill_runs_router)
                     await asyncio.to_thread(local_files_worker.recover, startup=True)
                     local_files_task = asyncio.create_task(local_files_worker.loop())
                     outbox = AgentOutboxWorker(
@@ -703,6 +726,7 @@ def create_app(
                     "user_kb_store",
                     "agent_runtime",
                     "agent_skills",
+                    "skill_runs",
                     "agent_outbox_worker",
                     "agent_outbox_task",
                     "agent_cold_retention",
@@ -834,20 +858,42 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
-    @application.get("/readyz")
-    async def ready():
-        if not generation_ready():
-            return error_response(503, "not_ready", "研究服务暂不可接收新的生成。")
+    control_ready_lock = threading.Lock()
+    last_control_ready = None
+
+    def control_readiness():
+        nonlocal last_control_ready
+        identity = None
         try:
+            info = config.database.stat(follow_symlinks=False)
+            identity = (info.st_dev, info.st_ino)
             with closing(
-                sqlite3.connect(config.database.as_uri() + "?mode=rw", uri=True, timeout=1)
+                sqlite3.connect(config.database.as_uri() + "?mode=ro", uri=True, timeout=0.02)
             ) as connection:
                 marker = connection.execute(
                     "SELECT value FROM wb_runtime_meta WHERE key='audience'"
                 ).fetchone()
                 if marker != ("private-workbench",):
                     raise sqlite3.OperationalError("invalid database role")
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError) as exc:
+            # Keep a verified service-role marker through the former one-second
+            # busy window. Account/source authorization always reads fresh state.
+            with control_ready_lock:
+                if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in {5, 6}:
+                    return bool(
+                        last_control_ready
+                        and last_control_ready[0] == identity
+                        and monotonic() - last_control_ready[1] < 1
+                    )
+                last_control_ready = None
+            return False
+        with control_ready_lock:
+            last_control_ready = (identity, monotonic())
+        return True
+
+    @application.get("/readyz")
+    async def ready():
+        if not generation_ready() or not await asyncio.to_thread(control_readiness):
             return error_response(503, "not_ready", "研究服务暂不可接收新的生成。")
         result = {"status": "ready", "service": "private-research-workbench"}
         if getattr(application.state, "v4", False):

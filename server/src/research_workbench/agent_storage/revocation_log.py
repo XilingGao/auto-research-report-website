@@ -2105,6 +2105,9 @@ def _apply_private(db, event, data):
                     _tombstone(db, kind, revocation_selector(kind, descendant), now, version)
                 store._delete_nodes(db, descendants)
             elif kind == "session":
+                from ..agent_skills.run_revocation import revoke_scope
+
+                revoke_scope(db, reason="session_deleted", session=identity, now=now)
                 for row in db.execute(
                     "SELECT memory_id FROM agent_memories WHERE session_id=?", (identity,)
                 ):
@@ -2162,6 +2165,15 @@ def _owner_snapshot_apply(db, spool, cursors, data, owner):
         _reconcile_rewrites(store, owner)
     for frame in _frames(spool):
         event = frame["event"]
+        if (
+            event["owner_user_id"] == owner
+            and event["kind"] == "role_epoch"
+            and frame["seq"] > saved[frame["stream_id"]]["seq"]
+        ):
+            from ..agent_skills.run_revocation import revoke_scope
+
+            with writer_transaction(db):
+                revoke_scope(db, reason="authorization_revoked", epoch=event["min_epoch"])
         relevant = event["owner_user_id"] == owner and event["kind"] not in {
             "pat",
             "role_epoch",

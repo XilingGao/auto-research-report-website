@@ -1528,6 +1528,19 @@ class ControlPlaneStore:
         record_member_authz(
             db, self.database_path.parent, owner, revocation_dir=self.revocation_dir
         )
+        from ..agent_skills.run_revocation import revoke_private_scope
+
+        epoch = db.execute(
+            "SELECT authz_version FROM wb_auth_members WHERE user_id=?", (owner,)
+        ).fetchone()[0]
+        revoke_private_scope(
+            self.database_path.parent,
+            owner,
+            revocation_dir=self.revocation_dir,
+            reason="authorization_revoked",
+            epoch=epoch,
+            now=self.clock(),
+        )
 
     @staticmethod
     def _protect_last_admin(db, owner):

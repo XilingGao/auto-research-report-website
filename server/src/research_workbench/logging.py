@@ -15,6 +15,7 @@ class MetadataOnlyFormatter(logging.Formatter):
         "cold_retention_failed": "cold_retention_failed",
         "notes_pull_failed": "notes_pull_failed",
         "answer_llm_request": "answer_llm_request",
+        "answer_context_assembled": "answer_context_assembled",
         "answer_llm_fallback": "answer_llm_fallback",
         "answer_llm_failure": "answer_llm_failure",
         "systemone_request": "systemone_request",
@@ -27,7 +28,8 @@ class MetadataOnlyFormatter(logging.Formatter):
     }
     # Names alone are insufficient: reject arbitrary text even in approved fields.
     SCALAR_VALUES = {
-        "stage": {"answer"},
+        "stage": {"answer", "answer_context"},
+        "selection_mode": {"full", "relevance", "representative"},
         "model": {"deepseek-v4.1-flash", "glm-5.3", "kimi-k2.5", "jev-1.14"},
         "finish_reason": {
             "stop",
@@ -64,7 +66,17 @@ class MetadataOnlyFormatter(logging.Formatter):
         "connection_error",
         "stream_error",
     }
-    COUNTS = {"elapsed_ms", "input_tokens", "output_tokens", "reasoning_tokens"}
+    COUNTS = {
+        "elapsed_ms",
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "input_bytes",
+        "selected_segments",
+        "total_segments",
+        "selection_ms",
+        "validation_ms",
+    }
     # Ledger call IDs append a numeric call index to the opaque turn UUID.
     IDENTIFIER = re.compile(
         r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?::[0-9]{1,19})?\Z"

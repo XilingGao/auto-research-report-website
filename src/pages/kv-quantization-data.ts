@@ -64,6 +64,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     id: "quantization-granularity", index: 1, slug: "quantization-granularity",
     title: "同一位宽下，K 和 V 应沿哪个维度量化？", shortTitle: "量化粒度", priorityBadge: "数值表示",
     gap: {
+      keyTakeaway: "KIVI 让同一通道的 K 共享刻度，让同一位置的 V 共享刻度。分组方式决定一个异常值会影响哪些数。",
       background: "对象是长上下文注意力层保存的历史 K/V。给定模型、历史激活、缓存预算和任务质量门槛，需为 K、V 各选位宽和共享缩放系数的范围，产出可被后端消费且满足质量门槛的缓存表示。共享范围过大时，异常值会拉大步长，使普通值的量化误差增大。",
       existingLimitations: "KIVI 按 K 和 V 的分布差异选择不同量化轴。KVQuant 进一步调整 Key 的 RoPE 位置，并用码本和异常值分离降低误差。vLLM 的按头校准 PR 展示 FP8 缩放如何接入缓存写入与 Attention。它和两篇论文解决相邻的粒度问题，所用格式和分组轴各有不同。",
       researchOpportunity: "固定模型、后端与有效字节预算，比较按张量、按头及后端支持的更细粒度，同时记录长上下文逐样本质量、缩放元数据与写入代价。结果可用于判断更细粒度在哪些层值得启用。",
@@ -156,6 +157,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     id: "paged-layout", index: 2, slug: "paged-layout",
     title: "低比特数据和量化系数怎样放进可回收的缓存页？", shortTitle: "分页布局", priorityBadge: "缓存管理",
     gap: {
+      keyTakeaway: "引擎按页回收缓存。页交给下一个请求时，读取方还要找到与新数据匹配的缩放系数。",
       background: "给定引擎的块表、缓存格式和读取内核，物理页要存放 K/V 数据及其对应的 scale 或索引。页重新分给另一请求时，内核仍需按正确地址读取数据及元信息。布局不匹配会增加重排成本，页生命周期处理有误会导致错误恢复。",
       existingLimitations: "Kitty 将混合位宽 Key 页拆成规则的 2 位张量。vLLM Ascend 的 A3 稀疏 C8 布局 PR 展示合并缓存的容量变化，MXFP8 v2 worker PR 展示页视图重建与静态 V scale 的维护。三者对应不同格式，分别说明布局与页生命周期怎样影响代价和正确性。",
       researchOpportunity: "在同一后端、同一格式及页大小下，按每有效 token 的总字节核算数据、元信息、填充和页内空槽，并量化追加、复用和回收时的转换成本。",
@@ -237,6 +239,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     id: "attention-consumption", index: 3, slug: "attention-consumption",
     title: "Attention 何时应分块反量化，何时能用低精度直接算？", shortTitle: "注意力计算", priorityBadge: "执行路径",
     gap: {
+      keyTakeaway: "低比特缓存可以先还原再计算，也可以直接参与低精度乘法。后端决定转换发生在哪里。",
       background: "生成每个 token 都要读取历史 K/V。如果先把整段 KV 转成 BF16 并写进显存临时区，计算前还要把它再读一遍。某些 FP8 路径还要单独调用算子量化当前 Query，给每步生成增加一笔基本不随上下文长度变化的开销。缓存虽然变小了，这两类开销仍会拖慢生成。问题是如何在满足质量要求的前提下，减少转换和额外读写的时间。",
       existingLimitations: "BitDecoding 在部分 GPU 上融合分块反量化与 Tensor Core 计算，并在 Blackwell 上利用原生 FP4 格式。vLLM 的 Query 量化融合 PR 处理另一处开销，把 FP8 Q 的量化改成编译器可融合的操作。两项证据各自说明读取侧和 Query 准备侧的优化机制。",
       researchOpportunity: "固定模型权重、质量门槛、输入形状与后端，在可用路径之间比较实际 QK/PV 精度、量化或还原成本、临时显存和端到端时延，分别观察继续 Prefill 和单 token Decode。",
@@ -298,6 +301,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     id: "serving-benefit", index: 4, slug: "serving-benefit",
     title: "少占显存什么时候会变成请求更快或吞吐更高？", shortTitle: "服务收益", priorityBadge: "线上负载",
     gap: {
+      keyTakeaway: "同一批题的输出速率提高，整批耗时仍可能增加。要一起看实际输出量、首 token 延迟和答题质量。",
       background: "长文摘要服务可能因缓存页不够而接不进更多请求，也可能已成功接纳请求，但 Decode 的 token 间隔偏长。给定模型、后端、请求到达过程、显存预算和质量门槛，要判断低精度缓存能增加多少可用并发，或在同一负载下缩短多少延迟。",
       existingLimitations: "单张 H100 上，Llama-3.1-8B 的 BF16／FP8 单请求 ITL 拟合曲线约在 7,000 个输入 token 相交。滑窗层 PR 给出了按层启用的对照。双卡昇腾 910B2 的动态 INT8 测试则同时记录了缓存容量、正确题数、实际输出量和整批耗时。在固定的 200 道 MMLU-Pro 题上，INT8 生成了更多 token，输出速率升高，整批请求也用时更长。",
       researchOpportunity: "固定模型、后端和显存预算，先对照固定输入和生成长度的请求，再让真实长短混合的请求自然停止。记录输出长度、质量和请求完成时延，检验固定长度下观察到的收益在真实请求中能保留多少。",

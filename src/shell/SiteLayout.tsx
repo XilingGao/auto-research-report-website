@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import type { Catalog } from "../pages/report-preview-data";
+import { preloadTopicDirectory } from "../pages/topic-directory-loader";
 import { workbenchEntry } from "../pages/workbench-api";
 import DeferredCommandSearch from "./DeferredCommandSearch";
 import ResearchAssistant from "./ResearchAssistant";
@@ -156,7 +157,7 @@ export default function SiteLayout({
               <CalendarDays size={15} aria-hidden />
               日报档案
             </NavLink>
-            <NavLink to="/topics">
+            <NavLink to="/topics" onPointerEnter={preloadTopicDirectory} onFocus={preloadTopicDirectory}>
               <BookOpen size={15} aria-hidden />
               技术专题
             </NavLink>
@@ -221,7 +222,7 @@ export default function SiteLayout({
               <CalendarDays size={16} aria-hidden />
               日报档案
             </NavLink>
-            <NavLink to="/topics">
+            <NavLink to="/topics" onPointerEnter={preloadTopicDirectory} onFocus={preloadTopicDirectory}>
               <BookOpen size={16} aria-hidden />
               技术专题
             </NavLink>

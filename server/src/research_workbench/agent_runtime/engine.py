@@ -202,7 +202,24 @@ class SkillContext:
 
     async def checkpoint(self):
         await self.runtime.service.wait_connected(self.state)
-        self.runtime.service.authorize_state(self.state, write=True)
+        await self.run_sync(
+            lambda context: context.runtime.service.authorize_state(context.state, write=True),
+            content=False,
+        )
+
+    async def run_sync(self, function, *, content=True):
+        if getattr(self.state, "local_context_turn", False):
+            from .context_work import context_work
+
+            return await context_work(
+                self.runtime.service,
+                self.state,
+                lambda worker, snapshot: function(
+                    SkillContext(worker.skills, snapshot, self.call_id)
+                ),
+                content=content,
+            )
+        return function(self)
 
 
 class SkillRegistry:
@@ -483,13 +500,17 @@ class SkillRuntime:
         spec = self.registry.resolve(name, arguments)
         name = spec.name
         await self.service.wait_connected(state)
-        self.service.check_side_effects(state)
         context = SkillContext(self, state, str(uuid4()))
         owner = state.owner_user_id
         draft = name == "research_query"
-        if not draft:
-            with self.service.kb_store.transaction(owner) as db:
-                self.service.check_side_effects(state)
+
+        def start(context):
+            service, state = context.runtime.service, context.state
+            service.check_side_effects(state)
+            if draft:
+                return
+            with service.kb_store.transaction(owner) as db:
+                service.check_side_effects(state)
                 db.execute(
                     "INSERT INTO agent_tool_calls(call_id,turn_id,tool_name,input_json,created_at) VALUES(?,?,?,?,?)",
                     (
@@ -497,9 +518,12 @@ class SkillRuntime:
                         state.turn_id,
                         name,
                         json_line(arguments),
-                        self.service.clock(),
+                        service.clock(),
                     ),
                 )
+
+        await context.run_sync(start, content=False)
+        if not draft:
             await self.service.emit(
                 state, "tool.called", dict(callId=context.call_id, tool=name, status="started")
             )
@@ -515,42 +539,48 @@ class SkillRuntime:
             raise fail("tool_failed") from None
         from ..local_files.retrieval import enrich_output
 
-        output = enrich_output(self, context, output)
+        output = await context.run_sync(
+            lambda context: enrich_output(context.runtime, context, output)
+        )
         await context.checkpoint()
         if len(json_line(output.data).encode()) > 32_000:
             raise fail("tool_failed")
-        with self.service.kb_store.transaction(owner) as db:
-            self.service.check_side_effects(state)
-            refs, archived = self.service.journal.persist_refs(
-                owner,
-                db,
-                output.source_refs,
-                "tool",
-                context.call_id,
-                session_id=state.session_id,
-                retained_source_ids=output.retained_source_ids,
-            )
-            if not draft:
-                db.execute(
-                    "UPDATE agent_tool_calls SET output_json=?,source_refs_json=? WHERE call_id=?",
-                    (json_line(output.data), json_line(sorted(refs)), context.call_id),
+
+        def finish(context):
+            service, state = context.runtime.service, context.state
+            with service.kb_store.transaction(owner) as db:
+                service.check_side_effects(state)
+                refs, archived = service.journal.persist_refs(
+                    owner,
+                    db,
+                    output.source_refs,
+                    "tool",
+                    context.call_id,
+                    session_id=state.session_id,
+                    retained_source_ids=output.retained_source_ids,
                 )
-                # Persist the original roots and their retention class atomically
-                # with the tool receipt. SSE replay metadata alone can expire.
-                provenance = self.service.journal.metadata(db, state.turn_id).get(
-                    "toolProvenance", {}
-                )
-                roots = set(output.source_refs)
-                retained = roots & set(output.retained_source_ids)
-                provenance[context.call_id] = dict(
-                    version=1,
-                    sources=sorted(roots),
-                    retained=sorted(retained),
-                    excerpts=sorted(roots - retained),
-                )
-                self.service.journal.update_metadata(
-                    owner, state.turn_id, toolProvenance=provenance
-                )
+                if not draft:
+                    db.execute(
+                        "UPDATE agent_tool_calls SET output_json=?,source_refs_json=? WHERE call_id=?",
+                        (json_line(output.data), json_line(sorted(refs)), context.call_id),
+                    )
+                    # Persist the original roots and their retention class atomically
+                    # with the tool receipt. SSE replay metadata alone can expire.
+                    provenance = service.journal.metadata(db, state.turn_id).get(
+                        "toolProvenance", {}
+                    )
+                    roots = set(output.source_refs)
+                    retained = roots & set(output.retained_source_ids)
+                    provenance[context.call_id] = dict(
+                        version=1,
+                        sources=sorted(roots),
+                        retained=sorted(retained),
+                        excerpts=sorted(roots - retained),
+                    )
+                    service.journal.update_metadata(owner, state.turn_id, toolProvenance=provenance)
+            return refs, archived
+
+        refs, archived = await context.run_sync(finish, content=False)
         self.service.track_sources(state, refs, output.retained_source_ids)
         project_required = draft and output.data.get("status") == "project_required"
         if project_required:
@@ -599,7 +629,7 @@ class SkillRuntime:
             return self.service.project_settings(context.owner_user_id, study)
         return DEFAULT_SETTINGS.copy()
 
-    def authorize_node(self, context, db, row):
+    def authorize_node(self, context, db, row, *, control=None, source_checks=None):
         """One policy for every reader and citation, including linked identities."""
         if db.execute(
             "SELECT 1 FROM kb_tombstones WHERE source_id IN (?,?) AND permanently_blocked=1",
@@ -631,13 +661,18 @@ class SkillRuntime:
             raise fail("stream_resume_unavailable")
         if retention == "metadata" and row["body"]:
             raise fail("stream_resume_unavailable")
-        refs, archived = self.service.journal.verify_sources(
-            context.owner_user_id,
-            refs,
-            excerpt=retention == "source_excerpt",
-            session_id=context.session_id,
-            db=db,
-        )
+        if source_checks is None:
+            refs, archived = self.service.journal.verify_sources(
+                context.owner_user_id,
+                refs,
+                excerpt=retention == "source_excerpt",
+                session_id=context.session_id,
+                db=db,
+                control=control,
+            )
+        else:
+            source_checks.append((set(refs), retention == "source_excerpt"))
+            archived = False
         from ..local_files.retrieval import filter_refs
 
         location = db.execute(
@@ -991,7 +1026,9 @@ class SkillRuntime:
     async def kb_decision_search(self, context, query):
         if not isinstance(query, str) or not query.strip():
             raise fail("invalid_request")
-        settings = self.settings(context)
+        settings = await context.run_sync(
+            lambda context: context.runtime.settings(context), content=False
+        )
         if (
             not settings["use_public_daily"]
             or self.service.public_daily_provider is None
@@ -1069,10 +1106,7 @@ class SkillRuntime:
             selected,
         )
 
-    async def _private_decision_search(self, context, query):
-        if not isinstance(query, str) or not query.strip():
-            raise fail("invalid_request")
-        await context.checkpoint()
+    def _selected_decision_evidence(self, context, query):
         reports = [
             chip for chip in context.state.references if chip["kind"] in {"report", "section"}
         ]
@@ -1129,6 +1163,25 @@ class SkillRuntime:
                 tuple(dict(resourceId=item["resourceId"]) for item in data["hits"]),
                 hit_sources=lineage,
             )
+
+    async def _private_decision_search(self, context, query):
+        if not isinstance(query, str) or not query.strip():
+            raise fail("invalid_request")
+        await context.checkpoint()
+        if any(
+            chip["kind"] in {"report", "section", "local_file"} for chip in context.state.references
+        ):
+            if getattr(context.state, "local_context_turn", False):
+                from .context_work import context_work
+
+                return await context_work(
+                    self.service,
+                    context.state,
+                    lambda worker, snapshot: worker.skills._selected_decision_evidence(
+                        SkillContext(worker.skills, snapshot), query
+                    ),
+                )
+            return self._selected_decision_evidence(context, query)
         try:
             with self._tree_lease(context) as entry:
                 # Reauthorize actual rows on every query; cache keys are never an ACL.
@@ -2283,12 +2336,13 @@ class AgentRuntimeService:
             for key, value in DEFAULT_SETTINGS.items()
         }
 
-    def authorize_state(self, state, *, auth_session_hash=None, write=True):
+    def authorize_state(self, state, *, auth_session_hash=None, write=True, db=None):
         return self.ledger.authorize(
             state.owner_user_id,
             state.authz_version,
             write=write,
             auth_session_hash=auth_session_hash or state.auth_session_hash,
+            db=db,
         )
 
     def check_side_effects(self, state):
@@ -2314,18 +2368,54 @@ class AgentRuntimeService:
         # Let the SSE task renew its fenced lease before the next checked step.
         # Yield before authorization, never across a private/control transaction.
         await asyncio.sleep(0)
-        self.streams.refresh_execution_connection(state)
+        local = getattr(state, "local_context_turn", False)
+
+        async def refresh():
+            if local:
+                from .context_work import context_work
+
+                lease = await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker.streams.refresh_execution_connection(snapshot),
+                    content=False,
+                )
+                self.streams._apply_execution_connection(state, lease)
+            else:
+                self.streams.refresh_execution_connection(state)
+
+        await refresh()
         while not state.allow_new_side_effects:
             if state.terminal or state.cancelled or state.cancel_event.is_set():
                 raise asyncio.CancelledError
-            self.authorize_state(state, write=True)
+            if local:
+                from .context_work import context_work
+
+                await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker.authorize_state(snapshot, write=True),
+                    content=False,
+                )
+            else:
+                self.authorize_state(state, write=True)
             await self.reconcile_disconnect_deadline(state.turn_id)
-            self.streams.refresh_execution_connection(state)
+            await refresh()
             try:
                 await asyncio.wait_for(state.connected.wait(), timeout=self.streams.tick)
             except TimeoutError:
                 pass
-        self.check_side_effects(state)
+        if local:
+            from .context_work import context_work
+
+            await context_work(
+                self,
+                state,
+                lambda worker, snapshot: worker.check_side_effects(snapshot),
+                content=False,
+            )
+        else:
+            self.check_side_effects(state)
 
     @staticmethod
     def track_sources(state, source_ids, retained_source_ids=()):
@@ -2368,9 +2458,48 @@ class AgentRuntimeService:
         self.verify_sources(state, (key,))
         return key
 
-    def verify_sources(self, state, source_ids, *, excerpt=True, retained_source_ids=None, db=None):
-        self.authorize_state(state, write=True)
-        self.live_session(state.owner_user_id, state.session_id)
+    def verify_sources(
+        self,
+        state,
+        source_ids,
+        *,
+        excerpt=True,
+        retained_source_ids=None,
+        db=None,
+        control=None,
+        authorized=False,
+    ):
+        # A batch owns both connections and one fresh authorization snapshot.
+        if db is None or control is None:
+            with ExitStack() as stack:
+                db = (
+                    db
+                    if db is not None
+                    else stack.enter_context(self.kb_store.connection(state.owner_user_id))
+                )
+                control = (
+                    control
+                    if control is not None
+                    else stack.enter_context(self.control_store.connection())
+                )
+                return self.verify_sources(
+                    state,
+                    source_ids,
+                    excerpt=excerpt,
+                    retained_source_ids=retained_source_ids,
+                    db=db,
+                    control=control,
+                    authorized=authorized,
+                )
+        if not authorized:
+            self.authorize_state(state, write=True, db=control)
+        try:
+            self.kb_store._session(db, state.session_id, writable=False)
+        except ValueError:
+            raise fail("not_found") from None
+        from ..local_files.policy import verify_selected_versions
+
+        verify_selected_versions(db, control, state)
         for item in state.public_sources.values():
             try:
                 if self.public_source_resolver is None:
@@ -2394,14 +2523,11 @@ class AgentRuntimeService:
             else retained_source_ids,
             session_id=state.session_id,
             db=db,
+            control=control,
         )
         from ..local_files.retrieval import filter_refs
 
-        if db is None:
-            with self.kb_store.connection(state.owner_user_id) as connection:
-                filter_refs(SkillContext(self.skills, state), connection, refs)
-        else:
-            filter_refs(SkillContext(self.skills, state), db, refs)
+        filter_refs(SkillContext(self.skills, state), db, refs)
         return refs, archived
 
     def finalize_completed_turn(self, owner, turn_id):
@@ -2441,7 +2567,7 @@ class AgentRuntimeService:
             )
         return settlement
 
-    def state(self, owner, turn_id):
+    def _state_records(self, owner, turn_id):
         ledger = self.ledger.turn(turn_id, owner_user_id=owner)
         session = self.live_session(owner, ledger["session_id"])
         if session["archived_at"] is not None:
@@ -2466,9 +2592,38 @@ class AgentRuntimeService:
             ledger["state"] in {"reserved", "running"} or meta.get("completionPending")
         ):
             self.finalize_completed_turn(owner, turn_id)
+        return dict(ledger), dict(turn), meta
+
+    async def load_state(self, owner, turn_id):
+        from .context_work import context_work
+
+        pending = TurnRuntimeState("state-read", owner, "", 0)
+        recover_answer = turn_id not in self.states
+
+        def read(worker, snapshot):
+            records = worker._state_records(owner, turn_id)
+            if (
+                recover_answer
+                and records[2].get("answerPersisted")
+                and records[1]["state"] not in TERMINAL_STATES
+            ):
+                # Cold recovery commits stay in the thread that owns its handles.
+                worker.state(owner, turn_id, records=records)
+                records = worker._state_records(owner, turn_id)
+            return records
+
+        records = await context_work(self, pending, read, content=False)
+        return self.state(owner, turn_id, records=records)
+
+    def state(self, owner, turn_id, *, records=None):
+        ledger, turn, meta = records if records is not None else self._state_records(owner, turn_id)
         state = self.states.get(turn_id)
         if state is None:
             state = TurnRuntimeState(turn_id, owner, ledger["session_id"], ledger["authz_version"])
+            state.local_context_turn = any(
+                chip.get("kind") == "local_file"
+                for chip in meta.get("request", {}).get("references", [])
+            )
             state.terminal = turn["state"] in TERMINAL_STATES
             state.cancelled = turn["state"] == "cancelled" or bool(meta.get("cancelRequested"))
             state.fence = meta.get("fence", 0)
@@ -2949,6 +3104,12 @@ class AgentRuntimeService:
     def start_turn(self, state):
         if self._closed:
             raise fail("internal_error")
+        if getattr(state, "local_context_turn", False):
+            # The worker's atomic claim is the execution authority. Avoid a
+            # duplicate synchronous pre-read on the streaming event loop.
+            if state.task is None and not state.terminal:
+                state.task = asyncio.create_task(self._execute(state))
+            return
         with self.kb_store.connection(state.owner_user_id) as db:
             private = db.execute(
                 "SELECT state FROM agent_turns WHERE turn_id=?", (state.turn_id,)
@@ -2961,6 +3122,24 @@ class AgentRuntimeService:
 
     async def _monitor(self, state):
         while not state.terminal:
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                try:
+                    await context_work(
+                        self,
+                        state,
+                        lambda worker, snapshot: worker.authorize_state(snapshot, write=True),
+                        content=False,
+                        cancellable=False,
+                    )
+                    await self.reconcile_disconnect_deadline(state.turn_id)
+                except AgentRuntimeError:
+                    state.revoked_event.set()
+                    await self.cancel_turn(state.turn_id)
+                    return
+                await asyncio.sleep(self.streams.tick)
+                continue
             try:
                 self.authorize_state(state, write=True)
             except AgentRuntimeError:
@@ -2999,24 +3178,74 @@ class AgentRuntimeService:
     async def emit(self, state, event_type, payload, *, source_ids=(), retained_source_ids=None):
         await self.wait_connected(state)
         async with state.lock:
-            self.check_side_effects(state)
-            retained = (
-                state.retained_source_ids if retained_source_ids is None else retained_source_ids
-            )
-            # Revalidate all evidence even when emitting a non-content progress event.
-            self.verify_sources(state, state.source_ids)
-            refs, archived = self.verify_sources(state, source_ids, retained_source_ids=retained)
-            if event_type in CONTENT_EVENTS and refs:
-                payload = dict(payload, sourceArchived=archived)
-            self.journal.append(
-                state.owner_user_id,
-                state.turn_id,
-                event_type,
-                payload,
-                source_ids=refs,
-                retained_source_ids=set(retained) & refs,
-            )
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker._emit_checked(
+                        snapshot, event_type, payload, source_ids, retained_source_ids
+                    ),
+                    content=False,
+                )
+            else:
+                self._emit_checked(state, event_type, payload, source_ids, retained_source_ids)
             state.changed.set()
+
+    def _emit_checked(self, state, event_type, payload, source_ids, retained_source_ids):
+        self.check_side_effects(state)
+        retained = state.retained_source_ids if retained_source_ids is None else retained_source_ids
+        self.verify_sources(state, state.source_ids)
+        refs, archived = self.verify_sources(state, source_ids, retained_source_ids=retained)
+        if event_type in CONTENT_EVENTS and refs:
+            payload = dict(payload, sourceArchived=archived)
+        self.journal.append(
+            state.owner_user_id,
+            state.turn_id,
+            event_type,
+            payload,
+            source_ids=refs,
+            retained_source_ids=set(retained) & refs,
+        )
+
+    def _claim_execution(self, state):
+        self.check_side_effects(state)
+        # The control writer lock serializes claim/cancel across service instances.
+        with self.control_store.transaction() as control:
+            ledger = control.execute(
+                "SELECT state,started FROM wb_agent_usage_ledger WHERE turn_id=?",
+                (state.turn_id,),
+            ).fetchone()
+            if ledger is None or ledger[0] != "reserved" or ledger[1]:
+                return None
+            if not control.execute(
+                "SELECT 1 FROM wb_agent_stream_leases WHERE turn_id=? AND lease_until>?",
+                (state.turn_id, self.clock()),
+            ).fetchone():
+                return None
+            self.ledger.authorize(
+                state.owner_user_id,
+                state.authz_version,
+                write=True,
+                auth_session_hash=state.auth_session_hash,
+                db=control,
+            )
+            with self.kb_store.transaction(state.owner_user_id) as db:
+                meta = self.journal.metadata(db, state.turn_id)
+                if meta.get("cancelRequested"):
+                    return None
+                claimed = db.execute(
+                    "UPDATE agent_turns SET state='running' WHERE turn_id=? AND state='prepared'",
+                    (state.turn_id,),
+                ).rowcount
+                if not claimed:
+                    return None
+                control.execute(
+                    "UPDATE wb_agent_usage_ledger SET state='running',started=1 WHERE turn_id=?",
+                    (state.turn_id,),
+                )
+        return meta
 
     async def _execute(self, state):
         pieces, paragraphs, saved_citations = [], [], []
@@ -3027,47 +3256,41 @@ class AgentRuntimeService:
             if self.memory_config.enabled and not self.legacy_memory_proposals:
                 from ..agent_storage.memory_records import migrate_proposals
 
-                migrate_proposals(self.kb_store, state.owner_user_id, now=self.clock())
-            await self.wait_connected(state)
-            self.check_side_effects(state)
-            # The control writer lock serializes claim/cancel across service instances.
-            with self.control_store.transaction() as control:
-                ledger = control.execute(
-                    "SELECT state,started FROM wb_agent_usage_ledger WHERE turn_id=?",
-                    (state.turn_id,),
-                ).fetchone()
-                if ledger is None or ledger[0] != "reserved" or ledger[1]:
-                    return
-                if not control.execute(
-                    "SELECT 1 FROM wb_agent_stream_leases WHERE turn_id=? AND lease_until>?",
-                    (state.turn_id, self.clock()),
-                ).fetchone():
-                    return
-                self.ledger.authorize(
-                    state.owner_user_id,
-                    state.authz_version,
-                    write=True,
-                    auth_session_hash=state.auth_session_hash,
-                    db=control,
-                )
-                with self.kb_store.transaction(state.owner_user_id) as db:
-                    meta = self.journal.metadata(db, state.turn_id)
-                    if meta.get("cancelRequested"):
-                        return
-                    claimed = db.execute(
-                        "UPDATE agent_turns SET state='running' WHERE turn_id=? AND state='prepared'",
-                        (state.turn_id,),
-                    ).rowcount
-                    if not claimed:
-                        return
-                    control.execute(
-                        "UPDATE wb_agent_usage_ledger SET state='running',started=1 WHERE turn_id=?",
-                        (state.turn_id,),
+                if getattr(state, "local_context_turn", False):
+                    from .context_work import context_work
+
+                    await context_work(
+                        self,
+                        state,
+                        lambda worker, snapshot: migrate_proposals(
+                            worker.kb_store, snapshot.owner_user_id, now=worker.clock()
+                        ),
+                        content=False,
                     )
+                else:
+                    migrate_proposals(self.kb_store, state.owner_user_id, now=self.clock())
+            await self.wait_connected(state)
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                meta = await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker._claim_execution(snapshot),
+                    content=False,
+                )
+            else:
+                meta = self._claim_execution(state)
+            if meta is None:
+                return
             observe_lifecycle(
                 "turn_started", at=self.clock(), turn_id=state.turn_id, status="running"
             )
             state.monitor = asyncio.create_task(self._monitor(state))
+            state.local_context_turn = any(
+                chip.get("kind") == "local_file"
+                for chip in meta.get("request", {}).get("references", [])
+            )
             await self.emit(
                 state,
                 "turn.started",
@@ -3086,9 +3309,12 @@ class AgentRuntimeService:
 
             replacements = user_assertions(query, refs=(), independent=not body.get("references"))
             state.memory_replacements = set()
-            with self.kb_store.connection(state.owner_user_id) as db:
-                for candidate in replacements.values():
-                    if candidate.replace:
+            replace_candidates = [
+                candidate for candidate in replacements.values() if candidate.replace
+            ]
+            if replace_candidates:
+                with self.kb_store.connection(state.owner_user_id) as db:
+                    for candidate in replace_candidates:
                         state.memory_replacements.update(
                             "memory:" + row[0]
                             for row in db.execute(
@@ -3099,12 +3325,27 @@ class AgentRuntimeService:
             state.excluded_file_ids = tuple(body.get("excludedFileIds", ()))
             tool = body.get("tool", "kb_decision_search")
             arguments = body.get("arguments", {"query": query})
-            references = self.references.resolve(
-                state.owner_user_id,
-                body.get("references", []),
-                context=SkillContext(self.skills, state),
-                resolved=True,
-            )
+            if getattr(state, "local_context_turn", False):
+                from .context_work import context_work
+
+                references = await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker.references.resolve(
+                        snapshot.owner_user_id,
+                        body.get("references", []),
+                        context=SkillContext(worker.skills, snapshot),
+                        resolved=True,
+                    ),
+                    content=False,
+                )
+            else:
+                references = self.references.resolve(
+                    state.owner_user_id,
+                    body.get("references", []),
+                    context=SkillContext(self.skills, state),
+                    resolved=True,
+                )
             state.references = references
             from ..local_files.full_context import prepare_selected_context
 
@@ -3133,38 +3374,45 @@ class AgentRuntimeService:
                         break
             arguments = self.skills.reference_arguments(tool, arguments, references)
             state.answer_tool = tool
-            if tool == "kb_decision_search":
-                # Attached private references enter the same lineage fence as retrieved evidence.
-                with self.kb_store.connection(state.owner_user_id) as db:
-                    refs = set()
-                    for chip in references:
-                        if chip["kind"] == "local_file":
-                            refs.add("local_file:" + chip["fileId"])
-                        if chip["kind"] in {"report", "section", "note"}:
-                            if chip["kind"] == "note":
-                                refs.add("note:" + chip["noteId"])
-                            else:
-                                for node_id in chip["nodeIds"]:
-                                    row = db.execute(
-                                        "SELECT * FROM kb_nodes WHERE node_id=?", (node_id,)
-                                    ).fetchone()
-                                    if row is None:
-                                        raise fail("not_found")
-                                    refs.update(
-                                        self.skills.authorize_node(
-                                            SkillContext(self.skills, state), db, row
-                                        )[0]
-                                    )
-                    self.track_sources(state, refs)
-                    self.verify_sources(state, refs, db=db)
-            if (
-                tool == "kb_decision_search"
-                and getattr(state, "full_file_context", None)
-                and not any(
-                    self.skills.settings(SkillContext(self.skills, state))[key]
-                    for key in ("use_reports", "use_notes", "use_public_daily", "use_global_memory")
-                )
+            if tool == "kb_decision_search" and not (
+                getattr(state, "full_file_context", None)
+                and all(chip["kind"] == "local_file" for chip in references)
             ):
+                # Attached private references enter the same lineage fence as retrieved evidence.
+                def attach_sources(context):
+                    from .context_work import check_cancelled
+
+                    service, snapshot = context.runtime.service, context.state
+                    with service.kb_store.connection(snapshot.owner_user_id) as db:
+                        refs = set()
+                        for chip in snapshot.references:
+                            check_cancelled(snapshot)
+                            if chip["kind"] == "local_file":
+                                refs.add("local_file:" + chip["fileId"])
+                            if chip["kind"] in {"report", "section", "note"}:
+                                if chip["kind"] == "note":
+                                    refs.add("note:" + chip["noteId"])
+                                else:
+                                    for node_id in chip["nodeIds"]:
+                                        check_cancelled(snapshot)
+                                        row = db.execute(
+                                            "SELECT * FROM kb_nodes WHERE node_id=?", (node_id,)
+                                        ).fetchone()
+                                        if row is None:
+                                            raise fail("not_found")
+                                        refs.update(
+                                            context.runtime.authorize_node(context, db, row)[0]
+                                        )
+                        service.track_sources(snapshot, refs)
+                        service.verify_sources(snapshot, refs, db=db)
+
+                await SkillContext(self.skills, state).run_sync(attach_sources, content=False)
+            file_settings = None
+            if tool == "kb_decision_search" and getattr(state, "full_file_context", None):
+                file_settings = await SkillContext(self.skills, state).run_sync(
+                    lambda context: context.runtime.settings(context), content=False
+                )
+            if file_settings is not None and not any(file_settings.values()):
                 evidence = SkillOutput(
                     dict(mode="selected_files", hits=[]), tuple(state.source_ids)
                 )
@@ -3175,32 +3423,43 @@ class AgentRuntimeService:
                 for chip in references
                 if chip["kind"] == "public_selection"
             ]
-            selected_private = [
-                self.references.private_selection(
-                    state.owner_user_id, chip, context=SkillContext(self.skills, state)
-                )
-                for chip in references
-                if chip["kind"] == "section" and "anchor" in chip
-            ]
-            if selected_private:
-                if not self.skills.settings(SkillContext(self.skills, state))["use_reports"]:
-                    raise SkillNotAllowedError()
-                with self.kb_store.connection(state.owner_user_id) as db:
-                    selected_refs = set()
-                    for item in selected_private:
-                        for node_id in item["nodeIds"]:
-                            row = db.execute(
-                                "SELECT * FROM kb_nodes WHERE node_id=?", (node_id,)
-                            ).fetchone()
-                            if row is None:
-                                raise fail("not_found")
-                            selected_refs.update(
-                                self.skills.authorize_node(
-                                    SkillContext(self.skills, state), db, row
-                                )[0]
+
+            def private_selections(context):
+                from .context_work import check_cancelled
+
+                service, snapshot = context.runtime.service, context.state
+                selected = []
+                for chip in snapshot.references:
+                    check_cancelled(snapshot)
+                    if chip["kind"] == "section" and "anchor" in chip:
+                        selected.append(
+                            service.references.private_selection(
+                                snapshot.owner_user_id, chip, context=context
                             )
-                    self.track_sources(state, selected_refs)
-                    self.verify_sources(state, selected_refs, db=db)
+                        )
+                if selected:
+                    if not context.runtime.settings(context)["use_reports"]:
+                        raise SkillNotAllowedError()
+                    with service.kb_store.connection(snapshot.owner_user_id) as db:
+                        selected_refs = set()
+                        for item in selected:
+                            for node_id in item["nodeIds"]:
+                                check_cancelled(snapshot)
+                                row = db.execute(
+                                    "SELECT * FROM kb_nodes WHERE node_id=?", (node_id,)
+                                ).fetchone()
+                                if row is None:
+                                    raise fail("not_found")
+                                selected_refs.update(
+                                    context.runtime.authorize_node(context, db, row)[0]
+                                )
+                        service.track_sources(snapshot, selected_refs)
+                        service.verify_sources(snapshot, selected_refs, db=db)
+                return selected
+
+            selected_private = await SkillContext(self.skills, state).run_sync(
+                private_selections, content=False
+            )
             if selected_public:
                 if not self.skills.settings(SkillContext(self.skills, state))["use_public_daily"]:
                     raise SkillNotAllowedError()
@@ -3243,7 +3502,19 @@ class AgentRuntimeService:
                 )
             else:
                 await context.checkpoint()
-                self.verify_sources(state, state.source_ids)
+                if getattr(state, "local_context_turn", False):
+                    from .context_work import context_work
+
+                    await context_work(
+                        self,
+                        state,
+                        lambda worker, snapshot: worker.verify_sources(
+                            snapshot, snapshot.source_ids
+                        ),
+                        content=False,
+                    )
+                else:
+                    self.verify_sources(state, state.source_ids)
                 answer = self.answer_generator(context=context, query=query, evidence=evidence)
                 if inspect.isawaitable(answer):
                     answer = await answer
@@ -3308,7 +3579,14 @@ class AgentRuntimeService:
                     if catalog is not None and citation not in catalog.values():
                         continue
                     try:
-                        validated, refs = self.validate_citation(state, citation)
+                        from .context_work import context_work
+
+                        validated, refs = await context_work(
+                            self,
+                            state,
+                            lambda worker, snapshot: worker.validate_citation(snapshot, citation),
+                            content=False,
+                        )
                     except AgentRuntimeError:
                         # Invalid numbering drops only this entry; revocation still fences the answer.
                         self.verify_sources(state, state.source_ids)
@@ -3359,7 +3637,14 @@ class AgentRuntimeService:
                 )
                 raise fail("answer_empty")
             for citation in citations:
-                validated, refs = self.validate_citation(state, citation)
+                from .context_work import context_work
+
+                validated, refs = await context_work(
+                    self,
+                    state,
+                    lambda worker, snapshot: worker.validate_citation(snapshot, citation),
+                    content=False,
+                )
                 attached = dict(
                     messageId=f"{state.turn_id}:assistant", citationId=str(uuid4()), **validated
                 )
@@ -3367,15 +3652,24 @@ class AgentRuntimeService:
                 saved_citations.append(attached)
             await self.wait_connected(state)
             async with state.lock:
-                self._persist_generated_answer(
-                    state,
-                    "".join(pieces),
-                    paragraphs,
-                    saved_citations,
-                    proposals,
-                    complete=answer_error is None,
-                    draft_error=answer_error.code if answer_error is not None else None,
-                )
+
+                def persist(worker, snapshot):
+                    worker._persist_generated_answer(
+                        snapshot,
+                        "".join(pieces),
+                        paragraphs,
+                        saved_citations,
+                        proposals,
+                        complete=answer_error is None,
+                        draft_error=answer_error.code if answer_error is not None else None,
+                    )
+
+                if getattr(state, "local_context_turn", False):
+                    from .context_work import context_work
+
+                    await context_work(self, state, persist, content=False)
+                else:
+                    persist(self, state)
             if answer_error is not None:
                 raise answer_error
             from .memory_extraction import extract
@@ -3390,7 +3684,19 @@ class AgentRuntimeService:
             )
             async with state.lock:
                 if not state.terminal:
-                    self._complete_answer(state, candidates)
+                    if getattr(state, "local_context_turn", False):
+                        from .context_work import context_work
+
+                        await context_work(
+                            self,
+                            state,
+                            lambda worker, snapshot: worker._complete_answer(snapshot, candidates),
+                            publish=("terminal", "allow_new_side_effects"),
+                            content=False,
+                        )
+                        state.changed.set()
+                    else:
+                        self._complete_answer(state, candidates)
         except asyncio.CancelledError:
             if not state.terminal:
                 await self.cancel_turn(state.turn_id)
@@ -3426,6 +3732,8 @@ class AgentRuntimeService:
         finally:
             # Full source text is request-local, never a completed-turn memory cache.
             state.full_file_context = []
+            state.full_file_context_bytes = None
+            state.prepared_local_context = None
             state.required_answer_data = {}
             state.answer_source_catalog = {}
             state.answer_progress = None
@@ -3586,6 +3894,76 @@ class AgentRuntimeService:
         state.changed.set()
 
     def validate_citation(self, state, citation):
+        try:
+            return self.validate_citations(state, [citation])[0]
+        except AgentRuntimeError as exc:
+            if (
+                exc.code == "stream_resume_unavailable"
+                and type(citation) is dict
+                and citation.get("resourceId") not in state.public_sources
+            ):
+                raise fail("not_found") from None
+            raise
+
+    def validate_citations(self, state, citations, *, ignore_invalid=False):
+        """Validate unique request identities on one fresh control/private snapshot."""
+        from .context_work import check_cancelled
+
+        if len(citations) > 16384:
+            raise fail("invalid_request")
+        with (
+            self.control_store.connection() as control,
+            self.kb_store.connection(state.owner_user_id) as db,
+            self._citation_snapshot(control),
+            self._citation_snapshot(db),
+        ):
+            self.authorize_state(state, write=True, db=control)
+            try:
+                self.kb_store._session(db, state.session_id, writable=False)
+            except ValueError:
+                raise fail("not_found") from None
+            from ..local_files.policy import verify_selected_versions
+
+            verify_selected_versions(db, control, state)
+            checks, results, refs, excerpts = [], [], set(state.source_ids), set()
+            for citation in citations:
+                check_cancelled(state)
+                check_count = len(checks)
+                try:
+                    result = self._validate_citation(state, citation, db, control, checks)
+                except AgentRuntimeError:
+                    if not ignore_invalid:
+                        raise
+                    del checks[check_count:]
+                    result = None
+                results.append(result)
+            for own, is_excerpt in checks:
+                refs.update(own)
+                if is_excerpt:
+                    excerpts.update(own)
+            retained = (refs - excerpts) & (
+                state.retained_source_ids
+                | {ref for own, is_excerpt in checks if not is_excerpt for ref in own}
+            )
+            self.verify_sources(
+                state, refs, retained_source_ids=retained, db=db, control=control, authorized=True
+            )
+            self.track_sources(state, refs, retained)
+            return results
+
+    @staticmethod
+    @contextmanager
+    def _citation_snapshot(db):
+        nested = db.in_transaction
+        if not nested:
+            db.execute("BEGIN")
+        try:
+            yield
+        finally:
+            if not nested:
+                db.rollback()
+
+    def _validate_citation(self, state, citation, db, control, checks):
         if (
             type(citation) is not dict
             or set(citation) - {"url", "resourceId"}
@@ -3597,31 +3975,33 @@ class AgentRuntimeService:
         clean_string(citation["resourceId"])
         published = state.public_sources.get(citation["resourceId"])
         if published is not None:
-            self.verify_sources(state, state.source_ids)
+            checks.append(({published["sourceKey"]}, True))
             return {
                 "resourceId": citation["resourceId"],
                 "publicTarget": published["target"],
                 "title": published["title"],
             }, (published["sourceKey"],)
-        with self.kb_store.connection(state.owner_user_id) as db:
-            row = db.execute(
-                "SELECT * FROM kb_nodes WHERE node_id=?", (citation["resourceId"],)
-            ).fetchone()
-            if row is None:
-                raise fail("not_found")
-            try:
-                refs, _ = self.skills.authorize_node(SkillContext(self.skills, state), db, row)
-            except AgentRuntimeError:
-                raise fail("not_found") from None
-            from ..local_files.policy import citation_fields
+        row = db.execute(
+            "SELECT * FROM kb_nodes WHERE node_id=?", (citation["resourceId"],)
+        ).fetchone()
+        if row is None:
+            raise fail("not_found")
+        try:
+            refs, _ = self.skills.authorize_node(
+                SkillContext(self.skills, state),
+                db,
+                row,
+                control=control,
+                source_checks=checks,
+            )
+        except AgentRuntimeError:
+            raise fail("not_found") from None
+        from ..local_files.policy import citation_fields
 
-            fields = citation_fields(db, row["node_id"])
-            if fields and row["node_id"] not in getattr(state, "local_file_evidence", set()):
-                raise fail("not_found")
-            retained = refs if row["retention_class"] != "source_excerpt" else ()
-            self.track_sources(state, refs, retained)
-            citation = dict(citation, **fields)
-        self.verify_sources(state, refs)
+        fields = citation_fields(db, row["node_id"])
+        if fields and row["node_id"] not in getattr(state, "local_file_evidence", set()):
+            raise fail("not_found")
+        citation = dict(citation, **fields)
         return citation, tuple(refs)
 
     def _memories(self, state, proposals):
