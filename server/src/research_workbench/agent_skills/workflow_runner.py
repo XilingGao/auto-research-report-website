@@ -7,7 +7,8 @@ until one is explicitly configured. Tests inject deterministic offline executors
 """
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from time import monotonic
 
 from fastapi import HTTPException
 
@@ -21,20 +22,35 @@ class StageInput:
     workflowVersion: str
     stage: StageSpec
     attempt: int
-    query: str
-    materials: tuple[dict, ...]
-    completedArtifacts: tuple[SkillArtifact, ...]
+    query: str = field(repr=False)
+    materials: tuple[dict, ...] = field(repr=False)
+    completedArtifacts: tuple[SkillArtifact, ...] = field(repr=False)
+    skillKey: str = ""
+    identity: object = field(default=None, repr=False)
+    lease: object = field(default=None, repr=False)
+    deadline: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class StageResult:
     kind: str
-    markdown: str
+    markdown: str = field(repr=False)
     cost_units: int = 0
 
 
 class BillingUnknownError(Exception):
     """The provider may have received the request: reconciliation is required."""
+
+
+class StageExecutionError(Exception):
+    """Closed, content-free failure from a metered adapter."""
+
+    def __init__(self, code, *, partial=False, cost_units=None, billing_unknown=False):
+        self.code = code
+        self.partial = partial
+        self.cost_units = cost_units
+        self.billing_unknown = billing_unknown
+        super().__init__(code)
 
 
 class WorkflowRunner:
@@ -60,6 +76,16 @@ class WorkflowRunner:
         if not task.cancelled():
             task.exception()
 
+    async def _stop(self, *args, **kwargs):
+        try:
+            return await asyncio.to_thread(self.store.stop_stage, *args, **kwargs)
+        except HTTPException as error:
+            if error.status_code not in {401, 403, 404, 409}:
+                raise
+            # Cancellation/revocation may have invalidated this lease while
+            # the provider was closing. Its financial receipt is independent.
+            return False
+
     async def execute(self, identity, run_id):
         if self.executor is None:
             raise ValueError("stage_executor_unavailable")
@@ -78,6 +104,7 @@ class WorkflowRunner:
         attempt = None
         billable = False
         result = None
+        managed = bool(getattr(self.executor, "manages_admission", False))
         try:
             view = await asyncio.to_thread(self.store.get_run, identity, run_id)
             stages = workflow(view.skillKey, view.workflowVersion, timeouts=self.timeouts)
@@ -87,6 +114,7 @@ class WorkflowRunner:
                 attempt = None
                 result = None
                 billable = bool(spec.billable and getattr(self.executor, "billable", False))
+                deadline = monotonic() + spec.timeoutSeconds
                 started = await asyncio.to_thread(
                     self.store.start_stage, identity, lease, spec, billable=billable
                 )
@@ -94,7 +122,11 @@ class WorkflowRunner:
                     return
                 attempt, query = started
                 materials = await asyncio.to_thread(
-                    self.store.read_materials, identity, lease, spec
+                    self.store.read_materials,
+                    identity,
+                    lease,
+                    spec,
+                    record_consumption=not managed,
                 )
                 if materials is None:
                     return
@@ -106,16 +138,26 @@ class WorkflowRunner:
                 )
                 # The stage key is handed to the adapter for provider idempotency.
                 stage_input = StageInput(
-                    run_id, view.workflowVersion, spec, attempt, query, tuple(materials), artifacts
+                    run_id,
+                    view.workflowVersion,
+                    spec,
+                    attempt,
+                    query,
+                    tuple(materials),
+                    artifacts,
+                    view.skillKey,
+                    identity,
+                    lease,
+                    deadline,
                 )
-                if billable:
+                if billable and not managed:
                     await asyncio.to_thread(
                         self.store.mark_sent_unknown, identity, lease, spec, attempt
                     )
                 pending = asyncio.create_task(self.executor(stage_input))
                 done, _ = await asyncio.wait(
                     {pending, heartbeat},
-                    timeout=spec.timeoutSeconds,
+                    timeout=max(0, deadline - monotonic()),
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if heartbeat in done:
@@ -123,16 +165,17 @@ class WorkflowRunner:
                     return
                 if pending not in done:
                     pending.cancel()
+                    if managed:
+                        await asyncio.gather(pending, return_exceptions=True)
                     pending.add_done_callback(self._observe)
-                    await asyncio.to_thread(
-                        self.store.stop_stage,
+                    await self._stop(
                         identity,
                         lease,
                         spec,
                         attempt,
                         state="partial",
                         error_code="stage_timeout",
-                        billing_unknown=billable,
+                        billing_unknown=billable and not managed,
                     )
                     return
                 result = pending.result()
@@ -145,24 +188,25 @@ class WorkflowRunner:
                     return
                 view = await asyncio.to_thread(self.store.get_run, identity, run_id)
         except asyncio.CancelledError:
+            if managed and pending is not None and not pending.done():
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
             if spec is not None:
-                await asyncio.to_thread(
-                    self.store.stop_stage,
+                await self._stop(
                     identity,
                     lease,
                     spec,
                     attempt,
                     state="partial",
                     error_code="worker_interrupted",
-                    billing_unknown=billable,
+                    billing_unknown=billable and not managed,
                 )
             raise
         except HTTPException as error:
             if error.status_code not in {401, 403, 404, 409}:
                 raise
             if error.status_code == 409 and error.detail.get("code") == "stage_attempt_limit":
-                await asyncio.to_thread(
-                    self.store.stop_stage,
+                await self._stop(
                     identity,
                     lease,
                     spec,
@@ -179,16 +223,24 @@ class WorkflowRunner:
                     if isinstance(error, ValueError)
                     else "stage_execution_failed"
                 )
-                await asyncio.to_thread(
-                    self.store.stop_stage,
+                if isinstance(error, StageExecutionError):
+                    code = error.code
+                await self._stop(
                     identity,
                     lease,
                     spec,
                     attempt,
-                    state="failed",
+                    state="partial"
+                    if isinstance(error, StageExecutionError) and error.partial
+                    else "failed",
                     error_code=code,
-                    billing_unknown=billable or isinstance(error, BillingUnknownError),
-                    known_cost_units=result.cost_units
+                    billing_unknown=(billable and not managed)
+                    or isinstance(error, BillingUnknownError)
+                    or isinstance(error, StageExecutionError)
+                    and error.billing_unknown,
+                    known_cost_units=error.cost_units
+                    if isinstance(error, StageExecutionError)
+                    else result.cost_units
                     if isinstance(result, StageResult)
                     and type(result.cost_units) is int
                     and 0 <= result.cost_units <= 9_223_372_036_854_775_807
@@ -199,4 +251,6 @@ class WorkflowRunner:
             await asyncio.gather(heartbeat, return_exceptions=True)
             if pending is not None and not pending.done():
                 pending.cancel()
+                if managed:
+                    await asyncio.gather(pending, return_exceptions=True)
                 pending.add_done_callback(self._observe)

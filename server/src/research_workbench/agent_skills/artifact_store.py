@@ -22,6 +22,7 @@ from ..research_contracts import (
     SkillSseEnvelope,
 )
 from .material_manifest import MaterialManifestStore, revoke_manifest_records
+from .nature_skill_prompts import EXCERPT_BYTES, MATERIAL_BYTES, clip_utf8
 from .run_events import REPLAY_SECONDS, append_event, decode_event
 from .run_revocation import revoke_runs
 from .workflow_specs import workflow
@@ -191,27 +192,52 @@ class ArtifactStore(MaterialManifestStore):
                 raise fail(404, "not_found")
             return SkillArtifact.model_validate_json(artifact["body_json"])
 
-    def _quota(self, control, owner, db, *, exclude=None):
+    @staticmethod
+    def model_call_key(owner, run_id, version, stage_key, attempt):
+        return hashlib.sha256(
+            json.dumps([owner, run_id, version, stage_key, attempt], separators=(",", ":")).encode()
+        ).hexdigest()
+
+    def _quota(self, control, owner, db, *, exclude=None, metered_turn=None):
         meta = control.execute(
             "SELECT * FROM wb_agent_meta WHERE owner_user_id=?", (owner,)
         ).fetchone()
         usage = self.control.get_daily_usage_summary(
             owner, utc_day=datetime.fromtimestamp(self.clock(), timezone.utc).date().isoformat()
         )
-        active = db.execute(
-            "SELECT count(*) FROM agent_skill_runs WHERE state IN ('queued','running') AND run_id!=?",
-            (exclude or "",),
-        ).fetchone()[0]
-        active += control.execute(
-            "SELECT count(*) FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running') "
-            "AND NOT EXISTS(SELECT 1 FROM wb_runtime_meta WHERE key='agent_execution_finished:'||wb_agent_usage_ledger.turn_id)",
-            (owner,),
-        ).fetchone()[0]
+        active_runs = {
+            row[0]
+            for row in db.execute(
+                "SELECT run_id FROM agent_skill_runs WHERE state IN ('queued','running')"
+            )
+        }
+        # Exact identities, not a prefix/session heuristic: each live SkillRun
+        # and its stage reservation occupy one execution slot together. An
+        # ordinary answer or a still-in-flight cancelled run remains separate.
+        skill_turns = {
+            "nature-skill:"
+            + self.model_call_key(
+                owner, row["run_id"], row["workflow_version"], row["stage"], row["attempt"]
+            )
+            for row in db.execute(
+                "SELECT a.run_id,a.workflow_version,a.stage,a.attempt FROM agent_skill_stage_attempts a "
+                "JOIN agent_skill_runs r ON r.run_id=a.run_id WHERE r.state IN ('queued','running')"
+            )
+        }
+        ledger_turns = {
+            row[0]
+            for row in control.execute(
+                "SELECT turn_id FROM wb_agent_usage_ledger WHERE owner_user_id=? AND state IN ('reserved','running') "
+                "AND turn_id!=? AND NOT EXISTS(SELECT 1 FROM wb_runtime_meta WHERE key='agent_execution_finished:'||wb_agent_usage_ledger.turn_id)",
+                (owner, metered_turn or ""),
+            )
+        }
+        active = len(active_runs - {exclude}) + len(ledger_turns - skill_turns)
         if (
             meta is None
             or active >= meta["execution_limit"]
             or any(
-                usage[key] >= meta[column]
+                (usage[key] > meta[column] if metered_turn else usage[key] >= meta[column])
                 for key, column in (
                     ("turns", "daily_turn_limit"),
                     ("tokens", "daily_token_limit"),
@@ -481,7 +507,7 @@ class ArtifactStore(MaterialManifestStore):
                 (lease.run_id, row["workflow_version"], spec.stageKey, attempt, lease.epoch),
             )
 
-    def read_materials(self, identity, lease, spec):
+    def read_materials(self, identity, lease, spec, *, record_consumption=True):
         """Read only the selected local location; never claim metadata was read text."""
         with self.fenced(identity, lease) as values:
             if values is None:
@@ -501,26 +527,40 @@ class ArtifactStore(MaterialManifestStore):
                         receipt.status, receipt.reason = "excluded", "no_local_text_location"
                     continue
                 location = db.execute(
-                    "SELECT text FROM local_file_locations_read WHERE location_id=? AND file_id=? AND parse_version=?",
-                    (material.locator.locationId, material.sourceKey[11:], material.pinnedRevision),
+                    "SELECT substr(text,1,?) FROM local_file_locations_read WHERE location_id=? AND file_id=? AND parse_version=?",
+                    (
+                        200_001 if record_consumption else EXCERPT_BYTES + 1,
+                        material.locator.locationId,
+                        material.sourceKey[11:],
+                        material.pinnedRevision,
+                    ),
                 ).fetchone()
                 text = location[0] if location else ""
                 if not isinstance(text, str) or not text.strip():
-                    receipt.status, receipt.reason = "failed", "local_text_empty"
+                    receipt.status, receipt.reason = "excluded", "local_text_empty"
                     continue
-                total += len(text)
+                original = text
+                if not record_consumption:
+                    text = clip_utf8(text, min(EXCERPT_BYTES, MATERIAL_BYTES - total))
+                    if not text.strip():
+                        continue
+                total += len(text) if record_consumption else len(text.encode())
                 if total > 200_000:
                     raise fail(422, "material_context_too_large")
                 materials.append(
                     dict(
                         evidenceId=material.evidenceId,
                         locationId=material.locator.locationId,
+                        page=material.locator.page,
+                        parseVersion=material.pinnedRevision,
+                        truncated=text != original,
                         text=text,
                     )
                 )
-                receipt.status, receipt.reason = "consumed", None
-                receipt.consumerStage = spec.stageKey
-                receipt.consumedDigest = hashlib.sha256(text.encode()).hexdigest()
+                if record_consumption:
+                    receipt.status, receipt.reason = "consumed", None
+                    receipt.consumerStage = spec.stageKey
+                    receipt.consumedDigest = hashlib.sha256(text.encode()).hexdigest()
             manifest.receipts = list(receipts.values())
             old = json.loads(self._row(db, manifest.id)["body_json"])
             old["receipts"] = [r.model_dump() for r in manifest.receipts]
@@ -529,6 +569,152 @@ class ArtifactStore(MaterialManifestStore):
                 (canonical(old), manifest.id),
             )
             return materials
+
+    def model_context(self, identity, lease, spec, attempt):
+        """Preflight only; admission repeats all fences immediately before HTTP."""
+        with self.fenced(identity, lease) as values:
+            if values is None:
+                raise fail(409, "source_revoked")
+            db, control, row, _ = values
+            self._attempt(db, row, lease, spec, attempt)
+            self._quota(control, identity.owner, db, exclude=lease.run_id)
+            return row["session_id"]
+
+    def admit_model_request(self, identity, lease, spec, attempt, call, materials):
+        """Grant one HTTP dispatch, then commit truthful injected-excerpt receipts.
+
+        A prepared/sent-unknown control intent already reserves member and site
+        budgets. Nothing here sends HTTP or holds a connection across an await.
+        """
+        with self.fenced(identity, lease) as values:
+            if values is None:
+                raise fail(409, "source_revoked")
+            db, control, row, manifest = values
+            self._attempt(db, row, lease, spec, attempt)
+            paid = control.execute(
+                "SELECT c.state,l.owner_user_id,l.session_id,l.authz_version FROM wb_agent_calls c "
+                "JOIN wb_agent_usage_ledger l ON l.turn_id=c.turn_id WHERE c.call_id=? AND c.turn_id=?",
+                (call["call_id"], call["turn_id"]),
+            ).fetchone()
+            if (
+                paid is None
+                or paid["state"] != "sent_unknown"
+                or paid["owner_user_id"] != identity.owner
+                or paid["authz_version"] != identity.epoch
+                or paid["session_id"] != row["session_id"]
+            ):
+                raise fail(409, "stage_attempt_conflict")
+            self._quota(
+                control, identity.owner, db, exclude=lease.run_id, metered_turn=call["turn_id"]
+            )
+            # Recheck the *reserved* amount against current limits, including a
+            # concurrent operator quota reduction. Reuse the production primitive.
+            self.ledger.control_call(
+                self.control.extend_turn_reservation, call["turn_id"], db=control
+            )
+            injected = {m["evidenceId"]: m for m in materials}
+            eligible = {
+                m.evidenceId: m
+                for m in manifest.materials
+                if m.selected and m.exclusionReason is None
+            }
+            if set(injected) - set(eligible):
+                raise fail(409, "source_unavailable")
+            previous_receipts = [r.model_dump() for r in manifest.receipts]
+            for receipt in manifest.receipts:
+                material, excerpt = (
+                    eligible.get(receipt.evidenceId),
+                    injected.get(receipt.evidenceId),
+                )
+                if excerpt is None:
+                    if receipt.status != "consumed":
+                        receipt.status, receipt.reason = "excluded", "not_in_stage_context"
+                        receipt.consumedDigest, receipt.consumerStage = None, None
+                    continue
+                if (
+                    not material.sourceKey.startswith("local_file:")
+                    or material.locator.locationId != excerpt["locationId"]
+                ):
+                    raise fail(409, "source_unavailable")
+                current = db.execute(
+                    "SELECT substr(text,1,?) FROM local_file_locations_read WHERE location_id=? AND file_id=? AND parse_version=?",
+                    (
+                        EXCERPT_BYTES + 1,
+                        material.locator.locationId,
+                        material.sourceKey[11:],
+                        material.pinnedRevision,
+                    ),
+                ).fetchone()
+                text = excerpt["text"]
+                if (
+                    not isinstance(text, str)
+                    or not text.strip()
+                    or len(text.encode()) > EXCERPT_BYTES
+                    or not current
+                    or not current[0].startswith(text)
+                ):
+                    raise fail(409, "source_unavailable")
+                receipt.status, receipt.reason = "consumed", None
+                receipt.consumerStage = spec.stageKey
+                receipt.consumedDigest = hashlib.sha256(text.encode()).hexdigest()
+            body = json.loads(self._row(db, manifest.id)["body_json"])
+            body["receipts"] = [receipt.model_dump() for receipt in manifest.receipts]
+            db.execute(
+                "UPDATE agent_material_manifests SET body_json=? WHERE manifest_id=?",
+                (canonical(body), manifest.id),
+            )
+            db.execute(
+                "UPDATE agent_skill_stage_attempts SET billing_state='unknown_pending' WHERE run_id=? AND workflow_version=? AND stage=? AND attempt=? AND lease_epoch=?",
+                (lease.run_id, row["workflow_version"], spec.stageKey, attempt, lease.epoch),
+            )
+            return previous_receipts
+
+    def record_model_billing(
+        self, identity, lease, spec, attempt, *, cost=None, not_sent=False, previous_receipts=()
+    ):
+        """A late receipt settles billing even after cancel/revoke; never saves text.
+
+        This trusted path intentionally cannot change a run/artifact or resurrect
+        a revoked lease. Missing authoritative usage remains unknown_pending.
+        """
+        with self.kb.transaction(identity.owner) as db:
+            db.execute(
+                "UPDATE agent_skill_stage_attempts SET billing_state=?,cost_units=COALESCE(?,cost_units) "
+                "WHERE run_id=? AND stage=? AND attempt=? AND lease_epoch=?",
+                (
+                    "none" if not_sent else "settled" if cost is not None else "unknown_pending",
+                    0 if not_sent else cost,
+                    lease.run_id,
+                    spec.stageKey,
+                    attempt,
+                    lease.epoch,
+                ),
+            )
+            if not_sent:
+                row = db.execute(
+                    "SELECT m.manifest_id,m.body_json FROM agent_material_manifests m "
+                    "JOIN agent_skill_runs r ON r.manifest_id=m.manifest_id WHERE r.run_id=?",
+                    (lease.run_id,),
+                ).fetchone()
+                if row:
+                    body = json.loads(row["body_json"])
+                    previous = {r["evidenceId"]: r for r in previous_receipts}
+                    for receipt in body.get("receipts", []):
+                        if receipt.get("consumerStage") == spec.stageKey:
+                            prior = previous.get(receipt["evidenceId"])
+                            if prior and prior["status"] == "consumed":
+                                receipt.update(prior)
+                            else:
+                                receipt.update(
+                                    status="not_sent",
+                                    reason="model_request_not_sent",
+                                    consumedDigest=None,
+                                    consumerStage=None,
+                                )
+                    db.execute(
+                        "UPDATE agent_material_manifests SET body_json=? WHERE manifest_id=?",
+                        (canonical(body), row["manifest_id"]),
+                    )
 
     def finish_stage(self, identity, lease, spec, attempt, result, next_stage):
         with self.fenced(identity, lease) as values:

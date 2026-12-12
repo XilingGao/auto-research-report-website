@@ -362,6 +362,7 @@ def create_app(
             application.state.agent_cold_retention = None
             application.state.agent_outbox_task = None
             application.state.agent_unstarted_reconciler = None
+            application.state.skill_runs = None
             try:
                 # The archive gate above verifies both legacy and workspace v4.
                 # Detection itself is read-only; startup never upgrades a v3 DB.
@@ -581,16 +582,24 @@ def create_app(
                     )
                     from .agent_skills.skill_run_api import build_skill_run_router
 
-                    application.include_router(
-                        build_skill_run_router(
-                            runtime_router=runtime_router,
-                            member_dependency=require_agent_member,
-                            research_store=store,
-                            public_resolver=notes_router.service.public_source_resolver,
-                            clock=clock,
-                            executor=agent_skill_stage_executor,
-                        )
+                    skill_runs_router = build_skill_run_router(
+                        runtime_router=runtime_router,
+                        member_dependency=require_agent_member,
+                        research_store=store,
+                        public_resolver=notes_router.service.public_source_resolver,
+                        clock=clock,
+                        executor=None
+                        if agent_skill_stage_executor is False
+                        else agent_skill_stage_executor,
                     )
+                    if agent_skill_stage_executor is None and config.answer_llm.configured:
+                        from .agent_skills.nature_skill_executor import NatureSkillExecutor
+
+                        skill_runs_router.runner.executor = NatureSkillExecutor(
+                            skill_runs_router.service, config.answer_llm
+                        )
+                    application.state.skill_runs = skill_runs_router
+                    application.include_router(skill_runs_router)
                     await asyncio.to_thread(local_files_worker.recover, startup=True)
                     local_files_task = asyncio.create_task(local_files_worker.loop())
                     outbox = AgentOutboxWorker(
@@ -717,6 +726,7 @@ def create_app(
                     "user_kb_store",
                     "agent_runtime",
                     "agent_skills",
+                    "skill_runs",
                     "agent_outbox_worker",
                     "agent_outbox_task",
                     "agent_cold_retention",
