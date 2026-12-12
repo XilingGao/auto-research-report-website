@@ -7,16 +7,18 @@ import { resolveAclGraphSearch } from "./AclGraphTopic";
 import TopicDetailLayout from "./TopicDetailLayout";
 import type { Topic } from "./TopicPages";
 import { getAclGraphAnalysisStats, type AclGraphProblem } from "./aclgraph-analysis";
-import { kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
+import { KvMethodComparison, KvPlatformComparison } from "./KvQuantizationComparisons";
+import { analysisLink, kvTopicPath as path, kiviWindowSources, kvAscendBenchmark, kvFp8Benchmark, kvQuantizationProblems, kvQueryFusionBenchmark } from "./kv-quantization-data";
 import "./kv-quantization.css";
 
-const path = "/topics/kv-quantization";
 const cacheReadingId = "kv-cache-reading";
 const guideSteps = [
   { id: "kv-cache-purpose", label: "缓存存什么" },
   { id: "kv-quantize-value", label: "一个数怎么量化" },
   { id: "kv-size-latency", label: "省多少，快多少" },
   { id: cacheReadingId, label: "读回来怎么算" },
+  { id: "kv-methods", label: "量化方法对比" },
+  { id: "kv-platforms", label: "硬件与负载" },
 ] as const;
 const minInputTokens = 1_000;
 const maxInputTokens = 120_000;
@@ -31,12 +33,6 @@ const sections = [
 
 export const kvQuantizationStats = getAclGraphAnalysisStats(kvQuantizationProblems);
 
-function analysisLink(problem: string, card?: string) {
-  const params = new URLSearchParams({ view: "analysis", problem });
-  if (card) params.set("card", card);
-  return `${path}?${params}`;
-}
-
 const progressCards: Record<string, readonly (readonly [string, string])[]> = {
   "quantization-granularity": [["paper-kivi", "KIVI 的分组实验"], ["paper-kvquant", "KVQuant 的质量对照"]],
   "paged-layout": [["paper-kitty", "Kitty 的页布局"], ["pr-ascend-11228", "Ascend C8 容量对照"]],
@@ -46,6 +42,12 @@ const progressCards: Record<string, readonly (readonly [string, string])[]> = {
 
 function ProgressLinks(problem: AclGraphProblem) {
   return <ul className="kv-progress-links" aria-label={`${problem.shortTitle}证据`}>
+    {problem.id === "quantization-granularity" && <li>
+      <Link to={`${path}#kv-methods`}>对照五种方法与 2 至 4 位的质量差异</Link>
+    </li>}
+    {problem.id === "serving-benefit" && <li>
+      <Link to={`${path}#kv-platforms`}>按硬件、输入长度与并发查看对照</Link>
+    </li>}
     {problem.id === "serving-benefit" && <li>
       <a href={kvFp8Benchmark.url} target="_blank" rel="noreferrer">vLLM 的单 H100 对照（图 2、表 3）</a>
     </li>}
@@ -382,6 +384,8 @@ function KvQuantizationGuide() {
         <Link to={analysisLink("attention-consumption")}>不同后端怎么计算</Link>
       </div>
     </section>
+    <KvMethodComparison />
+    <KvPlatformComparison />
   </article>;
 }
 

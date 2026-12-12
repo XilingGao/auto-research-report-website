@@ -1,9 +1,17 @@
 import type { AclGraphEvidenceRef, AclGraphProblem } from "./aclgraph-analysis";
 
+export const kvTopicPath = "/topics/kv-quantization";
+
+export function analysisLink(problem: string, card?: string) {
+  const params = new URLSearchParams({ view: "analysis", problem });
+  if (card) params.set("card", card);
+  return `${kvTopicPath}?${params}`;
+}
+
 const kivi = "https://proceedings.mlr.press/v235/liu24bz.html";
-const kiviPdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/liu24bz/liu24bz.pdf";
+export const kiviPdf = "https://raw.githubusercontent.com/mlresearch/v235/main/assets/liu24bz/liu24bz.pdf";
 const kvquant = "https://proceedings.neurips.cc/paper_files/paper/2024/hash/028fcbcf85435d39a40c4d61b42c99a4-Abstract-Conference.html";
-const kvquantPdf = "https://proceedings.neurips.cc/paper_files/paper/2024/file/028fcbcf85435d39a40c4d61b42c99a4-Paper-Conference.pdf";
+export const kvquantPdf = "https://proceedings.neurips.cc/paper_files/paper/2024/file/028fcbcf85435d39a40c4d61b42c99a4-Paper-Conference.pdf";
 const kitty = "https://proceedings.mlsys.org/paper_files/paper/2026/hash/e4d8d1b5120be349d3fff8878650cf45-Abstract-Conference.html";
 const kittyPdf = "https://proceedings.mlsys.org/paper_files/paper/2026/file/e4d8d1b5120be349d3fff8878650cf45-Paper-Conference.pdf";
 const bitdecoding = "https://ieeexplore.ieee.org/document/11408481/";
@@ -66,7 +74,7 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     gap: {
       keyTakeaway: "KIVI 让同一通道的 K 共享刻度，让同一位置的 V 共享刻度。分组方式决定一个异常值会影响哪些数。",
       background: "对象是长上下文注意力层保存的历史 K/V。给定模型、历史激活、缓存预算和任务质量门槛，需为 K、V 各选位宽和共享缩放系数的范围，产出可被后端消费且满足质量门槛的缓存表示。共享范围过大时，异常值会拉大步长，使普通值的量化误差增大。",
-      existingLimitations: "KIVI 按 K 和 V 的分布差异选择不同量化轴。KVQuant 进一步调整 Key 的 RoPE 位置，并用码本和异常值分离降低误差。vLLM 的按头校准 PR 展示 FP8 缩放如何接入缓存写入与 Attention。它和两篇论文解决相邻的粒度问题，所用格式和分组轴各有不同。",
+      existingLimitations: "KIVI 分别给 K、V 选择量化轴。KVQuant 在位置旋转前量化 K，还调整了刻度和异常值的保存方式。同一模型的 3 位实验中，几种方法估算容量相同，困惑度却相差很大。工程上，vLLM 用按头校准的 FP8 展示了如何让写入和计算识别更细的缩放范围。",
       researchOpportunity: "固定模型、后端与有效字节预算，比较按张量、按头及后端支持的更细粒度，同时记录长上下文逐样本质量、缩放元数据与写入代价。结果可用于判断更细粒度在哪些层值得启用。",
     },
     papers: [
@@ -121,13 +129,14 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
           ],
         },
         effectsAndLimits: {
-          performanceSummary: "表 1 的 LLaMA-7B 在 WikiText-2 上，基线困惑度为 5.68，3 位加 1% 异常值为 5.75。同表的 KV 体积估算从 64.0 GB 到 13.3 GB。",
-          experimentalConditions: "困惑度采用论文的语言建模评估。表中的容量统一按 128K 长度估算，并按表注忽略各模型原生上下文长度限制。",
-          limitations: "稀疏异常值和码本需要存储与读取，校准流程随模型调整。容量估算和该任务的困惑度分别对应不同指标。",
+          performanceSummary: "同一 LLaMA-7B 的 WikiText-2 困惑度，浮点基线为 5.68。估算容量同为 12.0 GB 时，均匀 3 位、NormalFloat 3 位和 KVQuant 3 位分别为 10.87、7.33、5.87。KVQuant 另存 1% 异常值后为 5.75，估算容量为 13.3 GB。",
+          experimentalConditions: "作者用 16 条长度为 2K 的样本校准 KVQuant，对照量化方法使用旋转后的 K，KVQuant 使用旋转前的 K。表中的容量统一按 128K 长度估算，并按表注忽略各模型原生上下文长度限制。",
+          limitations: "分组、刻度、旋转位置等因素同时变化，无法归因于其中一项。容量估算和困惑度都不能代替实际长文问答质量或延迟。",
           engineeringApplicability: "论文 §3.7、§4.4 给出专用 GPU 内核。迁移需匹配 RoPE 位置、码本和稀疏数据的消费路径。",
         },
         evidenceRefs: [
           evidence("KVQuant-method", "§3.1–3.4 · 表示方法", kvquantPdf, "将粒度、RoPE 位置、权重敏感度码本和异常值存储一起设计。"),
+          evidence("KVQuant-bits", "表 1、§4.1 · 同模型横向对照", kvquantPdf + "#page=7", "比较 LLaMA-7B 的 2、3、4 位均匀整数、NormalFloat、KVQuant 及另存 1% 异常值的版本。", "3 位等容量三组 PPL：10.87、7.33、5.87"),
           evidence("KVQuant-size", "表 1 · 困惑度与缓存估算", kvquantPdf, "LLaMA-7B 的两行对照。", "WikiText-2 PPL：5.68 → 5.75", "128K 估算缓存：64.0 → 13.3 GB"),
         ],
       },
@@ -303,8 +312,8 @@ export const kvQuantizationProblems: readonly AclGraphProblem[] = [
     gap: {
       keyTakeaway: "同一批题的输出速率提高，整批耗时仍可能增加。要一起看实际输出量、首 token 延迟和答题质量。",
       background: "长文摘要服务可能因缓存页不够而接不进更多请求，也可能已成功接纳请求，但 Decode 的 token 间隔偏长。给定模型、后端、请求到达过程、显存预算和质量门槛，要判断低精度缓存能增加多少可用并发，或在同一负载下缩短多少延迟。",
-      existingLimitations: "单张 H100 上，Llama-3.1-8B 的 BF16／FP8 单请求 ITL 拟合曲线约在 7,000 个输入 token 相交。滑窗层 PR 给出了按层启用的对照。双卡昇腾 910B2 的动态 INT8 测试则同时记录了缓存容量、正确题数、实际输出量和整批耗时。在固定的 200 道 MMLU-Pro 题上，INT8 生成了更多 token，输出速率升高，整批请求也用时更长。",
-      researchOpportunity: "固定模型、后端和显存预算，先对照固定输入和生成长度的请求，再让真实长短混合的请求自然停止。记录输出长度、质量和请求完成时延，检验固定长度下观察到的收益在真实请求中能保留多少。",
+      existingLimitations: "H100 上 Llama-3.1-8B 的单请求生成间隔在约 7,000 个输入 token 后开始受益于 FP8。并发 8 的长文测试中，FP8 也缩短了整批耗时。B70 逐档加并发时，多数组合的达标并发上限未变。双卡昇腾 910B2 上，动态 INT8 在两档合成输入中吞吐下降，在 MMLU-Pro 上则生成更多 token、输出速率升高，整批用时也更长。各组的模型、后端和负载须分别看待。",
+      researchOpportunity: "固定模型、后端和显存预算，对每档输入长度分别固定生成长度、逐步增加并发。比较满足首 token 和后续生成延迟要求的最高并发，再让真实请求自然结束，核对答题质量和整批耗时。",
     },
     papers: [
       {

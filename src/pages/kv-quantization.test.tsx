@@ -182,4 +182,73 @@ describe("KV cache quantization topic", () => {
     expect(html).toContain("195/200");
     expect(html).toContain("PR #791");
   });
+
+  it("connects the method and platform chapters to their questions and canonical evidence cards", () => {
+    const guide = document.createElement("div");
+    guide.innerHTML = renderTopic("/topics/kv-quantization");
+    const chapters = [...guide.querySelectorAll(".kv-guide-nav a")].map(link => link.getAttribute("href"));
+    for (const [chapter, problem] of [["kv-methods", "quantization-granularity"], ["kv-platforms", "serving-benefit"]]) {
+      expect(chapters).toContain("/topics/kv-quantization#" + chapter);
+      expect(guide.querySelector("#" + chapter)?.getAttribute("tabindex")).toBe("-1");
+      expect(renderTopic("/topics/kv-quantization?view=analysis&problem=" + problem)).toContain("/topics/kv-quantization#" + chapter);
+    }
+    const methods = [...guide.querySelectorAll<HTMLAnchorElement>(".kv-methods a")];
+    expect(methods.map(link => link.textContent?.trim())).toEqual(["FP8", "分层 FP8", "动态 INT8", "KVQuant", "KIVI"]);
+    for (const link of methods) {
+      const params = new URL(link.href).searchParams;
+      const problem = kvQuantizationProblems.find(item => item.id === params.get("problem"))!;
+      expect([...problem.papers, ...problem.prs].some(card => card.id === params.get("card"))).toBe(true);
+    }
+  });
+
+  it("keeps the LLaMA-7B size estimates separate from perplexity for every bit width", () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const { container } = render(topicRoute("/topics/kv-quantization"));
+    const chart = within(container.querySelector<HTMLElement>(".kv-quality")!);
+    expect(chart.getByRole("button", { name: "3 位" }).getAttribute("aria-pressed")).toBe("true");
+    const cases = [
+      ["3", "12.0", "13.3", "10.87", "7.33", "5.87", "5.75"],
+      ["2", "8.0", "9.3", "11,779", "3,210", "7.23", "6.01"],
+      ["4", "16.0", "17.3", "5.98", "5.87", "5.72", "5.69"],
+    ];
+    for (const [bits, size, sparseSize, uniform, normal, dense, sparse] of cases) {
+      fireEvent.click(chart.getByRole("button", { name: bits + " 位" }));
+      const table = chart.getByRole("table");
+      expect(table.getAttribute("aria-label")).toContain(bits + " 位");
+      const cells = within(table).getAllByRole("cell").map(cell => cell.textContent);
+      expect(cells).toEqual(["64.0 GB", "5.68", size + " GB", uniform, size + " GB", normal,
+        size + " GB", dense, sparseSize + " GB", sparse]);
+      expect(chart.getByRole("status").textContent).toContain(dense + " 降至 " + sparse);
+    }
+    expect(chart.getByRole("link", { name: /表 1/ }).getAttribute("href")).toMatch(/Conference\.pdf#page=7$/);
+  });
+
+  it("filters observed platform and workload pairs without inferring results for untested combinations", () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const { container } = render(topicRoute("/topics/kv-quantization"));
+    const panel = within(container.querySelector<HTMLElement>(".kv-case-list")!);
+    const hardware = panel.getByRole("combobox", { name: "硬件平台" });
+    const load = panel.getByRole("combobox", { name: "负载类型" });
+    const cases = () => [...container.querySelectorAll(".kv-case")];
+    expect(cases()).toHaveLength(8);
+    expect(cases().every(item => item.querySelector("a")?.getAttribute("href")?.startsWith("https://"))).toBe(true);
+    fireEvent.change(hardware, { target: { value: "NVIDIA H100" } });
+    fireEvent.change(load, { target: { value: "长度扫描" } });
+    expect(cases()).toHaveLength(2);
+    expect(cases()[1].textContent).toContain("22,109 提前到 7,659");
+    fireEvent.change(load, { target: { value: "并发 8" } });
+    expect(cases().map(item => item.querySelector(".kv-case-platform span")?.textContent)).toEqual(["Llama-3.1-8B", "gpt-oss-20b"]);
+    fireEvent.change(hardware, { target: { value: "昇腾 910B2" } });
+    expect(cases()).toHaveLength(1);
+    expect(cases()[0].textContent).toContain("低 3.96% 和 12.02%");
+    expect(cases()[0].querySelector("a")?.getAttribute("href")).toBe(kvAscendBenchmark.quickTest);
+    fireEvent.change(load, { target: { value: "逐档加并发" } });
+    expect(cases()).toHaveLength(0);
+    expect(panel.getByText(/还没有这组条件的公开对照/)).toBeTruthy();
+    fireEvent.click(panel.getByRole("button", { name: "重置筛选" }));
+    expect(cases()).toHaveLength(8);
+    fireEvent.change(load, { target: { value: "逐档加并发" } });
+    expect(cases()[0].textContent).toContain("12 组中有 10 组");
+    expect(cases()[0].textContent).toContain("第 99 百分位");
+  });
 });

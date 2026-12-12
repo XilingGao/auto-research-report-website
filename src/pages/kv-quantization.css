@@ -427,7 +427,7 @@
 
 .kv-guide-nav {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.5rem;
   margin-bottom: -0.5rem;
 }
@@ -537,14 +537,18 @@
 .kv-attention-pages { flex-wrap: wrap; }
 .kv-quant-guide .kv-size-presets button { min-height: 2.65rem; }
 
+@media (max-width: 1050px) {
+  .kv-guide-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 800px) {
-  .kv-guide-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kv-compare-grid, .kv-size-picker, .kv-quant-reading, .kv-page-lifecycle {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 640px) {
+  .kv-guide-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kv-quant-guide .kv-guide-nav a { padding: 0.65rem 0.5rem; font-size: 0.82rem; }
   .kv-rounding-table, .kv-quant-guide .kv-size-presets { font-size: 0.8rem; }
   .kv-rounding-table :is(td, th) { padding: 0.35rem 0.08rem; }
