@@ -341,3 +341,205 @@ invalid existing ACTIVE or snapshot fails startup. Application hot reload never
 crashes the API on bad candidates. WP-2 owns web build/frontend changes; WP-3
 owns publication, history policies, mounts and GC; WP-4 owns edge cache and
 compression isolation. None of those deployment changes are performed by WP-1.
+
+
+## Paired reports-v2 publication and migration
+
+`research-workbench-reports-v2` extends the same manifest filename, ACTIVE pointer,
+manager and LEASE to **both** `word-reports/` and `feedback-pages/`. The v1 schema
+remains frozen and rejects a v2 manifest. The upgraded validator reads both
+formats; a new publisher always produces complete v2 snapshots. This format is
+unrelated to private database v2. No database changes, feedback environment
+variable, CSP change, or mount expansion is involved.
+
+The only permitted feedback files are `index.json`, `release.json`,
+`documents/<64 lowercase hex>.json`, and `media/<64 lowercase hex>.png` beneath
+`feedback-pages/`. The publisher extracts only Git 100644 blobs, rejecting
+symlinks, gitlinks and executable modes. Snapshot inventory rejects links,
+special files, undeclared files, empty directories and **all regular hardlinks**,
+including LEASE, both internal receipts and compressed sidecars. The hardlink
+policy is explicitly enabled only for snapshot inventory. V2 public files also
+reject POSIX execute bits. File count, individual and aggregate byte, JSON depth
+and decompression budgets remain enforced.
+
+Every document and PNG is checked, including historical orphans. Documents have
+`page`, `route`, `title`, `blocks`; blocks contain text/context and optional
+fingerprint/media/imageUrl. The document's raw bytes must hash to its filename;
+media references must exist, hash to their filenames, and decode as valid PNG
+with at most 16 million pixels. JSON rejects duplicate keys and nonfinite values.
+`release.json` contains exactly `inputs` and `index` (two SHA-256 strings), and
+`index` must equal the **raw** index.json digest. `inputs` describes the full
+reader build, not just these two trees: the runtime does not claim to recompute
+it. The frozen commit's normal frontend build/CI remains responsible for that.
+
+The newest actual calendar date D comes from catalog.days, never the server
+clock. `/reports/latest` aliases `/reports/D`, whose document has page reports-D
+and canonical route `/reports/D`. The catalog current version must also have a
+`/reports/D?version=<word version>` document with that canonical identity. The
+word version, unversioned feedback document hash and versioned feedback document
+hash are distinct. Other aliases may point to documents with canonical routes.
+
+With an active v2 lease, HTTP and PublicSourceResolver exclusively read both
+static groups from that lease. A missing file cannot fall back to the application
+web package. No live activation or legacy v1 retains the whole feedback group
+from web; analysis-text and other application assets always remain in web.
+Content-addressed feedback document/image URLs are immutable and retained on
+forward publication and rollback. Rollback selects target index.json **and**
+release.json as one pair and copies the historical immutable union from all valid
+snapshots. It never edits archives or uses hardlinks to save space.
+
+V2 report catalog/flow-index/topics and feedback index/release use no-store;
+legacy report indexes retain their v1 60-second CDN cache contract. Published
+hash URLs use immutable caching. All error and range responses remain no-store.
+`X-Reports-Snapshot-Id` identifies each live HTTP response, and healthz reports
+liveReports.activeFormat and activeSnapshotId. healthz.webSourceCommit identifies
+the sealed web build loaded by the running application. healthz.backendSourceCommit
+comes from the installed wheel's _build-provenance.json, loaded once when the
+application module starts; changing the host current link does not change it.
+
+**Cross-request boundary:** a server activation swaps one complete pair, and
+one bounded HTTP stream or resolver operation holds one lease. Several browser
+HTTP requests can cross that swap. Neither a response header nor no-store makes
+those requests a transaction. For acceptance, compare healthz snapshot IDs before
+and after fetching both groups, and retry if they differ. Client batch pinning
+would be additional work. After upgrade, expire old CDN index caches or wait out
+the v1 TTL before declaring successful pairing.
+
+### Repository publisher and state v2 runbook
+
+The authority is now `scripts/sync_live_reports.py`, imported against the same
+reviewed installed backend wheel as the API. It never executes fetched repository
+code. A single fetch freezes one commit; both full Git trees and their historical
+archives are extracted from that commit. Only exact `public/word-reports/` and
+`public/feedback-pages/` prefixes count as static changes. Similar prefixes,
+application code, dependencies, scripts, docs and configuration require app
+release. Rename detection is disabled for this check so both the removed and
+added paths count, including moves into a hot content tree. Mixed commits return
+`waiting_app_release` **without changing ACTIVE or
+last_accepted_commit**, until an operator confirms the deployed application.
+
+State v1 migrates idempotently to v2, preserving pause, failures, accepted commit,
+sticky pending_app_release and any publication journal. The new fields record
+active_feedback_tree_oid, active_format and explicit app-baseline evidence.
+Same accepted head with a v1 active snapshot or missing/different feedback tree
+marker forces a complete v2 rebuild. Noop requires both tree OIDs, the actual
+active v2 contract and matching active state. An empty initial installation also
+requires explicit application baseline confirmation before publishing.
+
+Publication order is private staging, complete validation, file/directory fsync,
+seal rename and parent fsync, durable pending_publication state, ACTIVE atomic
+replace and parent fsync, accepted-ref/state bookkeeping. A crash before ACTIVE
+retains the old batch; a crash after ACTIVE completes bookkeeping of the visible
+batch on the next locked operation. Recovery does not undo a committed pointer.
+Rollback persists pause before copying or publishing and remains paused through
+recovery until an explicit `--resume`.
+
+After deploying the reviewed API and web package, confirm its baseline explicitly:
+
+```sh
+/root/workbench/sync-venv/bin/python -I /root/workbench/scripts/sync_live_reports.py \
+  --confirm-app-baseline <deployed-40-hex-commit> \
+  --deployed-web-dir /root/workbench/releases/<reviewed-release>/web \
+  --healthz-url https://<currently-serving-workbench>/healthz
+```
+
+`--healthz-transport urllib|curl` selects the shared transport for both baseline
+confirmation and activation verification; the default remains `urllib`. On hosts
+where the public health endpoint requires the watchdog's curl transport, enable
+it explicitly for **both** commands (the selection is not persisted in state):
+
+```sh
+/root/workbench/sync-venv/bin/python -I /root/workbench/scripts/sync_live_reports.py \
+  --confirm-app-baseline <deployed-40-hex-commit> \
+  --deployed-web-dir /root/workbench/releases/<reviewed-release>/web \
+  --healthz-url https://workbench.sage.org.ai/healthz --healthz-transport curl
+/root/workbench/sync-venv/bin/python -I /root/workbench/scripts/sync_live_reports.py \
+  --poll-seconds 300 \
+  --healthz-url https://workbench.sage.org.ai/healthz --healthz-transport curl
+```
+
+Curl must be installed: Linux prefers `/usr/bin/curl`; otherwise an existing
+absolute executable from `PATH` is required. It runs directly without a shell,
+with `-q`, a minimal environment and `--noproxy '*'`: inherited proxies, curl
+configuration, CA overrides and TLS key logging are removed. Only HTTP(S) is
+allowed; URL globbing and redirects are disabled. TLS certificate validation
+remains enabled, with no cookies or authentication. Both transports accept only
+HTTP 200 and a strict JSON object, with a 65,536-byte response limit. Curl streams
+at most one excess byte before aborting and bounds stderr independently to
+4,096 bytes; response bodies, URLs and raw stderr are never logged. Connection,
+transfer and Python subprocess budgets are 5 seconds for baseline confirmation
+and 2 seconds per activation probe. Every failure or timeout reaps the child and
+closes both pipes. Fixed diagnostics identify HTTP status, timeout, size or curl
+exit category without exposing response contents. The same snapshot retains its
+30-second retry interval and at most three activation probes per check.
+
+This verifies the supplied absolute directory and ancestors without symlinks,
+validates the sealed web artifact and source commit, and requires the **running**
+API's webSourceCommit **and backendSourceCommit** to match. Use the currently serving origin, not a staged
+candidate or a supplied JSON response. Requests inherit no proxy/credentials and
+follow no redirects. One fetch then verifies the deployed commit is an ancestor
+of head and no non-static Git differences remain. Otherwise confirmation fails
+without clearing pending. Success records deployed commit, checked head, UTC time
+and receipt SHA-256, then clears sticky pending. It neither deploys application
+code nor publishes content. A newly built app not yet installed is insufficient.
+The wheel build hook in server/setup.py writes package-local build provenance
+without dirtying the source tree; build-backend.py rejects a wheel whose stamp
+does not equal the reviewed clean source commit. Editable/source installs attest
+no wheel and cannot acknowledge a deployment. A web-only update against an old
+API wheel is rejected even when the web receipt and webSourceCommit match. The
+production publisher also requires its own installed sync wheel to attest that
+same commit. The operator still verifies both wheels have the reviewed wheel
+SHA-256 and dependencies; metadata is not a defense against deliberate root
+tampering. Baseline evidence survives pure-static publications, recovery and rollback.
+
+### Controlled upgrade and two rollback levels
+
+Project evidence reads an excerpt and its identity fields from the same acquired
+publication, including the v1 web fallback during migration. Current searchable
+topic mappings share the activation validator: the canonical route must point
+back to the same hash and path; same-path query aliases remain valid. PNG source
+verification streams under the 64 MiB media limit rather than the 32 MiB JSON
+limit.
+
+Unconfirmed activation is checked again on a later noop, at most once per 30
+seconds for the same snapshot in a running publisher. Recovery may check
+immediately; restarting the publisher also resets this in-memory limit. Each
+check has at most three probes and requires an exact snapshot ID and literal
+`degraded: false`. It updates diagnostic state without rebuilding the snapshot.
+Rollback skips only proven snapshot-contract violations: an indeterminate I/O
+failure aborts with pause preserved and leaves ACTIVE unchanged, so an operator
+can retry without silently dropping historical URLs.
+
+1. Freeze reviewed app/content SHAs, existing ACTIVE/state, old API and sync
+   wheels, script hashes and current release. Run offline tests first. Stop the
+   old publisher for the entire transition; never run two publisher versions.
+2. Install the new script and **the same reviewed backend wheel** in API and
+   sync-venv. Do not merely replace script text against the old sync validator.
+   Rebuild the existing isolated application environment for the new web release;
+   keep the stable live-reports parent mount ro,nosuid,nodev,noexec. Do not expose
+   state/Git/staging to the API or add mounts.
+3. Before public cutover, migrate state and publish/validate the first complete
+   v2 pair, including the same-head v1 case. New API accepts legacy v1 during
+   transition; old API must never serve against v2. Verify health, response IDs,
+   latest catalog date, receipt/index hash, documents/media, strict CSP and
+   leases. Clear only the verified historical app warning using the explicit
+   baseline command. Resume the reviewed publisher afterward.
+4. For content-only rollback, keep the new backend and use `--rollback <id>` for
+   a complete **v2 target**. Check the paired target indexes and retained hash
+   URLs. The publisher stays paused until `--resume`; v1 targets cannot supply a
+   feedback pair and are rejected by v2 validation.
+5. For application/publisher rollback, stop publisher, restore the saved v1
+   snapshot/ACTIVE and corresponding state plus old script/sync wheel, then
+   restore the compatible application release and its isolated environment.
+   Rolling back current alone or letting an old validator see v2 is invalid.
+   The existing private DB v2 compatibility floor remains mandatory: never point
+   an old private DB v1 backend at the current private store. Static rollback
+   never migrates or downgrades the database.
+
+CI discovers `server/tests/test_live_reports_sync.py` through the existing backend
+pytest collection and shards. It uses real temporary local Git repositories and
+no production network or private store. The static tests build and validate the
+entire repository dataset, including all 2,133 feedback files (1,933 documents,
+198 PNGs, 2 index/receipt files; 52,855,007 raw bytes at the audited base). Linux
+runs exercise real flock/fsync/openat; Windows publishing tests do not substitute
+for deployment mount/identity and ARM64 validation, which remain rollout gates.

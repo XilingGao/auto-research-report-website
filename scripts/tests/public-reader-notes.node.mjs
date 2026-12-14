@@ -8,10 +8,42 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { assertPublicText, checkPublicReaderNotes } from "../check-public-reader-notes.mjs";
 import { isInternalReview } from "../../src/pages/public-reader-note-policy.mjs";
-import { readerInputs, sha256 } from "../public-feedback-release.mjs";
+import { readerInputs, sha256, verifyReaderRelease } from "../public-feedback-release.mjs";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 const contract = JSON.parse(await readFile(new URL("../../docs/contracts/public-reader-notes/cases.json", import.meta.url), "utf8"));
+
+test("each runtime research JSON invalidates an otherwise valid reader receipt", async () => {
+  const base = await mkdtemp(join(tmpdir(), "research-reader-inputs-"));
+  const runtime = ["research-atlas.v1.json", "research-audit.v3.json", "research-comparisons.v1.json"];
+  try {
+    for (const path of ["src", "public/feedback-pages", "schemas", "topics", "scripts", "data/group-research"])
+      await mkdir(join(base, path), { recursive: true });
+    for (const path of ["index.html", "vite.config.ts", "package-lock.json", "scripts/freeze-public-pages.mjs",
+      "scripts/public-feedback-release.mjs", "data/group-research/inference-stage-mapping.v1.json",
+      ...runtime.map(name => "data/group-research/" + name)])
+      await cp(join(repository, path), join(base, path));
+    const index = Buffer.from("{}\n");
+    const inputs = await readerInputs(base);
+    await writeFile(join(base, "public/feedback-pages/release.json"), JSON.stringify({ inputs, index: sha256(index) }));
+    await verifyReaderRelease(index, base);
+    for (const [i, name] of runtime.entries()) {
+      const path = join(base, "data/group-research", name);
+      const original = await readFile(path);
+      const document = JSON.parse(original);
+      if (i === 0) document.mods[0].summary.result += " 指纹回归探针";
+      else if (i === 1) document.items[0].reason += " 指纹回归探针";
+      else document[0].question += " 指纹回归探针";
+      await writeFile(path, JSON.stringify(document));
+      assert.notEqual(await readerInputs(base), inputs, name);
+      await assert.rejects(verifyReaderRelease(index, base), /prepare:feedback/, name);
+      await writeFile(path, original);
+      await verifyReaderRelease(index, base);
+    }
+    await writeFile(join(base, "data/group-research/mod-pr-screening.v1.json"), "candidate-only\n");
+    assert.equal(await readerInputs(base), inputs, "non-runtime screening candidates do not affect the reader");
+  } finally { await rm(base, { recursive: true, force: true }); }
+});
 
 test("CI uses the browser predicate for the entire cross-language contract", () => {
   for (const row of contract.cases) {
@@ -77,7 +109,8 @@ test("future 2026-12-10 dirty artifacts fail real gate, prebuild and test:script
       await mkdir(join(root, path), { recursive: true });
     for (const path of ["scripts/check-public-pages.mjs", "scripts/check-public-reader-notes.mjs", "scripts/public-feedback-release.mjs", "src/pages/public-reader-note-policy.mjs"])
       await cp(join(repository, path), join(root, path));
-    for (const path of ["index.html", "vite.config.ts", "package-lock.json", "scripts/freeze-public-pages.mjs", "data/group-research/inference-stage-mapping.v1.json"])
+    for (const path of ["index.html", "vite.config.ts", "package-lock.json", "scripts/freeze-public-pages.mjs", "data/group-research/inference-stage-mapping.v1.json",
+      "data/group-research/research-atlas.v1.json", "data/group-research/research-audit.v3.json", "data/group-research/research-comparisons.v1.json"])
       await writeFile(join(root, path), "fixture\n");
     await json("package.json", { type: "module", scripts: {
       "test:scripts": "node scripts/check-public-reader-notes.mjs",

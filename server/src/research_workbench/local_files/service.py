@@ -12,6 +12,7 @@ from pathlib import Path
 from time import time
 from uuid import UUID, uuid4
 
+from ..interactive_writes import fenced
 from .errors import fail
 from .policy import allowed, citation_fields
 
@@ -326,11 +327,52 @@ class LocalFileService:
                 )
             ]
         if stale:
-            with self.kb.transaction(owner) as db:
-                db.executemany(
-                    "DELETE FROM local_file_bindings WHERE binding_id=?", [(b,) for b in stale]
-                )
-                self.kb._bump(db, generation=True)
+            self._drop_bindings(owner, stale)
+
+    def _remember_unbind(self, db, binding_id, file_id=None):
+        # An independent session grant survives study unlink. Retain a
+        # content-free marker even when no evidence has ever been pinned.
+        binding = db.execute(
+            "SELECT file_id,target_id FROM local_file_bindings WHERE binding_id=? AND scope='study'",
+            (binding_id,),
+        ).fetchone()
+        if not binding or (file_id is not None and binding[0] != file_id):
+            return
+        fid, project = binding
+        db.execute(
+            "INSERT OR IGNORE INTO kb_tombstones VALUES('local_study_binding',?,1,0,?)",
+            (f"{fid}:{project}", self.clock()),
+        )
+        if (
+            not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='agent_research_dependencies'"
+            ).fetchone()
+            or db.execute(
+                "SELECT 1 FROM local_file_bindings WHERE file_id=? AND scope='global'", (fid,)
+            ).fetchone()
+        ):
+            return
+        from ..agent_skills.material_manifest import revoke_manifest_records
+
+        affected = db.execute(
+            "SELECT m.manifest_id FROM agent_material_manifests m "
+            "JOIN agent_research_dependencies d ON d.target_id=m.manifest_id "
+            "WHERE d.target_kind='manifest' AND d.source_key=? AND m.study_id=? AND m.state!='revoked'",
+            ("local_file:" + fid, project),
+        ).fetchall()
+        revoke_manifest_records(
+            db, [row[0] for row in affected], reason="source_unavailable", now=self.clock()
+        )
+
+    @fenced(lambda store, owner, stale: owner)
+    def _drop_bindings(self, owner, stale):
+        with self.kb.transaction(owner) as db:
+            for binding in stale:
+                self._remember_unbind(db, binding)
+            db.executemany(
+                "DELETE FROM local_file_bindings WHERE binding_id=?", [(b,) for b in stale]
+            )
+            self.kb._bump(db, generation=True)
 
     def bind(self, owner, file_id, value):
         scope, target = self.target(owner, value)
@@ -346,9 +388,11 @@ class LocalFileService:
             (str(uuid4()), file_id, scope, target, self.clock()),
         )
 
+    @fenced(lambda store, owner, *args, **kwargs: owner)
     def unbind(self, owner, file_id, binding_id):
         with self.kb.transaction(owner) as db:
             self._get(db, file_id)
+            self._remember_unbind(db, uuid_value(binding_id), file_id)
             db.execute(
                 "DELETE FROM local_file_bindings WHERE file_id=? AND binding_id=?",
                 (file_id, uuid_value(binding_id)),
@@ -585,6 +629,7 @@ class LocalFileService:
             (str(uuid4()), file_id, version, now, now, json_text(plan or {})),
         )
 
+    @fenced(lambda store, owner, *args, **kwargs: owner)
     def retry(self, owner, file_id, *, retry_missing=False):
         with self.kb.transaction(owner) as db:
             row = self._get(db, file_id)
@@ -687,6 +732,7 @@ class LocalFileService:
                 ),
             )
 
+    @fenced(lambda store, owner, *args, **kwargs: owner)
     def delete(self, owner, file_id):
         with self.kb.connection(owner) as db:
             self._get(db, file_id, deleted=True)

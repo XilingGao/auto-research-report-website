@@ -1,0 +1,45 @@
+vllm-hust-runtime|continuous batching,paged attention,连续批处理|scheduler core,engine core,runtime engine
+vllm-production-stack|kubernetes,helm|horizontal pod autoscaler,model serving deployment,scaling router
+vllm-ascend-hust|cann,ascend npu,昇腾后端|attention backend,npu worker,算子后端
+vllm-metal-hust|apple silicon,mlx|metal attention,paged attention,kv cache
+triton-ascend-hust|triton ascend,triton npu|lowering,compiler backend,编译后端
+sglang-hust|sglang|cuda graph,prepared dispatch,paged attention
+mooncake|mooncake|distributed kv,kv transfer,transfer engine,缓存传输
+mooncake-vllm-connectors|mooncake,mooncakestoreconnector|kv connector,kv store,cache load,保存与加载
+pegaflow|pegaflow,remote kv cache,远端 kv|kv store,read admission,ssd cache,读取准入
+superload|kv reload,kv offload,kv restore,kv 回载,kv offloading|io pipeline,transfer queue,copy scheduling,head of line,回载优先
+vspec|speculative decoding,draft tokens,投机解码|adaptive draft,dynamic speculation,dynamic gamma,动态草稿
+opfuse|expert routing,moe routing,专家路由|operator fusion,scatter add,expert merge,归并
+kv-tiering-migration|kv offload,kv offloading,host cache,kv 卸载|cache tier,tiered cache,high watermark,cache eviction,缓存分层
+knorm-migration|knorm,key norm,l2 norm,l2 范数|cache eviction,kv compression,淘汰
+ride-control-plane|control plane,ray job,控制面|draining,scale down,replica lifecycle,instance lifecycle,排空
+vllm-local-control-host|control endpoint,admin endpoint,host control|health probe,unix socket,健康检查
+ride-runtime-bridge|sidecar,remote control,远程控制|mtls,tls authentication,unix socket
+split-batch-full-graph-migration|batch splitting,split batch,拆批|full graph,cuda graph,dual stream,双流
+layered-prefill-migration|prompt processing,prefill stage,prompt tokens|layer partition,layerwise,partial forward,按层
+activation-sparsity-migration|activation sparsity,sparse activation,激活稀疏|sparse linear,weight rotation,sparse matmul
+qos-scheduler-migration|slo,deadline,服务质量|priority scheduling,request priority,time budget,优先级
+quality-bounded-inference|agent serving,agent workflow,智能体|adaptive serving,adaptive scheduling,quality constraint,质量约束
+clm-lifecycle|request finished,kv eviction,缓存回收|event bus,lifecycle events,event publishing,事件上报
+vllm-hust-benchmark|serving benchmark,bench serve,服务评测|workload trace,result schema,metric aggregation,结果记录
+vllm-hust-docs|plugin documentation,extension documentation,接入文档|compatibility matrix,version compatibility,extension interface
+vllm-hust-website|documentation site,project website,组件目录|source provenance,release metadata,版本索引
+instance-controller|model replica,ray job,推理副本|autoscaling,scale down,draining,排空
+kv-controller|kv cache,kv prefetch,kv 缓存|tool wait,agent prefill,cache prewarm,提前预热
+request-throttling-controller|agent serving,agent workload,智能体服务|throttle,admission,rate limiter,限流
+gdn-optimizations|gdn,gated delta,门控增量|decay,precompute,gating kernel,衰减系数
+runtime-micro-optimizations|query start loc,padding buffer,查询边界|pinned memory,skip empty,metadata copy,元数据拷贝
+ascend-attention-optimizations|ascend attention,npu attention,昇腾注意力|backend migration,attention runner,obsolete path,后端迁移
+hybrid-spec|gdn,mamba state,hybrid state,混合状态|draft tokens,rollback,speculative decoding,拒绝回滚
+prefill-microflow|gdn prefill,prefill kernel,prefill stage,预填充算子|microbatch,pipeline,chunked prefill,流水线
+sglang-prepared-dispatch|sglang,graph replay,计算图回放|dispatch overhead,argument preparation,prepared dispatch,预封装
+greedy-bf16-native|greedy sampling,greedy decode,贪心采样|bf16,argmax,logprob
+accepted-state-fusion|accepted tokens,speculative state,已接受 token|slot mapping,state update,kernel fusion,状态写回
+tricard-clm-lifecycle|long conversation,conversation history,长会话|context compression,summarization,background processing,上下文压缩
+ascend-adaptive-quantized-kv|kv quantization,kv cache dtype,kv 量化|adaptive precision,dynamic quantization,动态精度
+stateaxis-automatic-prefix-cache|prefix cache,prefix caching,前缀缓存|lookup,eviction,cache lease,碰撞校验
+stateaxis-async-kv-transfer|kv restore,kv offload,kv transfer,kv 传输|asynchronous,nonblocking,transfer stream,异步
+stateaxis-pipelined-weight-loading|weight loading,model loading,权重加载|pipeline,overlap,prefetch,流水
+cuda-mtp|mtp,multi token prediction,多词预测|pipeline parallel,speculative decoding,kv capacity,流水线并行
+ascend-mapped-kv-offload|kv offload,kv offloading,kv 卸载|mapped host memory,pinned memory,mapped buffer,主机映射
+scheduler-policy-lab|scheduler policy,admission policy,调度策略|simulation,policy interface,trace replay,离线回放

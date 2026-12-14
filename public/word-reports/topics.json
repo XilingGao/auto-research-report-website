@@ -20,11 +20,11 @@
       },
       "coverage": {
         "firstDay": "2026-10-22",
-        "lastDay": "2026-12-10",
-        "days": 50,
-        "prs": 1369,
-        "distinctPrs": 1334,
-        "calendarDays": 50,
+        "lastDay": "2026-12-13",
+        "days": 53,
+        "prs": 1440,
+        "distinctPrs": 1405,
+        "calendarDays": 53,
         "scope": "catalog_current_daily_reports; days=archived days; prs=flow occurrences, not selected candidates"
       },
       "description": "研究昇腾捕获与回放如何削减主机开销，以及动态元数据、执行顺序、图资源和证据归因的边界。",
@@ -2314,7 +2314,7 @@
         "selectionSource": "topics/aclgraph/candidates.json",
         "boundary": "明确选入的日报候选，不是穷尽检索，也不是已核验科研结论。外部固定版本继承 PR1 卡片核验记录，本次只做索引对账，不冒充重新核验上游。",
         "dailyFrom": "2026-11-12",
-        "dailyThrough": "2026-12-10",
+        "dailyThrough": "2026-12-13",
         "analysisCounts": {
           "problems": 6,
           "papers": 26,
@@ -3025,26 +3025,208 @@
     {
       "counts": {
         "byLabel": {
-          "verification": 40,
-          "runtime": 34,
-          "methods": 81
+          "methods": 88,
+          "verification": 44,
+          "runtime": 36
         },
         "byRepository": {
-          "vllm": 100,
-          "vllm-ascend": 55
+          "vllm": 107,
+          "vllm-ascend": 61
         },
         "manualExcluded": 0,
         "manualIncluded": 8,
-        "total": 155
+        "total": 168
       },
       "coverage": {
-        "days": 50,
+        "days": 53,
         "firstDay": "2026-10-22",
-        "lastDay": "2026-12-10",
-        "prs": 1369
+        "lastDay": "2026-12-13",
+        "prs": 1440
       },
       "description": "跟踪草稿模型、候选 token 生成与验证，以及推测解码的运行时适配。",
       "entries": [
+        {
+          "day": "2026-12-13",
+          "label": "methods",
+          "method": "rule",
+          "number": "V7",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "单次前向把掩码草稿与上一批草稿验证放在一起，默认提出接下来 7 个候选；双次前向在验证后另做一次仅草稿计算，默认提出 15 个候选。保留普通自回归路径，旧 ZAYA1 检查点继续使用原默认配置。",
+          "title": "为 ZAYA1.5 接入单次和双次前向自草稿解码",
+          "url": "https://github.com/vllm-project/vllm/pull/73426",
+          "version": "37178dd0b1a025faacb42bcc833542da450e45b68d02dee59cd8cba71589a8dc",
+          "workId": "github:vllm-project/vllm#73426"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "verification",
+          "method": "rule",
+          "number": "V8",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "目标为浮点16、草稿检查点为 bfloat16 时，平台支持就让草稿保持 bfloat16，否则警告并沿用浮点16；其余组合仍用目标精度。草稿基于目标配置浅拷贝构建，在目标与草稿边界转换精度，共享语言模型头时保留目标头精度；XPress 选择退出。",
+          "title": "保留草稿模型精度以恢复浮点16目标的推测解码接受率",
+          "url": "https://github.com/vllm-project/vllm/pull/68620",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm#68620"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "methods",
+          "method": "rule",
+          "number": "V9",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "初始化时在末段为可共享词嵌入的草稿模型补建词嵌入层，再由权重加载填充，并移除二十个模型各自的声明条件；仅对始终自带词嵌入的草稿保留独立路径。同时让 DeepSeek-V3.2 多令牌预测器按实际使用的共享表选择查表方式，避免按分片表误判。",
+          "title": "为流水线并行末段草稿模型补齐目标词嵌入共享",
+          "url": "https://github.com/vllm-project/vllm/pull/71719",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm#71719"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "verification",
+          "method": "rule",
+          "number": "V10",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "开启 ReplaySSM 后，每层保留检查点状态和逐词元短历史，在一次内核启动中重放历史、求解新草稿并写回输出；历史环将溢出时，把历史并入检查点。它需显式开启并使用 Model Runner V2 的 GDN 重放验证路径，不支持 FlashInfer Mamba 后端；每步草稿数加 1 不得超过 8。",
+          "title": "用检查点重放加速 GDN 推测解码验证",
+          "url": "https://github.com/vllm-project/vllm/pull/69180",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm#69180"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "methods",
+          "method": "rule",
+          "number": "V11",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "在记录层输出时，为 EAGLE3 保存的激活增加一次设备内克隆，使融合内核仍可复用其残差缓冲区。代价是每个被捕获的层输出多一次拷贝；该路径仅用于 Transformers 验证器下的 EAGLE3 草稿。",
+          "title": "克隆层输出激活以避免 EAGLE3 草稿模型读到被覆写的残差",
+          "url": "https://github.com/vllm-project/vllm/pull/73681",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm#73681"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "verification",
+          "method": "rule",
+          "number": "V12",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "补充草稿预算时改为直接对草稿与非草稿两个数组求和，并把结果转为整数，使返回的令牌数保持整数类型；同时新增中央处理器用例，覆盖图规模、已调度草稿与总对数三个上限取最紧者。",
+          "title": "修复自适应验证补充草稿预算时的数组求和崩溃",
+          "url": "https://github.com/vllm-project/vllm/pull/73722",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm#73722"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "methods",
+          "method": "rule",
+          "number": "A10",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "该改动把每步草稿词与隐藏态写入暂存缓冲并回灌下一步，同时打包各草稿步的槽位映射与序列长度、在设备上准备解码输入；KV 页清零改为在当前 NPU 流上直接置零，布局不支持或调用失败时回退到切片清零。",
+          "title": "接通多步草稿输出并直清 KV 页以降低首字等待",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24229",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm-ascend#24229"
+        },
+        {
+          "day": "2026-12-12",
+          "label": "methods",
+          "method": "rule",
+          "number": "A11",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "在目标分发路径上，当草稿模型为MoE、启用专家并行且数据并行规模大于一时，保留上游的DP元数据归约，让所有工作节点（含空闲节点和无本地草稿器的流水阶段）共同携带跳过投票。稠密草稿、单DP及未启用专家并行的配置仍可走原有MC2捷径，受影响路径需承担完整归约开销。",
+          "title": "恢复专家并行组内草稿跳过投票的跨卡归约",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/25736",
+          "version": "3298725d2416dbbcbe3e9e75e10aeacb4ba2c88a8d4fc14db4049aab6fa9203e",
+          "workId": "github:vllm-project/vllm-ascend#25736"
+        },
+        {
+          "day": "2026-12-11",
+          "label": "methods",
+          "method": "rule",
+          "number": "V18",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm",
+          "stage": "speculative",
+          "summary": "草稿令牌路径改用单次融合内核完成查询与键的归一化、旋转位置编码和缓存插入；上下文键值用一次 Triton 启动跨全部草稿层写入。权重加载后仅在算子语义匹配时自动启用，否则回退原有路径。",
+          "title": "融合草稿模型归一化、旋转位置编码与缓存写入",
+          "url": "https://github.com/vllm-project/vllm/pull/72349",
+          "version": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+          "workId": "github:vllm-project/vllm#72349"
+        },
+        {
+          "day": "2026-12-11",
+          "label": "methods",
+          "method": "rule",
+          "number": "A10",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "将DFlash2草稿滑动窗口注意力归为私有存储，使其不进入目标缓存所有者映射；草稿层按硬件代际改走设备侧分块的FlashAttn后端，A3选FA3、A5选CANN FlashAttn，并保留主机侧回退路径作为正确性兜底。",
+          "title": "为DFlash2草稿模型接入昇腾设备侧注意力分块",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/22253",
+          "version": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+          "workId": "github:vllm-project/vllm-ascend#22253"
+        },
+        {
+          "day": "2026-12-11",
+          "label": "verification",
+          "method": "rule",
+          "number": "A11",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "本研究新增分块验证：把BF16高低位探针打包后在Cube上投影，再用FP32求解三角系统，并写出修正、衰减和归一化键记录供采样后的提交路径使用。仅当批量乘本地头数不少于128且工作区容量足够时自动启用，其余批量与硬件仍走循环验证。",
+          "title": "为GLM-5.3-Flash解码启用分块验证以降低逐层时延",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24619",
+          "version": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+          "workId": "github:vllm-project/vllm-ascend#24619"
+        },
+        {
+          "day": "2026-12-11",
+          "label": "runtime",
+          "method": "rule",
+          "number": "A12",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "将越界或零质量块的落点改为最后一个有效正质量块，并把块阈值、词元阈值与剩余阈值截断为非负、最终词元截断到词表上界；残差质量为零时，在冷分支扫描目标对数概率取全局最大值，正常步骤不增加访存与归约。",
+          "title": "修正投机采样尾部块回退以消除越界与零概率词元",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24719",
+          "version": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+          "workId": "github:vllm-project/vllm-ascend#24719"
+        },
+        {
+          "day": "2026-12-11",
+          "label": "runtime",
+          "method": "rule",
+          "number": "A13",
+          "reason": "原日报推测解码章节候选（待一手核验）",
+          "repository": "vllm-ascend",
+          "stage": "speculative",
+          "summary": "把接收布局恢复、因果卷积与激活、卷积状态原地更新和为状态恢复写系数合并成一个算子，在A3本地TP8/TP16、验证窗4或8时自动启用；其他形状及混合/预填充批次仍走原有回退路径。",
+          "title": "融合Kimi KDA解码的接收布局恢复与因果卷积",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/25170",
+          "version": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+          "workId": "github:vllm-project/vllm-ascend#25170"
+        },
         {
           "day": "2026-12-10",
           "label": "verification",
@@ -5846,6 +6028,23 @@
       "coverage": {
         "firstDay": "2026-12-06",
         "lastDay": "2026-12-06",
+        "days": 0,
+        "prs": 0
+      },
+      "counts": {
+        "total": 0,
+        "byRepository": {}
+      },
+      "entries": []
+    },
+    {
+      "id": "operator-optimization",
+      "title": "算子优化",
+      "description": "从 OPset 的矩阵清零消除、Linear 与 SwiGLU 融合，到 Hydragen 的前缀复用和 FlashAttention 的分块计算，追踪推理中的内存读写。",
+      "labels": {},
+      "coverage": {
+        "firstDay": "2026-12-12",
+        "lastDay": "2026-12-12",
         "days": 0,
         "prs": 0
       },

@@ -5,6 +5,7 @@ import actualIndex from "../../public/word-reports/topics.json";
 import TopicPages, { type Topic, type TopicIndex } from "./TopicPages";
 import TopicDirectory from "./TopicDirectory";
 import { projectTopicDirectoryIndex } from "./topic-directory-model";
+import { getTopicDirectoryStats } from "./topic-directory-stats";
 
 const index = actualIndex as unknown as TopicIndex;
 const acl = index.topics.find(topic => topic.id === "aclgraph")!;
@@ -19,6 +20,16 @@ function renderDirectory(topics: Topic[], schemaVersion: TopicIndex["schemaVersi
 }
 
 describe("technical topic directory", () => {
+  it("keeps operator statistics and KV repository counts in the same directory snapshot", () => {
+    const stats = getTopicDirectoryStats();
+    expect(stats.operator).toMatchObject({ problems: 5, papers: 4, prs: 4, upstreamPrs: 2, ascendPrs: 2 });
+    expect(stats.kvQuantization).toMatchObject({ problems: 5, repositories: {
+      "vllm-project/vllm": 3, "vllm-project/vllm-ascend": 2, "vLLM-HUST/llm-workloads-and-benchmarks": 1,
+    } });
+    const cards = renderDirectory(index.topics);
+    expect(cards.find(card => card.includes('href="/topics/operator-optimization"'))).toContain("4 条工程 PR");
+    expect(cards.find(card => card.includes('href="/topics/kv-quantization"'))).toContain("vLLM-HUST 基准 <strong>1</strong>");
+  });
   it("never displays partial cards or incorrect totals while the index loads or fails", () => {
     const render = (index?: TopicIndex, error?: string) => renderToStaticMarkup(
       <MemoryRouter><TopicDirectory index={index} error={error} /></MemoryRouter>,
@@ -54,8 +65,15 @@ describe("technical topic directory", () => {
   it("appends new topics without reordering existing published topics", () => {
     const cards = renderDirectory(index.topics);
     const ids = index.topics.map(topic => topic.id);
-    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization", "pd-disaggregation", "rsi", "sparse-kv", "kv-eviction"]);
-    ids.forEach((id, position) => expect(cards[position]).toContain(`href="/topics/${id}"`));
+    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization", "pd-disaggregation", "rsi", "sparse-kv", "kv-eviction", "operator-optimization"]);
+    const order = [...ids.slice(0, -1), "pipeline-reordering", "operator-optimization"];
+    order.forEach((id, position) => expect(cards[position]).toContain(`href="/topics/${id}"`));
+    const operatorCard = cards.at(-1);
+    expect(operatorCard).toContain("5 个问题");
+    expect(operatorCard).toContain("4 篇论文");
+    expect(operatorCard).toContain("4 条工程 PR");
+    expect(operatorCard).toContain("vLLM <strong>2</strong>");
+    expect(operatorCard).toContain("vLLM Ascend <strong>2</strong>");
     const parallelCard = cards.find(card => card.includes('href="/topics/distributed-parallel-optimization"'));
     expect(parallelCard).toContain("SGLang <strong>1</strong>");
     expect(parallelCard).toContain("vLLM <strong>1</strong>");
@@ -81,6 +99,7 @@ describe("technical topic directory", () => {
       "/topics/sparse-kv?view=analysis",
       "/topics/kv-eviction?view=analysis",
       "/topics/pipeline-reordering?view=analysis",
+      "/topics/operator-optimization?view=analysis",
     ];
     expect(cards).toHaveLength(index.topics.length + 1);
     expect(cards.join("")).not.toContain("/topics/kv-cache");

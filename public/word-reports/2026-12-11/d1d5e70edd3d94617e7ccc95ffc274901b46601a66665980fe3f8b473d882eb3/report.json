@@ -1,0 +1,2456 @@
+{
+  "schemaVersion": 1,
+  "day": "2026-12-11",
+  "sha256": "d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3",
+  "title": "vLLM 与 vLLM Ascend 性能优化日报",
+  "intro": [
+    [
+      {
+        "text": "工程 PR 从 vLLM 与 vLLM Ascend 两仓北京时间当日合入的条目中筛选。"
+      }
+    ],
+    [
+      {
+        "text": "本期共 60 条正式更新：vLLM 上游 19 条、vLLM Ascend 14 条、大模型推理前沿论文 27 篇。55 篇论文候选中审定收录 27 篇，其余 28 篇域外、非核心或无实质增益论文未纳入正文。"
+      }
+    ]
+  ],
+  "sections": [
+    {
+      "key": "summary",
+      "title": "一 本日归纳",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "减少重复准备与无效搬运，把开销移出关键路径。加载时把专家权重克隆后原地转为分形格式，省去核内逐专家重排。为CPU卸载的查表建共享侧流，在解码层执行前按层预取并归一化结果。\n\n按实际需求安排内存与缓存容量，扩大已有路径适用范围。XPU用虚拟内存预留缓存地址，按图捕获后实测空闲内存定容。统一虚拟寻址可用时，提示嵌入留在锁页主机内存供内核直读。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "flow",
+      "title": "二 推理流程与优化位置",
+      "figure": "2026-12-11/d1d5e70edd3d94617e7ccc95ffc274901b46601a66665980fe3f8b473d882eb3/flow.png",
+      "blocks": []
+    },
+    {
+      "key": "startup",
+      "title": "三 服务启动与模型准备",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注模型加载与启动阶段：量化权重、适配器和内核预热在真正服务请求前如何被正确构建与准备。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "XPU可扩展KV缓存定容"
+        },
+        {
+          "kind": "entry",
+          "number": "V1",
+          "title": "在XPU上启用可扩展KV缓存并按实测空闲内存定容",
+          "workId": "github:vllm-project/vllm#65280",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：XPU原先无法使用可扩展KV缓存，只能按利用率估算预留固定比例显存，大显存设备因此浪费容量；同时XPU缺少CUDA/ROCm可用的纯Python指针包装路径，非统一内存指针会被DLPack拒绝。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究用虚拟内存管理预留KV缓存地址区间，预热后再提交物理页，并按XPU图捕获后实际空闲内存确定缓存大小；张量包装改由XPU内核算子完成。该能力在XPU上默认关闭，需显式开启，且注册型KV连接器仍不支持。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告在160GiB设备上运行Qwen3-30B-A3B双卡，KV令牌容量由2316800增至2682880，提高15.8%。32GiB和24GiB小卡四卡配置分别下降7.2%和16.7%，因此暂不默认开启；这些读数来自作者验证，非本项目复现。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #65280",
+                "url": "https://github.com/vllm-project/vllm/pull/65280"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "量化权重加载与低精度布局"
+        },
+        {
+          "kind": "entry",
+          "number": "V2",
+          "title": "为视觉塔与投影层接入量化配置以支持加载",
+          "workId": "github:vllm-project/vllm#71870",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：带量化视觉权重的 Nemotron VL 检查点当前无法加载：视觉塔未接收量化配置，投影层仍是普通线性层，构建后的类型转换还会覆盖量化权重与缩放。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究把量化配置同时传给视觉塔和投影层，并在模型数据类型下直接构建，避免事后转换破坏量化权重；同时映射旧版视觉塔检查点名称。未覆盖分离式注意力配方、分块投影、特定缩放格式及多卡并行。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在单机 FP8 权重场景下，视觉塔由加载失败变为可服务文本与图像，体积由 1.30 GB 降至 0.68 GB，贪心输出两次一致。该结果来自合成检查点与替代权重回放，并非真实量化检查点或线上实测。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71870",
+                "url": "https://github.com/vllm-project/vllm/pull/71870"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "V3",
+          "title": "新增仅权重量化格式以加载未校准激活的检查点",
+          "workId": "github:vllm-project/vllm#71875",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：vLLM 无法加载权重为 FP8、激活为 16 位的 ModelOpt 检查点：已知的 ModelOpt FP8 格式都会同时量化激活，这类层要么加载失败，要么被当作 W8A8 运行却缺少激活缩放。未做激活校准的视觉塔和投影层正属此类。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究新增 W8A16_FP8 量化算法，权重按张量存 FP8、激活保持 BF16/FP16，复用压缩张量检查点已有的仅权重 FP8 内核。融合层保留各分片缩放并展开为逐输出通道，MoE 专家则明确报错拒绝。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在 GB10 上以默认服务配置加载 Llama-3.1-8B-Instruct 全部 128 个解码线性层，检查点由 16.06 GB 降至 9.08 GB，此前报未知算法、改动后可正常加载。两次相同贪心请求在 Humming 内核下输出不一致，改用 FP8 Marlin 后完全一致；这些运行未计时，故不作速度结论。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71875",
+                "url": "https://github.com/vllm-project/vllm/pull/71875"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "V4",
+          "title": "将共享专家融合进MXFP8以降低权重显存",
+          "workId": "github:vllm-project/vllm#73564",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：共享专家被无条件融合进专家混合启动，且固定用BF16；在线量化给共享专家选低精度格式时被静默忽略，同一模型在短步与长步路径上精度不一致。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：融合共享专家改为按在线量化方案解析：两个投影都选中低精度格式时，加载阶段把BF16权重量化为该格式并走原生布局，都不选则保持BF16，其他组合在启动时报错；同时升级底层计算库，解除低精度共享专家与路由权重的融合限制。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 Ergo MXFP4、8×B300、TEP8 混合路径上报告，每卡权重显存由 89.38 GiB 降至 80.80 GiB，KV 容量多约 5.1%。GPQA-Diamond 为 0.9268→0.9293，AIME25 为 0.9667→0.9583，是微幅变化而非精度读数不变。改动在加载阶段，未新增前向同步或分支；Python 3.12 下未提出性能加速结论，不支持的共享专家量化方案在启动时报错。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73564",
+                "url": "https://github.com/vllm-project/vllm/pull/73564"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "A1",
+          "title": "加载时把专家权重预转为分形格式，省去核内重排",
+          "workId": "github:vllm-project/vllm-ascend#25124",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在昇腾 A5 上，MegaMoe 分支此前只克隆各专家权重并保持普通布局，算子虽支持分形格式预编译路径，却每次启动都在核内重新平铺同一份常量权重，使 FP8 MegaMoe 核受内存搬运限制（搬运占用 86.9%，乘加仅 50.2%）。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：把逐专家格式转换抽成共享辅助函数，MegaMoe 分支改为加载时克隆每个专家权重后原地转为分形格式，仍传入非转置的检查点载荷，数值、形状与检查点格式不变。克隆不可省：非零存储偏移的视图无法原地转换，曾致 8 卡启动失败。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 8 卡 A5 的预填充与解码混布对照中报告，MiniMax-M3.1-Flash 的 13 层 FP8 MegaMoe 每解码步耗时由约 7.68 毫秒降至约 7.24 毫秒，降幅 5.5%–6.0%，单次调用第50百分位降 4.1%–5.2%，输出逐位一致。核仍受内存搬运限制，收益是每次启动的固定开销，不随批增大；1 个预填充实例配 2 个解码实例场景约 0.22 毫秒每步为推算而非实测。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #25124",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/25124"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "启动期适配器与内核预热"
+        },
+        {
+          "kind": "entry",
+          "number": "V5",
+          "title": "让预热适配器覆盖输出头以修复仅输出头微调启动失败",
+          "workId": "github:vllm-project/vllm#73121",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：仅以输出头为目标模块加载低秩适配器时，引擎启动会因预热用的空适配器未覆盖输出头而报错；同时 Qwen4Exp 未声明输出头为可适配模块，导致该适配器被过滤。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：预热适配器改为遍历已注册的适配器模块集合，使覆盖范围与后续激活时填充的集合一致；并为 Qwen4Exp 声明输出头到输出嵌入包装的映射，保留输入嵌入映射。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：仅以输出头为目标加载适配器时，预热用的空适配器现已覆盖输出头，引擎可正常启动。该结果在单张显卡加载完整权重、同一适配器且仅指定输出头为目标的条件下成立。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73121",
+                "url": "https://github.com/vllm-project/vllm/pull/73121"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "A2",
+          "title": "启动预热采样与推测解码内核以消除首请求编译",
+          "workId": "github:vllm-project/vllm-ascend#25279",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：模型运行器 V2 的采样与推测解码使用 vLLM 侧 Triton 内核，但现有预热注册表只保留昇腾即时编译内核，前者被剔除后直到首个真实请求才编译；128K 场景实测触发16次运行期编译，平均首次等待达16.56秒。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：复用上游空载预填充和解码，在图捕获前于启动期编译这些内核，避免预热扩增工作区后捕获失败。该路径要求启用即时编译预热、具备 Triton 且运行器支持；输出头张量并行及必须经图执行的细粒度张量并行仍走原路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 A3 800T（8×910B、TP8×DP2）、r223、Kimi-K2.7-Code-w4a8 + DFlash 上同机对照：128K 运行期编译 16→0，平均首字等待 16.56→12.01 秒。吞吐原表 92.98→98.63 词元/秒，按表值计算约 +6.08%；PR 自报 +5.97%，两种口径有差异。16 次编译移至启动，启动略慢；平均逐词元耗时 46.94→47.66 毫秒，未证明解码加速。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #25279",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/25279"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注模型加载与启动阶段：量化权重、适配器和内核预热在真正服务请求前如何被正确构建与准备。"
+    },
+    {
+      "key": "scheduling",
+      "title": "四 请求接入与调度",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注请求处理路径中资源占用与状态标记不一致所引发的运行故障。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "调整提示嵌入的存放位置"
+        },
+        {
+          "kind": "entry",
+          "number": "V6",
+          "title": "让内核直读锁页主机内存中的提示嵌入以避免显存溢出",
+          "workId": "github:vllm-project/vllm#72685",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：原实现会在提示嵌入请求加入时把全部嵌入复制到显存，并保留到请求结束，但这部分不计入显存规划，只能消耗键值缓存分配后的余量。高并发长提示下，占用随运行请求数增长，最终触发显存溢出并终止引擎。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：统一虚拟寻址可用时，将提示嵌入和标记保留在锁页主机内存，把主机指针写入按请求组织的指针表，供原有内核直接读取，不再复制到显存或逐步搬运；仍可能被内核读取的张量会保留到对应事件完成。无统一虚拟寻址时仍沿用显存复制。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者以两层、替代权重的 Qwen3-8B、160 个 24000 词元嵌入请求及 512 输出词元复现：单张 GB200 上主线两次在约 2.7–2.8 秒后显存溢出，早期改版均完成。当前直接读取锁页指针的正确性验证来自 GB200；H200 的成功记录来自显式映射主机指针的更早修订版，不能当作当前版已在 H200 验证。TP2/CPU 卸载的部分完整输出不一致在主线也存在，首词元均匹配；尚未端到端验证抢占、失败 KV 加载及 ROCm/XPU。锁页主机内存无上限，峰值仍由分配器保留。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #72685",
+                "url": "https://github.com/vllm-project/vllm/pull/72685"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "同步多模态缓存的跳过标记"
+        },
+        {
+          "kind": "entry",
+          "number": "V7",
+          "title": "传递跳过多模态缓存标记以消除图像复用报错",
+          "workId": "github:vllm-project/vllm#73147",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在下一词决策模型上，先做图像读取、再发起复用同一图像的对话请求时，客户端会收到 500 错误。原因是渲染阶段虽跳过发送端缓存，却没有把跳过标记写入多模态输入，接收端仍缓存每张读取图像，挤掉服务端仍认为有效的条目。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：渲染器在跳过多模态缓存时，把跳过标记写入返回的多模态输入，接收端据此不再插入这些图像，同时保留仅处理器缓存复用。编码器-解码器模型不设接收端缓存，因此不改其输入重建路径；普通渲染、分词和计数接口也不输出该标记。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在同一台 H200 服务器和同一模型上，修复前 15 次复用图像的对话全部返回 500，修复后 15 次全部返回 200，流式请求同样恢复，缓存未命中告警由 18 条降为 0。该结果只覆盖读取后复用图像的路径，未改变缓存未命中本身的报错方式，也未处理请求在渲染后被拒绝导致的反向漂移。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73147",
+                "url": "https://github.com/vllm-project/vllm/pull/73147"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "按专家布局分组分配接收缓冲"
+        },
+        {
+          "kind": "entry",
+          "number": "A3",
+          "title": "按专家布局分组分配接收缓冲，修复混合量化层重排崩溃",
+          "workId": "github:vllm-project/vllm-ascend#24500",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：混合量化模型中，EPLB 按首层布局分配专家接收缓冲并跨层共用。W4A8 层布局与第零层 W8A8 缓冲不一致，重排时权重视图校验失败，异步重排线程退出。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：旧做法按统一布局分配接收缓冲，混合量化层重排时会崩溃。现在按每视图布局分组，各组独立分配保持源布局的缓冲，两个消费方按层索引选对应组。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：修复后，在开启冗余专家并强制重排时，混合量化层不再崩溃，负载比从3.2降到1.0，且无模式错误。该结果在冗余专家数为8、走高速互联路径的条件下成立。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24500",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24500"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注请求处理路径中资源占用与状态标记不一致所引发的运行故障。"
+    },
+    {
+      "key": "prefill",
+      "title": "五 Prefill 输入上下文处理",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注预填充阶段在不同硬件路径上的状态处理与索引准备开销。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "CPU 预填充状态收集回退"
+        },
+        {
+          "kind": "entry",
+          "number": "V8",
+          "title": "恢复半精度 GDN 模型在 CPU 上的预填充状态收集",
+          "workId": "github:vllm-project/vllm#71064",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：半精度 GDN 模型在 CPU 上首次预填充时，状态收集会触发断言错误并崩溃。原因是预填充状态的收集与散播改用了只接受 CUDA 或 XPU 张量的 Triton 内核。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：状态在 CPU 时，预填充状态的收集与散播改回即时索引；C++ GDN 内核路径只对 BF16 生效，半精度仍走 Triton 路径。其余平台与 CPU BF16 路径不变，未装 triton-cpu 的环境仍跳过半精度用例。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在 AMD EPYC 的 CPU 上，半精度 GDN 模型从启动即断言失败恢复为可正常生成，CUDA、ROCm、XPU 与 CPU BF16 路径不变。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71064",
+                "url": "https://github.com/vllm-project/vllm/pull/71064"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "复用融合索引与计数减少预填重复准备"
+        },
+        {
+          "kind": "entry",
+          "number": "A4",
+          "title": "复用融合TopK计数与有序索引以省去Union预填重复排序",
+          "workId": "github:vllm-project/vllm-ascend#24871",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：MiniMax-M3 的 Union 预填在融合索引筛选与排序之后仍重复做计数和排序；A5 上 FP8 KV 的主查询还要单独裁剪和转换才能进入稀疏注意力，多出准备开销。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：复用融合算子返回的有序索引和设备端计数，仅输出索引时每批惰性准备一次因果计数并跨层保留稳定设备缓冲，回退批次保留各自固定主机计数；支持的 FP8 硬件上让 Union 预填与混合批次直接产出 FP8 主查询，其余路径仍走原回退。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在 A3 BF16 单卡算子链对照中，8000 查询、128k KV 时链路耗时由 8.543 毫秒降至 8.285 毫秒，短请求由 0.202 毫秒降至 0.127 毫秒，五组输出逐位一致；这是算子链与合成批次测量，不是整模型服务实测。A5 FP8 旧快照单例链路仅由 4.591 毫秒降至 4.540 毫秒，准备阶段反而由 181.10 微秒升至 217.87 微秒，融合抬高了生产者延迟、抵消部分下游收益；含一次固定计数构建与传输的 8 层合成批次为 36.474 至 36.385 毫秒，变化小于样本波动，不能当作稳定批次或模型级加速。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24871",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24871"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注预填充阶段在不同硬件路径上的状态处理与索引准备开销。"
+    },
+    {
+      "key": "pd_transfer",
+      "title": "六 P/D 分离部署的缓存交接",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注预填充/解码分离与多模态、分层缓存路径中，连接握手、缓存预留和传输窗口对请求推进的影响。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "放宽流水线预填充的混合层握手限制"
+        },
+        {
+          "kind": "entry",
+          "number": "V9",
+          "title": "放开拉取模式对混合模型流水线预填充的限制",
+          "workId": "github:vllm-project/vllm#71685",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在 NIXL 拉取式预填充/解码分离部署中，若预填充端采用流水线并行且模型含 Mamba/SSM 混合层，预填充端启动即失败，解码端也拒绝与流水线生产者握手，导致 Qwen3.5 等混合模型无法使用张量并行乘流水线并行的预填充引擎。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究移除拉取连接器在流水线并行下对 Mamba/SSM 混合层的拒绝，并把兼容性哈希改为只统计注意力 KV 缓存的后端，使从全注意力层起始的流水线阶段也能与解码端握手。仅含 SSM 层的阶段仍在启动时被拒绝。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在单节点 B300 上以 Qwen3.5-9B 做端到端测试，预填充端两阶段流水线经 NIXL 拉取时无失败读取，GSM8K 准确率与单阶段预填充相当（0.866 对 0.861，1319 题、每题附 5 个示例）。该结论仅覆盖每个流水线阶段都含注意力层的混合模型，Qwen3-Next 与 Mamba2 未做端到端验证。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71685",
+                "url": "https://github.com/vllm-project/vllm/pull/71685"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "按请求预留多模态嵌入缓存容量"
+        },
+        {
+          "kind": "entry",
+          "number": "V10",
+          "title": "为多模态嵌入缓存引入请求级容量预留以抑制读取放大",
+          "workId": "github:vllm-project/vllm#71936",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在并发多模态负载且CPU缓存容量有限时，消费者准入要等全部远端编码嵌入就绪，而缓存分配与淘汰按嵌入粒度独立进行。已完成的读取可能在请求获准预填充前被淘汰，竞争请求反复互逐并重取，造成读取放大与准入饥饿，即使单个请求本可放入CPU区域。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：发布读取前按请求原子预留全部剩余远端嵌入容量，并保护请求仍需的已完成嵌入；预留按多模态哈希共享，等待者先来先服务。远端项超出区域时回退本地输入项适配，仅远端项留在预留中；文件系统预取开启时关闭预留，避免与预取持有的固定冲突。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在Qwen3-VL-8B-Instruct、两张H100、24个请求并发8、每个约1 GiB嵌入的压力回放中，候选在16至2 GiB各档均24/24成功且恰好发布768次读取、零消费前淘汰；4 GiB档基线为16/24或12/24、读取达数万次，候选首字延迟第95百分位约11.5至12.5秒而基线为205至236秒。该矩阵测于较早的准入版本，重基后仅复跑4 GiB与16 GiB两档，结果一致；重基版本的GPU服务验证尚未完成，先来先服务在容量紧张时会让小请求排在大请求之后。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71936",
+                "url": "https://github.com/vllm-project/vllm/pull/71936"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "将INT8注意力步纳入传输窗口"
+        },
+        {
+          "kind": "entry",
+          "number": "A5",
+          "title": "将INT8注意力步纳入传输窗口以解除分层加载阻塞",
+          "workId": "github:vllm-project/vllm-ascend#25300",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在启用分层传输的AscendStore KV池与A3 QFA INT8缓存路径同时生效时，池首次命中后请求不再推进：逐层加载门控无人释放，接收线程不发起下一层加载，模型线程无限等待，吞吐归零并最终超时。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：在INT8 GQA注意力前向中，把从分页元数据计算到输出写回的整个注意力步包进注意力传输窗口，使每层加载门控在步内被释放；无令牌的空闲步也进入窗口。缓存写入仍留在窗口外，算子、布局与数值不变。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，同一负载下50/50请求完成，外部前缀缓存命中89.65%，首令牌等待6.36秒，聚合吞吐100,176令牌/秒，且不再出现层加载未完成日志。该修复只影响同时使用INT8缓存、分层传输池并发生真实命中的运行；无池、非分层传输及其他注意力后端不变。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #25300",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/25300"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注预填充/解码分离与多模态、分层缓存路径中，连接握手、缓存预留和传输窗口对请求推进的影响。"
+    },
+    {
+      "key": "decode",
+      "title": "七 Decode 常规生成",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注解码路径上可提前或合并的设备工作，以及部分并行与缓存配置下的启动和路径适配。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "预取或融合解码中的查表与投影计算"
+        },
+        {
+          "kind": "entry",
+          "number": "V11",
+          "title": "异步预取 Engram 查表以重叠解码计算",
+          "workId": "github:vllm-project/vllm#70039",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：HY4-Flash 在进入解码循环前已算好各层的哈希，但每层执行时才做嵌入查表；查表只依赖预计算哈希和嵌入权重，却与解码隐藏状态串行，CPU 卸载表时这段等待拖慢逐词元生成。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究为 CPU 卸载的 Engram 表新增一条共享 CUDA 侧流，在解码层执行前按层预取查表并归一化结果，写入常驻暂存缓冲，各层用独立事件同步，避免层间多余等待。投影、张量并行归约与门控更新语义保持不变；未启用 CPU 卸载时不建侧流，走原有内联路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 H20 上用 HY4-Flash-FP8、输出 512 词元报告，输入 4096 至 8192 词元时平均每个输出词元耗时下降约 3% 至 3.8%，输出吞吐提高约 2% 至 3.8%。但首词元延迟未同步改善，8192 输入下反而上升约 2%，作者将限制预取内核网格以缓解资源争用列为后续设想。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #70039",
+                "url": "https://github.com/vllm-project/vllm/pull/70039"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "A6",
+          "title": "合并 KPool 索引器尾部键门投影以降低解码时延",
+          "workId": "github:vllm-project/vllm-ascend#23457",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：GLM-5.3-Flash 的 DSA 索引器在 MTP 回滚后需重投影尾部行，键投影与门投影共享同一批隐藏行，却每步、每层各发一次矩阵乘法，形状均为 [行数,4096]×[128,4096]，重复计算抬高了每步开销。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：加载后把两个 [128,4096] 权重沿输出维拼成 [256,4096]，尾部投影改为一次线性计算，缓存写入内核新增键、门行步长以直接读取融合缓冲；带层归一化时键取连续切片、门仍为跨步视图，池化键投影与量化缓存路径不变。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在 GLM-5.3-Flash W8A8、解码 DP12/TP4/EP48、80K 输入、并发 12 且开启 MTP 的回放中，单次尾部投影由 25.7 微秒降至 12.1 微秒，每步 11 层合计约 282 微秒降至约 133 微秒，端到端每个输出词元耗时由 14.84 毫秒降至 14.74 毫秒。收益仅限启用 MTP 的 GLM-5.3-Flash 解码路径，其他模型与未启用 MTP 的部署不受影响。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #23457",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/23457"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "融合激活量化与专家输出加法"
+        },
+        {
+          "kind": "entry",
+          "number": "V12",
+          "title": "融合 GELU 乘与逐词元 FP8 量化以省去中间张量",
+          "workId": "github:vllm-project/vllm#70311",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在 ROCm 上，Gemma 4 的 MLP 对动态逐词元激活和逐通道权重 FP8 缩放时，先单独启动 GELU 乘与逐词元量化两个内核，再把 BF16 激活写回并读入投影，多一次中间张量往返和一次内核启动。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：新增融合内核，一次遍历完成 GELU 乘、逐行绝对值最大值和 FP8 写出，并按激活类型与动态逐词元键自动注册；仅对 BF16 连续输入、选定 HIP 激活算子且输出宽度为 16 的倍数至 16384 时启用，其余回退原路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 MI325X 上以自定义算子配置对照默认主分支，并发 64 和 256 时输出吞吐分别提高 0.97% 和 1.59%，并发 1 基本持平；更早的自定义算子对自定义算子对照中三档并发提高约 2.2%，每题附 5 个示例 GSM8K 准确率在噪声范围内。该融合路径需显式启用 GELU 乘自定义算子，普通启动不会走此路径，且数据为单次运行、未给置信区间。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #70311",
+                "url": "https://github.com/vllm-project/vllm/pull/70311"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "A7",
+          "title": "融合专家输出加法以省去独立尾加算子",
+          "workId": "github:vllm-project/vllm-ascend#24535",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Kimi 隐式专家混合层原本先对共享专家与路由专家输出单独执行一次逐元素加法，下一层注意力残差前向再读取该临时结果并折入残差前缀，因此每步多出一次独立算子启动与一次中间结果读写。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究在昇腾 A3 与 A5 的兼容 BF16 Kimi 层上自动选用融合算子，在核内按原两步舍入计算前缀与共享、路由输出之和，省去独立尾加；共享专家运行器新增可选延迟加法，在最终归约、超级核模式等需要完整结果时仍走原合并路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告在 A3 全模型解码的 53 个稳态验证步中，每步移除 86 次独立专家加法启动，融合核中位耗时 19.51 微秒，按同形状独立加法中位 8.66 微秒估算每步减少约 0.745 毫秒加法工作。该数字只衡量被移除的加法，端到端时延收益未测；A3 单卡算子测试中 32 行输入由 26.272 微秒降至 21.370 微秒，2 行输入仅省 0.052 微秒。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24535",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24535"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "修正多模态流水线位置张量切分"
+        },
+        {
+          "kind": "entry",
+          "number": "V13",
+          "title": "按位置末维切分流水线缓冲以修复多模态模型预热崩溃",
+          "workId": "github:vllm-project/vllm#71603",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在多模态模型启用流水线并行时，非末级流水线阶段按位置张量的首维切分待发送缓冲，而多模态旋转位置编码的位置张量形状为三行乘词元数，首维恒为三，导致末级阶段预热时张量尺寸不匹配并直接报错退出。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：将非末级流水线阶段的缓冲切分改为按位置张量的末维，即按实际词元数截取，与文件内其他位置的用法保持一致；该改动同时落在两条模型实现路径上，未新增其他分支或回退逻辑。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在两节点各八张加速卡、张量并行八路加流水线并行两路的部署下，该模型此前启动即崩溃，改动后可正常处理文本与图像请求，约百万词元的提示也能跑通。该结果来自单一模型与单一并行配置的启动验证，未给出吞吐或时延读数。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #71603",
+                "url": "https://github.com/vllm-project/vllm/pull/71603"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "扩展专用解码内核的请求覆盖范围"
+        },
+        {
+          "kind": "entry",
+          "number": "V14",
+          "title": "为全局层引入专用解码注意力内核以缩短长上下文步时",
+          "workId": "github:vllm-project/vllm#72980",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：长上下文解码时，全局层仍用通用注意力内核，单层块耗时随上下文增长明显。现在改用专用全局注意力内核，按行分工，分块部分和以半精度暂存后由单个合并内核汇总。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究新增一个面向单请求验证 1 至 10 个查询令牌的全局注意力内核，按行划分软硬件角色，将分块部分和以 FP16 暂存后由单个合并内核汇总。它要求分页 FP8 缓存且页大小为 128 槽位，其他页大小或缓存配置的层回退到原有注意力。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在 64 层解码链、验证 9 个令牌的测试中，全局层单层块耗时在 8K、32K、100K、219K 上下文分别由 23.9、39.8、49.4、57.5 微秒降至 17.6、19.5、22.3、26.6 微秒。8 卡服务实测中，100K 前缀加 512 令牌解码的中位步时下降约 5.6%；但输出与原有内核并非逐位一致，采样令牌随之不同，吞吐与每令牌时间会随接受长度波动。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #72980",
+                "url": "https://github.com/vllm-project/vllm/pull/72980"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "V15",
+          "title": "扩展专用解码至七请求以降低多请求步时",
+          "workId": "github:vllm-project/vllm#73069",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：专用解码内核最多处理 16 行，每请求验证 9 个令牌时只有单请求能走专用路径；单请求步时降低约 30%，第二个请求一到收益就消失。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：将捕获的均匀解码图扩展到最多 64 行、7 个请求：全局注意力按各请求 KV 分块比例分配连续线程块，请求数作为编译期常量；路由 MoE 的发布拆为独立启动，边界只等待无依赖的部分，并在共享专家之后开始。超过 64 行或 8 个请求仍走原有路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在 8 块 B300、TP8+EP8、每请求 8 个草稿令牌下，端到端步时相对原有实现，1 至 7 个并发请求分别降低约 30%、20%、18%、15%、12%、9%、7%；该组数据中全局层仍用原有注意力，全局注意力内核另测为整前向的 0.2% 至 3.7%。7 个并发请求的 GSM8K 准确率为 0.9333 对 0.9378，在一个标准误内；8 个及以上请求回退原有路径，且 7 请求需在解码捕获尺寸中显式包含。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73069",
+                "url": "https://github.com/vllm-project/vllm/pull/73069"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "放宽 NVFP4 KV 缓存的架构限制"
+        },
+        {
+          "kind": "entry",
+          "number": "V16",
+          "title": "用整数运算编码块缩放以在安培卡启用 NVFP4 KV 缓存",
+          "workId": "github:vllm-project/vllm#73459",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Qwen4 使用 NVFP4 KV 缓存训练，但 QSA 实现在 SM89 以下拒绝该缓存类型。读取侧本已支持，唯一障碍是缓存写入：块缩放依赖 Triton 的 FP32 转 E4M3 转换，而该转换在 SM89 以下无法生成，融合准备内核也因此被关闭。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：写入改用整数辅助函数编码块缩放、整数运算解码，去掉架构分支；SM90 以上仍走原生转换。NVFP4 启用下限放宽到 SM80，SM89 以下可用融合准备内核，FP8 主缓存仍需硬件支持。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在单张 A100-PCIE-40GB、TP1、最大长度 32K、显存利用率 0.90，以 Avesed/Qwen4-35B-A3B-INT4-W4A16 测试：KV 容量 339595→713406 词元（2.10×），GSM8K 五示例 1319 题均为 0.870，单流解码约 137.0→136.6 词元/秒。8K 预填约 11725→12000 词元/秒，是 5 个随机 8192 词元提示的 8192÷TTFT 中位数估算，不是独立吞吐压测。数据来自 d7fa47f85e、Python 3.13.18、torch 2.14.0+cu132；RTX 3090 另有路径测试，不能据此推广全部硬件性能。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73459",
+                "url": "https://github.com/vllm-project/vllm/pull/73459"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "跳过无候选秩以缩短上下文合并"
+        },
+        {
+          "kind": "entry",
+          "number": "A8",
+          "title": "跳过无有效候选的并行秩以缩短短上下文合并",
+          "workId": "github:vllm-project/vllm-ascend#22749",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Kimi-K3.1-Pro 在昇腾 A3 上做解码上下文并行时，索引器合并需从各对等秩的已排序候选表中找全局 Top-K 截断。短上下文下部分对等秩没有有效候选，但每次探测截断仍扫描其列表，增加无效工作。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：按行从各对等秩列表首项生成位掩码，首项无效的秩直接跳过；有效候选在列表中构成前缀，这些秩不影响截断。掩码排除本秩，不超过 24 个 DCP 秩时用精确 FP32 求和，更大规模仍扫描全部非本秩对等秩。掩码运行时由候选值导出，图重放间可变且不新增编译特化参数。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在 DCP16 的算子测试中，1K 上下文单行合并中位耗时由 77.34 微秒降至 18.67 微秒，8K 四行由 74.60 微秒降至 56.76 微秒，32K 与 128K 基本持平。八台昇腾 A3 主机上的 Kimi-K3.1-Pro 服务对比中，仅 1K、并发 1 的负载同时出现每个输出词元耗时下降与吞吐上升，配对每个输出词元耗时中位变化为 −2.19%，8K 为 −1.30%，32K 为 +0.02%，8K 吞吐在各配对间方向不一。该优化在昇腾 A3 上符合条件的 Kimi-K3.1-Pro DCP 解码路径自动生效，收益集中在实测的短上下文场景。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #22749",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/22749"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "省去解码步中的路由缩放与填充掩码"
+        },
+        {
+          "kind": "entry",
+          "number": "A9",
+          "title": "将路由缩放因子并入门控内核并跳过无效填充掩码",
+          "workId": "github:vllm-project/vllm-ascend#24499",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在昇腾 950 的融合 MC2 MegaMoe 路径上，共享专家已并入算子，但每个解码步仍为每层 MoE 单独执行一次路由缩放因子乘法，并额外计算一份算子根本不读取的填充掩码，带来可去除的设备开销。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：将路由缩放因子作为门控内核参数传入，使因子在门控内生效，并把通信层折叠系数保持为 1.0，从而不再发射独立乘法；对不接受该参数的路由器保留通信层折叠作为回退。同时在昇腾 950 融合 MC2 MegaMoe 路径上跳过填充掩码计算，其他通信类型仍照常构建掩码。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在单节点 8 卡昇腾 950DT 上以 MiniMax-M3.1-Flash W4A4 实测，每步减少约 149 微秒设备工作，约占 102 毫秒解码步的 0.146%，门控与 MegaMoe 算子耗时不变。解码步墙钟差异低于运行间漂移，端到端只能判定为无回退；1 个预填充实例配 2 个解码实例部署约 123 微秒、0.39% 为按基线剖析推算，且部分乘法可能被通信等待掩盖。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24499",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24499"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "在 Hopper 上启用混合精度专家内核"
+        },
+        {
+          "kind": "entry",
+          "number": "V17",
+          "title": "为 Hopper 专家计算启用混合精度内核并保留输出归一化",
+          "workId": "github:vllm-project/vllm#72928",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Ergo 的专家输出需要逐专家归一化，而 Humming 原先缺少对应后置处理，Hopper 因而被强制使用 Marlin。训练时使用的 MXFP8 激活也未被新内核承接，直接切换可能丢失量化约束。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：为 Humming 的索引与分组专家补入第二矩阵乘后的输出钩子，按路由或专家顺序还原并归一化；在 Hopper 将 MXFP4 权重配套的 MXFP8 激活映射为分块 FP8（组大小 128），解除强制后端选择。低秩适配等不支持的组合保留原后端或明确拒绝。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 8×H200、TP8 加专家并行、Ergo、1024 输入/512 输出下，相对 Marlin 基线，并发 32 吞吐 1010.5→1263.6（+25%）、并发 128 为 2001.2→2866.5 词元/秒（+43%）。单并发 88.2→80.9，约慢 8%；并发 8 持平。GSM8K 1319 题五示例贪心为 97.3%→97.1%，处于运行波动范围。重定基后读数接近；低时延场景可改 BF16 激活，不把高并发收益推广到单请求。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #72928",
+                "url": "https://github.com/vllm-project/vllm/pull/72928"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注解码路径上可提前或合并的设备工作，以及部分并行与缓存配置下的启动和路径适配。"
+    },
+    {
+      "key": "speculative",
+      "title": "八 推测解码",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注投机解码在草稿模型执行与验证环节的算子融合、后端接入和数值边界处理。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "融合草稿模型归一化与缓存写入"
+        },
+        {
+          "kind": "entry",
+          "number": "V18",
+          "title": "融合草稿模型归一化、旋转位置编码与缓存写入",
+          "workId": "github:vllm-project/vllm#72349",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Qwen3 草稿模型每层分别执行归一化、旋转位置编码和分页缓存写入，多次内核启动带来额外开销；上下文键值还需逐层做归一化、旋转、置换拷贝和缓存插入。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：草稿令牌路径改用单次融合内核完成查询与键的归一化、旋转位置编码和缓存插入；上下文键值用一次 Triton 启动跨全部草稿层写入。权重加载后仅在算子语义匹配时自动启用，否则回退原有路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在 Ergo 加 Ergo-dspark 的八卡 B300 配置下，单步草稿归一化、旋转位置编码与缓存写入的内核耗时从 150 微秒降到 114 微秒。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #72349",
+                "url": "https://github.com/vllm-project/vllm/pull/72349"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "接入草稿注意力设备侧分块后端"
+        },
+        {
+          "kind": "entry",
+          "number": "A10",
+          "title": "为DFlash2草稿模型接入昇腾设备侧注意力分块",
+          "workId": "github:vllm-project/vllm-ascend#22253",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：Qwen3.8-Flash-Next的DFlash2草稿模型此前在昇腾上任何配置都无法启动：草稿滑动窗口注意力被误判为目标侧缓存所有者，布局校验直接拒绝；草稿注意力还退回主机侧元数据重建路径。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：将DFlash2草稿滑动窗口注意力归为私有存储，使其不进入目标缓存所有者映射；草稿层按硬件代际改走设备侧分块的FlashAttn后端，A3选FA3、A5选CANN FlashAttn，并保留主机侧回退路径作为正确性兜底。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：实测限 Atlas A3×8、TP8、FULL_DECODE_ONLY、固定 vLLM 提交：GSM8K 200 题为 97.00%，平均接受长度 2.92；同一头在 vLLM 0.34.0 为 95.50%/2.36，存在版本和调度波动。历史 1319 题中 DFlash2 为 96.51%/2.7685、MTP 为 95.83%/2.7218，不能与当前头混为同场对照。测试镜像的 FA3 需 TORCH_USE_RTLD_GLOBAL=1；A5 仅有代码路由，其主线模型支持尚未就绪、无硬件验证。这里解决启动与后端选择，未给吞吐或延迟增益。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #22253",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/22253"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "为MTP验证启用分块验证路径"
+        },
+        {
+          "kind": "entry",
+          "number": "A11",
+          "title": "为GLM-5.3-Flash解码启用分块验证以降低逐层时延",
+          "workId": "github:vllm-project/vllm-ascend#24619",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：改动前，GLM-5.3-Flash 在 MTP2–5 下的验证走循环验证路径，未启用分块验证。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究新增分块验证：把BF16高低位探针打包后在Cube上投影，再用FP32求解三角系统，并写出修正、衰减和归一化键记录供采样后的提交路径使用。仅当批量乘本地头数不少于128且工作区容量足够时自动启用，其余批量与硬件仍走循环验证。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 Atlas A3 单节点 16 NPU、GLM-5.3-Flash W8A8、TP4×DP4、INT8 KV、BF16 KDA、MTP5 上测试；并发 110、每轮 220 请求、4096 输入/2048 输出，两臂前缀命中率均 93.75%。剔除首轮编译后四轮平均逐词元耗时 23.88→22.33 毫秒，输出吞吐 4001→4298 词元/秒（+7.43%）。另一次 TP8、64 槽资源测量每卡 KV 容量少约 0.15%，不是前述 TP4×DP4 同组；两词元短行在 128 对边界处可慢 36.9%–47.5%。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24619",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24619"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "修正投机采样尾部块回退边界"
+        },
+        {
+          "kind": "entry",
+          "number": "A12",
+          "title": "修正投机采样尾部块回退以消除越界与零概率词元",
+          "workId": "github:vllm-project/vllm-ascend#24719",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在昇腾 NPU 上启用温度大于零、top_p 小于一的推测解码时，FP32 舍入可能让候选块为空或前缀越过阈值，旧逻辑会跳到零质量或超出词表范围的尾部块；残差质量下溢为零时还会回退到词元 0，生成被破坏。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：将越界或零质量块的落点改为最后一个有效正质量块，并把块阈值、词元阈值与剩余阈值截断为非负、最终词元截断到词表上界；残差质量为零时，在冷分支扫描目标对数概率取全局最大值，正常步骤不增加访存与归约。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在真实昇腾 910C 上报告，词表 129280、K 为 5 的拒绝重采样中，零残差回退场景由输出词元 0 变为有效词元，最差锐化批次耗时由约 841 微秒升至约 1043 微秒。该回退扫描只在残差质量下溢时触发，正常正残差批次耗时在噪声范围内。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #24719",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/24719"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "group",
+          "title": "融合KDA解码布局恢复与因果卷积"
+        },
+        {
+          "kind": "entry",
+          "number": "A13",
+          "title": "融合Kimi KDA解码的接收布局恢复与因果卷积",
+          "workId": "github:vllm-project/vllm-ascend#25170",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在昇腾A3上，Kimi KDA推测解码每层需先恢复全对全后的接收布局，再单独启动因果卷积与SiLU并更新卷积状态，多次启动与中间读写抬高每层设备耗时。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：把接收布局恢复、因果卷积与激活、卷积状态原地更新和为状态恢复写系数合并成一个算子，在A3本地TP8/TP16、验证窗4或8时自动启用；其他形状及混合/预填充批次仍走原有回退路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：历史独立启动版本在 A3、E16 1P1D、本地 TP16、DSpark3、48 行图、12 并发、4096 输入/128 输出下，每层设备时间中位数 87.28→28.20 微秒。三轮 D 侧 ITL 直方图均值配对差为 3.786/3.039/3.887 毫秒，其中位数 3.79 毫秒（约 2.2%），不是单请求 ITL 中位数。各轮接受率不同，端到端输出比对因基线波动无法判定精度。后续 ACLNN 修订版剖析为 19.24 微秒/层，匹配性能对照仍未完成；当前单卡 16 项算子校验通过，不可移用历史加速为现版结论。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #25170",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/25170"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注投机解码在草稿模型执行与验证环节的算子融合、后端接入和数值边界处理。"
+    },
+    {
+      "key": "output_return",
+      "title": "九 输出返回与状态更新",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注池化接口在批量嵌入场景下，浮点输出序列化路径带来的额外开销。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "复用数组序列化跳过列表转换"
+        },
+        {
+          "kind": "entry",
+          "number": "V19",
+          "title": "让池化接口浮点输出绕过列表转换以复用数组序列化",
+          "workId": "github:vllm-project/vllm#73112",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：池化接口在默认浮点编码下，会先把每个输出张量转成嵌套列表并逐项校验，再序列化为 JSON；批量嵌入时这一步耗时接近模型前向本身：单张 L4 上以 BAAI/bge-m3 处理 256 条输入，池化接口约 364 毫秒，嵌入接口约 190 毫秒。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：池化接口默认浮点编码下，输出张量先转嵌套列表并逐项校验再序列化，批量嵌入时开销接近模型前向。现改为复用嵌入接口的数组序列化路径，跳过列表转换。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：池化接口的浮点输出改为直接序列化数组，响应体约缩小四成，解析回单精度后数值不变。该结果适用于单精度浮点输出；无法直接序列化的类型仍走旧的列表转换。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "vLLM #73112",
+                "url": "https://github.com/vllm-project/vllm/pull/73112"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注池化接口在批量嵌入场景下，浮点输出序列化路径带来的额外开销。"
+    },
+    {
+      "key": "resource_reclaim",
+      "title": "十 资源回收与缓存保留",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注前缀写时复制时如何缩小缓存视图的遍历范围，减少无关缓存组带来的查找与暂存开销。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "group",
+          "title": "按缓存组解析写时复制目标"
+        },
+        {
+          "kind": "entry",
+          "number": "A14",
+          "title": "按缓存组解析写时复制目标以跳过无关页",
+          "workId": "github:vllm-project/vllm-ascend#25406",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：现有昇腾工作进程在部分前缀写时复制时，会遍历全部缓存视图，包括与本次复制无关的缓存组，导致每页复制都携带多余的分组查找与暂存开销。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究利用已下发到工作进程的分组块表解析每个写时复制目标，仅当所有目标都落在唯一分组时才使用组内页视图；目标未解析、存在歧义、依赖复制、重复目标、布局不支持或由独立回放跟踪器管理时，保留原有复制路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在昇腾 A3 上以 Qwen3.5-35B-A3B、双卡张量并行、256 输入/1 输出、50% 命中率回放测得，该工作进程改动使整轮端到端耗时较原生主线缩短 25.8%–33.4%，首字时延第95百分位由 5.66 秒降至 3.56–4.08 秒。该对照使用同主机不同卡对且原生主线仅一轮，128 输入/1 输出因共享前缀仅 121 个令牌而零命中，结果与基线交错。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "Ascend #25406",
+                "url": "https://github.com/vllm-project/vllm-ascend/pull/25406"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注前缀写时复制时如何缩小缓存视图的遍历范围，减少无关缓存组带来的查找与暂存开销。"
+    },
+    {
+      "key": "papers",
+      "title": "十一 论文",
+      "blocks": [
+        {
+          "kind": "paragraph",
+          "parts": [
+            {
+              "text": "本章关注大模型推理系统从单点内核优化走向生产部署、异构调度与集群级评估时，如何让加速效果在真实服务环境中稳定兑现。"
+            }
+          ],
+          "chapterIntro": true
+        },
+        {
+          "kind": "entry",
+          "number": "P1",
+          "title": "用智能体优化器把 GPU 内核优化推进到 vLLM 部署实测",
+          "workId": "paper:2612.15505v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：现有大模型智能体虽能生成有竞争力的 GPU 内核，但通常只在隔离环境中评测内核，很少检验其能否在生产框架集成后保持模型行为并改善系统级指标，导致隔离加速难以转化为部署收益。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：AMMO 在通用智能体框架上构建图工程系统，让智能体自主发现、实现并验证改动，再以生产 vLLM 为对照做端到端测量，并用质量门与拒绝台账筛除无效候选。部分优化由激活标志或结构守卫限定在特定部署配置，不默认进入通用库。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在 2×H100、TP=2、M≤64 的 vLLM v0.20.1 部署上，对应改动使每个输出词元耗时降低 5.4–9.7%、输出吞吐提高 9.2–27.3%，贪心输出逐位一致。四个候选均未合入，且部分优化受激活标志或结构守卫限定；共享专家门内核单独快 5.4 倍，端到端仅降 1.7–5.4%。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15505v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P2",
+          "title": "按请求形态估计服务欠账以降低争用期首字延迟",
+          "workId": "paper:2612.15521v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：前缀缓存能降低大模型服务预填充开销，但分布式路由需在缓存局部性与在途请求干扰间权衡。现有策略用队列长度或剩余令牌压力等标量概括工作节点负载，会掩盖请求形态差异：剩余令牌压力几乎相同时，后台活跃请求由1个增至4个，探测首字延迟从176.3毫秒升至295.8毫秒。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究提出ServiceDebt路由框架，把请求依赖缓存的基础开销与工作节点在途负载造成的服务欠账分开估计，并用总压力、活跃请求数、未完成工作形态和请求年龄共同刻画负载。当决策超出已校准状态范围时，整体决策保护会回退到令牌压力策略，避免外推。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在2个A100-SXM4-80GB工作节点、Qwen3-8B、300请求/16前缀共享会话的闭环服务中，6请求/秒下ServiceDebt较令牌压力将第95百分位首字延迟从445.9降至406.9毫秒、第99百分位从642.1降至586.9毫秒、第95百分位端到端从4514.4降至3880.5毫秒，吞吐基本不变。收益限于争用区间：2请求/秒时两策略几乎相同，8请求/秒时回退使第95百分位首字延迟为530.9毫秒对522.5毫秒。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15521v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P3",
+          "title": "自动化细粒度拆分推理以调度GPU与FPGA",
+          "workId": "paper:2612.15731v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：长上下文智能体负载中的稀疏注意力、检索增强生成和循环模型，使同一模块内出现计算异构：规则张量运算与不规则、数据相关的选择运算混在一起。此前细粒度拆分推理依赖手工部署，需大量设备专用代码，难以接入服务框架，且只适用于特定异构系统。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：HeteroLLM 以四阶段流水线抽象配合 Python 部署接口，由建模与剖析引导的探索器自动确定各阶段和数据的设备映射，运行时按设备和输入动态调度：规则张量运算留在 GPU，不规则、访存受限的评分与 top-k 选择交给 FPGA。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在 PCIe 连接的 AMD MI210 GPU 与 Alveo U55C FPGA 系统上，HeteroLLM 相对以 GPU 为中心的基线最高取得 1.66 倍端到端加速，能耗降至基线的 1/1.17 至 1/2.70。该拆分仅在序列长度低于阈值时有效：DSA 超过 512K 词元、LServe 超过 1M 词元时索引结构与通信开销占主导，系统切回以 GPU 为中心的执行，因此不会低于该基线。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15731v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P4",
+          "title": "用集群级仿真评估异构加速器服务",
+          "workId": "paper:2612.15798v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：近三年学界提出逾150种推理加速器设计，48家厂商发布约500款产品，但少有研究考察它们在大型互联服务系统中的表现，单硬件类型集群的性能上限因此难以提前判断。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究提出可组合的集群级大模型服务仿真框架QuettaSim，从少量内核级测量外推多轮负载的端到端延迟、吞吐、功耗与成本，并覆盖并行策略、分层KV缓存、预填充与解码分离及推测解码等配置。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，该框架经5家厂商16种设备、逾1万次性能剖析、生产级96卡集群测量及六类任务多模态真实人机轨迹验证，并据公开规格模拟100多种加速器，识别出单一硬件集群的“同质化墙”，异构部署可将不同设备分配给其最擅长的服务阶段以突破该上限。上述集群级结论来自仿真外推，并非真实服务系统实测。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15798v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P5",
+          "title": "跨层共享潜在向量以压缩键值缓存",
+          "workId": "paper:2612.15818v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：长上下文推理为每一层保留历史键和值，即 KV 缓存，内存随层数和文本长度增长。逐层压缩仍保留大量重复状态；跨层共享能进一步省空间，但必须避免把重建开销和任务精度损失藏在压缩倍率背后。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：PiedPiperKV 每 16 个连续层一组，键和值各有独立编码器、潜在向量和解码器。每个词元的键、值分别保存跨层共享潜在向量；生成时逐层重建键并施加 RoPE 位置编码，用完丢弃。值先在潜在空间按注意力权重聚合，再解码结果，不重建整段历史。方法需要训练与恢复适配，并保留开头 4 个及最近 64 个精确词元。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：LongBench 11 任务的主模型为 Llama-3.1-8B、Mistral-7B、Qwen2.5-7B：约 27× 压缩的三模型平均相对得分保留率 97.7%；更高档约 47×、Mistral 实为 48×，均值 96.9%，不是原始正确率。BellowsKV 的 20× 对照为引用其已发表数值。1.6–2.3× 减速仅指 PiedPiperKV-32 的生成每词元时间；524K 最长点原缓存用双 GPU、本法用单 GPU，实验 GPU 型号原文未披露。BrowseComp-Plus 三个 7–8B 模型在约 30/57× 时正确率下降约 3–7 个百分点，约 101× 时下降约 9–14 个百分点，不能概括成所有模型无损。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15818v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P6",
+          "title": "联合调整加速芯片与互联链路以提升跨厂商集群服务性价比",
+          "workId": "paper:2612.15982v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：现有跨厂商集群很少按所服务的模型和负载配置，即使模型部署已优化，服务性价比仍受芯片与互联链路限制。单独增加芯片或升级链路时，收益随模型和负载变化，两条投资路径还会相互影响。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Refit 以目标模型、负载、现有集群和投资预算为输入，用统一成本模型为芯片与链路两条投资路径计价，再通过模拟器估算候选集群的吞吐。调度分两层：上层搜索集群重配置，下层为每个候选集群寻找最优模型部署，交替迭代至性价比收敛。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在两个跨厂商集群、70B 与 122B 两个模型和三种负载共 12 个设置上，Refit 的服务性价比相对仅在现有集群上优化部署的 Opt-Deploy 全部提升 25%–70%，平均 45%。但提高预算不必然提升性价比：122B 在 WritingPrompts 上预算 60 万美元时已用满 16 块 MI300X，再加两块 H200 吞吐仅升 7% 而成本升 15%。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15982v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P7",
+          "title": "按依赖复用资源以加速大模型服务引擎重启",
+          "workId": "paper:2612.16000v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：递归自我改进等工作流使大模型服务引擎重启日益频繁，初始化成为反复出现的性能瓶颈。现有方案或只加速初始化，或把复用限定在特定配置与资源上；根源是资源生命周期绑定引擎进程，而重配置往往只影响其中一部分资源。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：SwiftReboot将资源接口虚拟化，把资源所有权外置到引擎进程之外，并按属性级依赖分别复用、修复或重建。它用状态面、活运行时和休眠重建缓存三层驻留保留数据、活执行对象与编译调优结果，另设预初始化备用进程承接主机侧开销。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 SGLang、单机 8×H100/TP8，以 DeepSeek-V4-Flash 和 Qwen3-235B-A22B 进行七项配置测试：发生配置改变的测试中总体领先，容量增长相对最佳基线重启快 7.1×（Qwen）/8.3×（DeepSeek）；权重修改仅 1.4×/2.2×。配置不变时 Dynamo 反而快约 3 秒，布局变更时各方案接近冷启动。Dynamo 未用 CRIU 快照路径；结论是特定重启场景收益，不是在线请求普遍加速。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16000v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P8",
+          "title": "为专家权重建立嵌套精度表示以减少固态盘读取",
+          "workId": "paper:2612.16084v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：当混合专家模型的专家权重超过CPU与GPU内存总容量时，统一降低精度会损害模型质量，而按需从固态盘加载整个专家又会在预填充和并发解码时卡住推理，因为单次前向可能激活超过内存容量的专家。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：APRO-MoE 为专家保留常驻的低精度基础权重，遇到需要高精度的冷专家时只从 SSD 读取细化包、重建高精度权重；配合跨请求访问历史和异步加载。吞吐实验使用 Q4 基础/Q8 精化，并在 CPU 内存、GPU 显存与 SSD 之间安排驻留，避免每次搬完整专家。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者用单 RTX 6000D（原文 84 GB）、64 核 EPYC 9555、256 GB DDR5、Samsung 9100 PRO 测 Qwen3.5-122B/397B。单流 prefill 相对各输入格最快基线约 10.0–20.9×（主要 Strata，1024 输入格分别为 FlashMoE-LRU/LFU），decode 对 llama.cpp 约 2.1–2.6×。16 并发、512 输入/512 输出的 aggregate 含 prefill：122B 为 56.613 词元/秒、对 Colibri 19.75×；397B 为 27.127、对 llama.cpp 9.86×，各组 host 预算分别 76/约 252 GiB，GPU 32/约 84 GiB。质量是另一次仅 122B 的 Q2/Q4 实验：θ=0.015 对 uniform Q4，MMLU/HellaSwag 低 0.29/0.14 个百分点；不是两模型 Q4/Q8 吞吐配置的同场无损证明。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16084v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P9",
+          "title": "将热点专家分支分流至CPU以缓解专家并行解码的慢卡瓶颈",
+          "workId": "paper:2612.16088v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：专家并行下的混合专家模型解码会因路由倾斜而出现慢卡：少数热点专家集中压在承载它们的GPU上，拖慢每个解码步。现有专家并行负载均衡通过复制热点专家来缓解，但复制会增加活跃专家组和权重读取，并占用紧张的显存。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：在专家并行分发前，把选中的词元—专家分支改派到节点本地CPU，与剩余GPU负载并行执行并绕过两次全对全通信；用容量受限的快速路径调度配合较慢的GPU侧专家并行负载均衡，以共享内存异步交接保留单一可重放的GPU执行图，并重叠预热CPU缓存以隐藏专家权重加载。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在1K输入输出、8至32块GPU上，Alcor使每GPU解码吞吐相对关闭CPU分流提高4.2%至13.7%。16块GPU下中位每输出词元时间仅变化-1.1%至+0.6%，8块GPU下平均每输出词元时间由30.52–30.91毫秒降至28.94–29.28毫秒，吞吐收益并非在所有规模都体现为尾延迟改善。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16088v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P10",
+          "title": "跨实例共享 KV 缓存块以降低首字等待",
+          "workId": "paper:2612.16206v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：智能体负载反复发送长前缀、短输出，复用 KV 缓存是降低首字等待的关键。但缓存分散在多个数据并行实例的显存和共享主机内存池中，各层保留重复副本、实例间互不可见，淘汰策略对前缀复用的刻画也很粗，导致总容量利用率低。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究把每个 KV 块当作全局共享的逻辑对象，所有实例都能访问，回收时先清除重复副本；配合按需降级和加载后丢弃，把主机层从镜像变为显存溢出的延伸。淘汰侧先丢弃上下文改写后失效的尾部，按交错请求中的重访间隔而非单纯经过时间排序，并在三种返回时间模型间在线切换。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者以 4×Ascend 910B（每卡 64 GB HBM）、四个 DP 实例、Qwen3-30B-A3B-Instruct-2507、vLLM + 120 GB Mooncake 主机层测试。Codex 负载的平均首字等待相对 Base 从 24.73→15.31 秒（−38.1%）；SWE-agent 基线已接近复用上限，同配置反增 0.041 秒（9.7%）。APP 实际只部署于共享主机池，完整跨实例方案受隔离引擎进程限制；仿真命中率增益不等于服务实测。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16206v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P11",
+          "title": "拆分智能体探索与GPU执行以扩展服务引擎调优",
+          "workId": "paper:2612.16214v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：现有递归自我改进框架难以扩展服务引擎调优：串行循环逐轮推进，静态绑定的并行智能体在模型决策空档期让GPU闲置，无状态加速器池在异构服务配置间频繁重启引擎，单次部署调优拖成多日周期且GPU利用率严重不足。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：把智能体探索与GPU执行拆开，让并发智能体和GPU容量各自扩展：主干宏观规划与快照固定的局部优化解耦，并发智能体沿不同方向探索；排队候选按收益排序、随负载自适应做前缀链推测验证；GPU组按裸GPU或常驻引擎的有状态实体管理，用亲和批处理复用预热引擎。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在 64×H20、最多 128 智能体、BF16 Qwen3.8-27B、64 并发、1536 输入/192 输出下，以 SGLang v0.5.17 为基线。一小时优化主干达 287.5 词元/秒/GPU，对原生 211.5 高 35.9%；GPU 池占用最高 86%、验证评估吞吐最高扩展 55×。达到 285 词元/秒/GPU 目标的调优耗时由静态绑定方案 35.2 分钟降至 22.3 分钟（1.58×），不是在线请求快 1.58×。验证限单用户受控集群，采用租约级隔离，未验证不可信多租户。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16214v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P12",
+          "title": "将KV缓存优化编译为推理引擎插件",
+          "workId": "paper:2612.16243v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：KV缓存优化在研究中能提升吞吐、降低时延，却很少进入vLLM、SGLang等生产推理引擎。研究者需按引擎内部重写方法，学习成本高；每项优化又向引擎注入额外逻辑，设计不慎会带来维护负担和性能下降。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：KVCC把多样的KV缓存优化拆成一组基础操作，为每个推理引擎各实现一次插件，不改引擎源码；再通过领域语言、编译器和运行时，把类PyTorch代码编译成在未修改引擎中运行的程序。作者在vLLM和SGLang上实现并评估。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告，在vLLM和SGLang上以14种方法、多种负载和模型架构评估，与手写集成相比，KVCC输出吞吐持平或更高，代码行数少22至631倍。对无手写集成的优化，输出吞吐最高提升3.3倍；该读数不适用于已有手写集成的方法。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16243v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P13",
+          "title": "保留全部缓存位置以降低长上下文注意力重建误差",
+          "workId": "paper:2612.16389v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：用户提问前压缩文档键值缓存时，仍需保留相关性未知的段落。在Gemma-4的固定位宽对照中，旋转键值会抬高分离投影稠密模型的注意力误差，却降低共享投影稀疏专家模型的误差，原有两位固定量化难以兼顾。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Trans-KV采用流式量化，保留全部全局缓存位置：按块内键值共线性挑选候选表示，再用已观测前缀查询在键通道和值位置上分配比特，无需外部校准。旧块滑出近期窗口后才量化，448字节档另设对BF16的非劣边界。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者报告固定 84 字节/词元/头的预算下，平均归一化均方误差（NMSE）相对同预算 KIVI-2 降低 2.84×（稠密）/5.33×（稀疏），即误差降至基线的 1/2.84、1/5.33（约下降 64.8%/81.2%），20/20 比较均拒绝原假设。单 GPU、批量 1 的未融合参考实现，在 128K 下每输出词元时间中位数仍高于 BF16；证据支持压缩与重建质量，不支持已获得服务加速。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16389v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P14",
+          "title": "以服务质量感知的贪心交替优化加速多客户端缓存协作推理",
+          "workId": "paper:2612.16402v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在无线边缘网络中，基站为多个客户端复用键值缓存以提升推理准确率，但各客户端的通信与计算代价、准确率收益并不相同。若只按效率调度，部分客户端可能长期得不到基站协助，难以兼顾准确率、服务公平、时延与能耗。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究提出服务质量感知的贪心交替优化算法：先按准确率收益与服务年龄加权收益扣除估计时延、能耗代价后的得分排序，逐个暂纳客户端，仅当重新优化资源后联合效用提升才保留；对已选集合交替更新计算速率、发射功率与带宽。该算法不保证全局最优。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在基站使用Qwen2.5-1.5B的仿真中，客户端数为10时，该算法与穷举枚举的联合效用完全相同，运行时间约0.133秒，为枚举的约1/113。上述结果来自OpenBookQA上20次独立仿真平均，并非真实服务实测。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16402v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P15",
+          "title": "融合矩阵乘、通信与归一化以缩短张量并行推理时延",
+          "workId": "paper:2612.16414v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：张量并行推理中，通信开销最高可占两成，即便使用高速互联也难以避免。现有分解或融合方案只把单次通信与相邻矩阵乘重叠，矩阵乘较短或中间夹有 topk 等算子时通信仍暴露；归一化也留在关键路径上。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：FuseFlow 将矩阵乘、归约散射、归一化与全收集联合进一个融合核，用生产者—消费者流水线按卡交错排布数据，并以分块级通信匹配矩阵乘与归一化的粒度差异。它只对性能关键分块调参，并用核时长模拟器在候选配置中选优；矩阵乘在前的融合核与在后的融合核分别实现。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在八块 Hopper GPU、NVSwitch 900 GB/s 的测试台上报告，矩阵乘在前的融合核相对非重叠基线在 Qwen3-32B、Llama-3.3-70B、Qwen3-30B-A3B 上分别最高加速 1.80 倍、1.63 倍、1.67 倍，矩阵乘在后的融合核为 1.28 倍、1.24 倍、1.29 倍。端到端在 SGLang 中延迟加速 1.04 至 1.28 倍，但有一个设置未超过最优重叠方法。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16414v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P16",
+          "title": "按联合时延目标达成动态分配带宽以加速权重传输扩容",
+          "workId": "paper:2612.16457v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在共享GPU集群上，推理流量与权重传输共用计算网络。既有系统让推理流量严格优先，权重传输只能使用剩余带宽，导致新副本上线延迟，突发流量期间排队加剧，首次令牌时延目标难以达成。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Unison根据实时系统状态预测各候选带宽份额对在役服务和新副本就绪时间的影响，在线选择使联合时延目标达成率净增最大的份额，并通过限制在途RDMA字节数在毫秒级回收带宽。预测收益非正时保留当前份额。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在ModelExpress上以四条真实突发流量回放评估：PD分离、名义时延目标、Qwen3-1.7B下联合时延目标达成率93.49%，较严格推理优先高34.64个百分点，首次令牌时延第95百分位由6.73秒降至4.40秒。Llama3.2-3B场景以每个输出词元耗时达成率降至98.55%换取联合达成率93.70%；共享链路带宽升至10 Gbps时相对最优基线优势收窄至0.5个百分点。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16457v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P17",
+          "title": "用严格配对验收把内核优化落实到 vLLM 服务",
+          "workId": "paper:2612.16914v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在线分布式 AI 系统端到端优化时，共享基础设施会漂移，单次基准噪声大，更快的补丁还可能悄悄破坏数值或服务契约。现有做法难以在合并前拦住计时假阳性和看似跑分获胜却无效的补丁。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：并行编码智能体在隔离工作树中异步协作，靠文件级认领租约、子系统地图、有界微探针和性能剖析引导搜索；冻结的四道验收关卡依次做静态检查、同节点交错 AB/BA 基准与小样本序贯门控、仅凭证据的评审和整步回滚，失败结论只作只读上下文。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：StackEvolve 同版 §7.1 已报告 vLLM 的 MoE/GEMV 核优化与服务实测：跨快照输出吞吐 1772.6→2152.4 词元/秒（约 1.214×），配对结果约 1.194×；匹配 8×TP1、关闭前缀缓存的五个标准负载，几何平均增益 1.041×。这些服务数字各有对照，不能混成一项统一加速。另一个 verl 编码智能体强化学习栈的整步 2.32× 只作旁证，不是 vLLM 请求加速；结论受冻结的数值、编译和服务契约约束，均为作者自报。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16914v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P18",
+          "title": "融合专家核与单次全归约加速MoE推理",
+          "workId": "paper:2612.16993v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：在替代推理框架中为Qwen3-30B-A3B加入混合专家推理时，逐专家循环和全交换调度拖慢了单节点八卡吞吐；数据并行度为1时输入本已复制，却仍走全交换分发，多出不必要的通信。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：本研究用融合Triton分组矩阵乘法替换逐专家前馈循环，并在dp=1时以单次全归约替代三次all-to-all分发；该替换由组合定理证明与参考语义等价，dp>1仍沿用混合分发路径。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：在8×A100-SXM4-80GB单节点、Qwen3-30B-A3B（专家并行度=张量并行度×数据并行度=8）上，数据并行度为1时改用单次全归约调度加融合Triton核，达到1625 词元/秒，为全交换循环基线1139 词元/秒的1.43倍，GSM8K严格匹配准确率0.898对0.902；但四种匹配布局下生产版vLLM手调核仍快1.46–2.60倍，如(1,8)布局9797对3762 词元/秒。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16993v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P19",
+          "title": "用微秒级带宽门控保护在线推理并增加后台吞吐",
+          "workId": "paper:2612.16178v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：多个任务共用显卡时，即使分开算力和容量，也会争抢显存带宽。在线生成怕尾延迟，后台任务只能保守运行；现有按步骤调算力的策略跟不上同一内核内部的微秒级带宽变化。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Edro 用常驻 GPU 传感器反复探测内存排队，超过阈值就关闭注入后台内核的软件访存门，暂停其访存。主机再按每个服务步骤调整阈值和算力分区，在主任务满足时延目标的前提下尽量多跑后台工作。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者以 H100 80 GB SXM 为主、A100 80 GB PCIe 补测，覆盖预填/解码共置、后台 LoRA 微调和多模型推理。相对 Harli，后台微调吞吐最高 4.3× 且主任务达到 99% 时延达标率；不是在线请求快 4.3×。传感器占 2 个 SM；5% 紧时延预算下存在仅 0.62× 的负例。每场景离线测量需 2.5–4 GPU 小时，只插桩开源 PTX 内核，不覆盖 cuBLAS 等闭源库。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16178v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P20",
+          "title": "按下轮加载速度需求分层存放 KV 缓存",
+          "workId": "paper:2612.16196v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：智能体调用工具后会再次读取长前缀。若只按“多久后再用”决定缓存放在哪一层，显卡仍可能等着慢存储搬回缓存；同样的命中率不代表同样的首字等待。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：BraidKV 从工具类型和历史后续文本长度估计下一轮可用于加载的时间，把 KV 块分放显存、主存和 SSD；空间紧张时先淘汰预计造成停顿最少的块。再把换出、换入与预填计算排成流水，减少跨层长期副本。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在单机 8×H20（96 GB）、1P1D、分块预填 8192 词元上，测试 SWE/TraceLab 和三种 Qwen MoE 模型。相对 vLLM，平均首字等待缩短 1.1–5.9×，即基线等待/本法等待，而非本法变慢；SWE、Qwen3-30B、300 RPM 的暴露加载时间占比 26.9%→3.4%。这是缓存加载与首字时延收益，未证明所有吞吐提升；预测依赖工具调用历史，分布漂移和其他生产调度组合尚未验证。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16196v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P21",
+          "title": "把专家两次投影都按输出列切分以减少解码等待",
+          "workId": "paper:2612.16928v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：多卡专家模型既要算矩阵乘，也要在卡间交换数据。传统张量并行把下投影的收缩维切短，可能降低矩阵乘效率；专家并行又受路由负载和通信暴露影响。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：DualCol TP 把上投影、下投影都沿输出列维切分，让两次矩阵乘保留完整收缩维。各卡持有每个专家等量的列块，使负载天然均衡，并把通信安排在能与计算重叠的位置。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者在单 NVLink 域 8 卡 Blackwell、HY4、NVFP4 权重/激活下接入 vLLM 1P1D；约 110K 真实提示、4 词元 MTP 草稿，仅切换专家布局。相对 EP，匹配批量的解码步延迟平均低 8.1%、最高低 10.1%；峰值每卡生成吞吐 3876→4262 词元/秒（1.10×）。这与层级最高 1.4×/2.0× 不同。换成 MXFP8 激活时，约 3000 词元以上 EP 会反超；未验证跨节点与其他模型。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16928v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P22",
+          "title": "让自动生成的注意力内核同时守住精度与多形状性能",
+          "workId": "paper:2612.15895v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：自动写出的 GPU 内核可能只比弱基线快，或只照顾一种输入形状，甚至靠降低精度换速度。脱离真实引擎输入和数值要求的单核跑分，不能证明部署收益。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Auto-KForge 从硬件文档整理可供编码智能体使用的知识，经远程 GPU 工作节点编译、校验并计时；从 vLLM 捕获真实算子输入，按多个形状的设备时间几何平均优化，并把精度与累加要求写入约束以拒绝违规候选。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：冻结筛选证据引用同版 §3.1：gpt-oss-120b 在 AMD MI350X 上采用生成的 HIP PagedAttention 内核，预填吞吐 20000→27000 词元/秒（+35%）。这是单模型、单硬件配置的预填收益，不能推广到全部 decode 或模型；现有离线证据未完整披露该点卡数和负载参数。硬件极限达成率依赖 FLOP/带宽及融合建模假设；测试与端到端门控仍不能替代形式化正确性证明。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.15895v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P23",
+          "title": "让辅助设备异步补偿低比特推理误差",
+          "workId": "paper:2612.16026v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：低比特量化让边缘设备装得下模型，却会损失回答质量。若让主设备自己补误差，或每层等待远端设备，又会把修正计算和通信放回推理的关键路径。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：DEAC 让主设备独立跑量化前向，辅助设备按压缩权重残差计算一阶 MLP 修正，经学习的跨层映射在更晚层注入。离线选择补偿层、辅助设备和允许延迟；注意力侧修正只在同步时间窗口允许时启用。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：LLaMA-2-7B、OmniQuant W2A16 下，WikiText-2/C4 困惑度 8.93/13.58→6.54/9.34，平均零样本准确率 46.81%→55.08%。通信可行性来自 NVIDIA A800 本地计时仿真；主设备显存/能耗也为仿真测量，不是真实异构边缘网络部署。证据支持量化质量恢复，未给实际多设备端到端吞吐/延迟，不能把准确率改善写成推理加速。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16026v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P24",
+          "title": "为脉冲推理按层定制非线性算子以减少预填开销",
+          "workId": "paper:2612.16361v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：把普通大模型转换成脉冲网络时，不同层的输入分布和误差敏感度不同。所有非线性算子共用一种区间划分和时间编码，可能需要更多模拟步数仍难以保持精度。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：CSND 离线按输入分布和下游敏感度分组，分配固定的分支与区间，用有界阶脉冲共现解码提高每步表达能力，并联合校准 Softmax 和归一化内的相关算子。推理前固定分组、路由、区间和参数，避免在线再选结构。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：同版表 4：Qwen3.5-2B、单 NVIDIA L20、BF16 eager、无缓存，三个 16×1024 词元批次各测三次。CSND T=8 对 Global-FS T=16，平均批延迟 59.23→23.81 秒（−59.8%），峰值显存 31.70→21.93 GiB（−30.8%）。这是 prefill 实测，未测解码，也不是相对原 ANN 的同幅度收益。MAC/AC 运算计数给出的能耗仅为理论估算，不代表设备实耗电。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16361v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P25",
+          "title": "让多个策略版本共享权重读取以加快推理采样",
+          "workId": "paper:2612.16393v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：异步强化学习中的推理采样会同时服务多个策略版本。每版各存一套完整权重，既占显存又重复读取；等旧版长请求结束再换版，则让新任务排队。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：CoRoll 保存最老活跃版本的完整权重，并用相邻版本的稀疏 BF16 增量精确重建。预填时原地打补丁，解码时将共享内存中的增量重建融合进矩阵乘以复用权重读取；版本感知调度、KV 迁移和后台稀疏同步帮助合并拖尾任务，同时保持每条轨迹策略一致。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者用 Qwen3-VL 2B/4B/8B、CodeContests/DAPO-Math-17k、8–64 张 RTX A6000（H800 另作核测试）、vLLM 0.22.0。完整 RL 吞吐对 Laminar 为 1.22–2.90×、对 PSRL 为 1.01–2.53×，不能全算作融合核加速。收益依赖相邻 BF16 更新小于 1%；更新密度超过约 24% 时加速消失，低竞争场景仅约 1.01×。尚未覆盖更大模型和非 RL 负载。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.16393v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P26",
+          "title": "让循环模型后半程预填只重放短尾以缩短首字等待",
+          "workId": "paper:2612.17080v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：循环 Transformer 会让输入反复经过共享层，虽然参数少，完整提示仍要跑全部轮次，首字等待长，逐轮 KV 状态也挤占并发容量。目标是在读提示时少做重复工作，生成时保留完整循环深度。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：LoopExit 在前半轮处理完整提示，后半轮只重放末尾 w=512 个词元，读取中点同层共享 KV 并保留局部窗口，末端复用前端缓存；解码仍执行全部轮次。模型需适配训练：dense 144M/370M/770M 从头约用 11.2B/29.6B/61.6B 训练词元，51B/69B 约用 117.4B/83.9B；训练 FLOPs 不因此减少。已有 370M 循环检查点需继续预训练，约 2% 额外词元恢复困惑度、5%–10% 恢复综合表现，并非免训练插件。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：128K、B=1、BF16、w=512 对各自标准循环模型，TTFT：144M 6.33→3.19 秒、370M 17.05→8.64、770M 34.62→17.75（单 GPU）；51B KDA 13.88→7.18、69B MLA 14.42→7.52（4 GPU/TP4），合计 1.92–1.98×。实验 GPU 型号原文未披露。dense 持久 KV 约少 49%，不等于总显存减半；69B MLA 在 4K/B64 解码 4010→3881 词元/秒（0.97×），且其四基准均分 46.23→45.85。128K 计时不代表完成同长度质量验证；质量复核仅 2K/4K，不是所有模型无损。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.17080v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        },
+        {
+          "kind": "entry",
+          "number": "P27",
+          "title": "用固定常驻缓存和按需读盘召回换取更长上下文",
+          "workId": "paper:2612.17084v1",
+          "paragraphs": [
+            [
+              {
+                "text": "问题：完整 KV 缓存随文本增长，桌面显卡很快装不下长历史。只留最近窗口又会忘记早期细节；固定容量方法必须交代丢弃了什么、如何找回，以及总存储和速度代价。"
+              }
+            ],
+            [
+              {
+                "text": "优化方法：Semantic Gravity Fields 在 llama.cpp 运行时内替换 KV：合并位置编码前的键和值，配合锚点、近期窗口和召回池；磁盘保存文本及位置，在缓存层按需检索，再用共享模型权重的第二个 context 重编码恢复 KV。这是运行时 KV 替换加缓存层磁盘召回，不是外接向量库 RAG，也不是没有检索；模型权重不变，无需重训。"
+              }
+            ],
+            [
+              {
+                "text": "效果与边界：作者以 Gemma 4 E2B、Q8_0、RTX 5070 Ti 16 GB、Ryzen 7 5800X3D/64 GB 测试。RULER 128K 得分 87.1 对 full KV 72.5；4M 为 82.4，无该长度 full-KV 实测。约 19 MB 仅常驻缓存状态，不含权重、最高 157 MB 召回工作区和约 967 MB 计算缓冲；4M 含缓存 RAM 最大约 24.9 MB、磁盘最大 52.4 MB，总存储不恒定。full KV 在可运行长度明显更快：128K prefill 5284 对 796 词元/秒、decode 约 131 对 51–53；4M 单样本约 3900–5700 秒。实现未开放，召回各组件延迟未单独完整披露，结果待独立验证。"
+              }
+            ],
+            [
+              {
+                "text": "来源："
+              },
+              {
+                "text": "论文原文",
+                "url": "https://arxiv.org/abs/2612.17084v1"
+              }
+            ]
+          ],
+          "needsReview": false,
+          "provisionalLocation": false,
+          "titlePending": false,
+          "brief": false
+        }
+      ],
+      "intro": "本章关注大模型推理系统从单点内核优化走向生产部署、异构调度与集群级评估时，如何让加速效果在真实服务环境中稳定兑现。"
+    }
+  ],
+  "counts": {
+    "upstream": 19,
+    "ascend": 14,
+    "papers": 27
+  },
+  "warnings": [],
+  "pipelineStatus": "completed_program_checks",
+  "publicationStatus": "reviewed"
+}

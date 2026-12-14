@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { AclGraphProblem } from "./aclgraph-analysis";
 import "./slo-execution.css";
+import SloRequestReplay from "./SloRequestReplay";
 
 const issue = "https://github.com/intellistream/auto-research-report-website/issues/";
 const questions = [
@@ -15,59 +15,11 @@ const questions = [
   ["host-dispatch", "设备核很快，核与核之间却有空档", "区分轮内下发、轮间调度与输入准备。"],
 ] as const;
 
-function RequestTimeline() {
-  const [mixed, setMixed] = useState(false);
-  const extra = mixed ? 30 : 0;
-  const times = [80, 100, 120 + extra, 140 + extra];
-  const intervals = times.slice(1).map((t, i) => t - times[i]);
-  const last = times[times.length - 1];
-  // All rows share a 170 ms axis. Segment widths are elapsed time, including idle time.
-  const segments = [
-    { duration: 20, kind: "wait", label: "到达并排队" },
-    { duration: 60, kind: "prefill", label: "A 的 Prefill" },
-    { duration: 20, kind: "decode", label: "Decode 1" },
-    { duration: 20 + extra, kind: mixed ? "mixed" : "decode", label: mixed ? "Decode 2 与 B 的 Prefill 同批" : "Decode 2" },
-    { duration: 20, kind: "decode", label: "Decode 3" },
-  ];
-  const metrics = [
-    ["首 token · TTFT", times[0], 90],
-    ["最慢间隔 · 最大 ITL", Math.max(...intervals), 40],
-    ["整答完成 · 末 token", last, 160],
-  ] as const;
-  return <figure className="slo-timeline">
-    <figcaption>同一条请求的用户与设备时间线</figcaption>
-    <p>用户 A 提交一段报修记录，请模型提取工单编号。假设编号分四个 token 流式返回。开头 20 ms 用于到达和排队，设备再用 60 ms 处理输入并生成首 token。以下时间和时限均为教学设定。</p>
-    <div className="slo-switch" role="group" aria-label="选择批内工作">
-      <button type="button" aria-pressed={!mixed} onClick={() => setMixed(false)}>只有 A 的 Decode</button>
-      <button type="button" aria-pressed={mixed} onClick={() => setMixed(true)}>中途加入 B 的 Prefill</button>
-    </div>
-    <div className="slo-plot">
-      <strong>用户收到 token</strong>
-      <div className="slo-axis" aria-label={`第 1 到第 4 个 token 分别在 ${times.join("、")} 毫秒到达`}>
-        {times.map((t,i) => <span className="slo-tick" key={i} style={{ left: `${100*t/170}%` }}>{i+1}</span>)}
-      </div>
-      <strong>设备处理 A</strong>
-      <div className="slo-track" aria-label="各段耗时">
-        {segments.map(({duration,kind,label}) => <span key={label} className={`slo-bar slo-${kind}`}
-          style={{ width: `${100*duration/170}%` }} title={`${label} · ${duration} ms`}/>)}
-      </div>
-      <div className="slo-scale"><span>发送 · 0 ms</span><span>170 ms</span></div>
-    </div>
-    <div className="slo-legend"><span>到达与排队</span><span>Prefill</span><span>Decode</span>{mixed && <span>混合批次</span>}</div>
-    <div aria-live="polite" aria-atomic="true">
-      <p>{mixed ? "B 加入第 2 个 Decode 步，同批工作比原来多花 30 ms。A 的第 3、4 个 token 都晚到 30 ms。" : "A 每轮读取已有 KV，算出下一个 token 并返回。三个 Decode 步各耗时 20 ms。"}</p>
-      <p>四次到达为 <b>{times.join("、")} ms</b>。相邻到达间隔（ITL）为 {intervals.join("、")} ms。平均每个后续 token 的耗时（TPOT）为 ({last} − 80) ÷ 3 = <b>{(last-80)/3} ms</b>。</p>
-      <dl className="slo-metrics">{metrics.map(([label,value,limit]) => <div key={label}><dt>{label}</dt>
-        <dd><b>{value} ms</b><span>{value <= limit ? "达标" : "超时"} · 上限 {limit} ms</span></dd></div>)}</dl>
-    </div>
-  </figure>;
-}
-
 export default function SloExecutionGuide({ problems }: { problems: readonly AclGraphProblem[] }) {
   return <article className="slo-guide">
     <section><h2>读完输入，再逐个输出</h2>
       <p>模型先做 Prefill，一起处理尚未缓存的输入，并保存后续注意力要读的键和值（KV）。首 token 出现后，普通自回归 Decode 每步用上一步的结果生成下一个 token。一个 token 是文本片段，可能只占一个词的一部分。</p>
-      <RequestTimeline />
+      <SloRequestReplay />
     </section>
     <section><h2>同一个停顿，三种时限</h2>
       <p>聊天用户能分别感到开头的等待和回答中途的停顿。TTFT 从客户端发出请求算到收到首 token，包含排队与传输。单次 ITL 衡量两次相邻 token 到达的间隔。请求的 TPOT 把首 token 之后的总时长除以剩余 token 数；只输出一个 token 时没有这项平均值。</p>

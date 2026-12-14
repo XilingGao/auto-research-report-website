@@ -1,7 +1,12 @@
 import type { AgentUsageSummary } from "./workbench-agent-contracts";
 
 export function formatNusd(value: number): string { return `$${(value / 1_000_000_000).toFixed(2)}`; }
-export default function WorkbenchAgentUsage({ usage, error, onRefresh }: { usage: AgentUsageSummary | null; error?: string; onRefresh?: () => void }) {
+export default function WorkbenchAgentUsage({ usage, error, onRefresh, confirmation }: { usage: AgentUsageSummary | null; confirmation?: { remaining?: number; activeFull: boolean }; error?: string; onRefresh?: () => void }) {
+  if (confirmation) {
+    const { remaining, activeFull } = confirmation;
+    if (remaining === 0 || activeFull) return <p role="status">当前请求次数较多，请稍后再试。</p>;
+    return remaining === undefined ? null : <p>今日研究额度剩余 {remaining} 次</p>;
+  }
   return <section className="wb-agent-usage" aria-label="研究和 Agent 用量">
     {error && <p role="alert">{error}</p>}
     <div className="wb-agent-usage-track"><div className="wb-agent-usage-heading"><strong>Track 1 Deep Research</strong>

@@ -5,7 +5,7 @@ import { caseLink, findExperiments, guideLink, readGuideSelection } from "./kv-e
 import { platformCases } from "./kv-quantization-comparisons";
 import KvQuantizationExample from "./KvQuantizationExample";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createPath, MemoryRouter, Route, Router, Routes } from "react-router-dom";
+import { createPath, MemoryRouter, NavigationType, Route, Router, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import index from "../../public/word-reports/topics.json";
 import TopicPages, { type TopicIndex } from "./TopicPages";
@@ -254,6 +254,103 @@ describe("KV cache quantization topic", () => {
     fireEvent.change(load, { target: { value: "逐档加并发" } });
     expect(cases()[0].textContent).toContain("12 组中有 10 组");
     expect(cases()[0].textContent).toContain("第 99 百分位");
+  });
+});
+
+describe("KV guide pending selections", () => {
+  const pathname = "/topics/kv-quantization";
+  function pausedGuide(search = "?utm_source=guide") {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+    const replace = vi.fn();
+    const navigator = { replace, push: vi.fn(), go: vi.fn(), createHref: createPath };
+    const initial = { pathname, search, hash: "", key: "initial" };
+    const route = (location = initial, action = NavigationType.Pop) => <Router location={location}
+      navigationType={action} navigator={navigator}>
+      <Routes><Route path="/topics/:topicId" element={<TopicPages index={index as unknown as TopicIndex} />} /></Routes>
+    </Router>;
+    const view = render(route());
+    return { ...view, initial, replace, route,
+      latest: () => new URLSearchParams(replace.mock.calls.at(-1)![0].search),
+      arrive: (location: typeof initial, action = NavigationType.Replace) => view.rerender(route(location, action)),
+    };
+  }
+
+  it("keeps bits, platform and workload in the URL and UI before Router confirms any replacement", () => {
+    const { latest } = pausedGuide();
+    fireEvent.click(screen.getByRole("button", { name: "2 位" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "硬件平台" }), { target: { value: "NVIDIA B200" } });
+    expect(latest().get("bits")).toBe("2");
+    expect(latest().get("platform")).toBe("NVIDIA B200");
+    expect(screen.getByRole("button", { name: "2 位" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("table", { name: "2 位方法与 FP16 的容量和困惑度对照" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "负载类型" }), { target: { value: "长度扫描" } });
+    expect(Object.fromEntries(latest())).toEqual({ utm_source: "guide", bits: "2", platform: "NVIDIA B200", load: "长度扫描" });
+  });
+
+  it("accumulates mode changes and multiple opened cases, including closing one pending case", () => {
+    const { container, latest } = pausedGuide();
+    const [first, second] = platformCases;
+    const summary = (id: string) => container.querySelector<HTMLElement>("#kv-" + id + " summary")!;
+    fireEvent.click(screen.getByRole("button", { name: "只量化 K" }));
+    fireEvent.click(summary(first.id));
+    fireEvent.click(summary(second.id));
+    expect(latest().get("mode")).toBe("k");
+    expect(latest().getAll("case")).toEqual([first.id, second.id]);
+    expect(container.querySelectorAll(".kv-case[open]")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "同时量化" }));
+    fireEvent.click(summary(first.id));
+    expect(latest().get("mode")).toBe("both");
+    expect(latest().getAll("case")).toEqual([second.id]);
+    expect(screen.getByRole("button", { name: "同时量化" }).getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelectorAll(".kv-case[open]")).toHaveLength(1);
+  });
+
+  it("keeps newer edits when an earlier replacement arrives first", () => {
+    const { replace, latest, arrive } = pausedGuide();
+    fireEvent.click(screen.getByRole("button", { name: "2 位" }));
+    const first = replace.mock.calls.at(-1)![0];
+    fireEvent.change(screen.getByRole("combobox", { name: "硬件平台" }), { target: { value: "NVIDIA B200" } });
+    arrive({ ...first, key: "first-replacement" });
+    expect((screen.getByRole("combobox", { name: "硬件平台" }) as HTMLSelectElement).value).toBe("NVIDIA B200");
+    fireEvent.click(screen.getByRole("button", { name: "只量化 V" }));
+    expect(latest().get("bits")).toBe("2");
+    expect(latest().get("platform")).toBe("NVIDIA B200");
+    expect(latest().get("mode")).toBe("v");
+    arrive({ ...replace.mock.calls.at(-1)![0], key: "latest-replacement" });
+    expect(screen.getByRole("button", { name: "2 位" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "只量化 V" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it.each([NavigationType.Push, NavigationType.Replace, NavigationType.Pop])("restores external %s navigation and bases the next edit on that URL", action => {
+    const { container, initial, latest, arrive } = pausedGuide();
+    fireEvent.click(screen.getByRole("button", { name: "2 位" }));
+    fireEvent.click(screen.getByRole("button", { name: "同时量化" }));
+    fireEvent.click(container.querySelector<HTMLElement>(".kv-case summary")!);
+    // Also exercise a URL change whose location key is unchanged.
+    arrive({ ...initial, search: "?bits=4&mode=v&platform=NVIDIA+B200", hash: "#kv-quality" }, action);
+    expect(screen.getByRole("button", { name: "4 位" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "只量化 V" }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByRole("combobox", { name: "硬件平台" }) as HTMLSelectElement).value).toBe("NVIDIA B200");
+    expect(container.querySelectorAll(".kv-case[open]")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "只量化 K" }));
+    expect(Object.fromEntries(latest())).toEqual({ bits: "4", mode: "k", platform: "NVIDIA B200" });
+  });
+
+  it("clears confirmed edits so Back and Forward restore their own URL, not an old pending selection", () => {
+    const { initial, replace, latest, arrive } = pausedGuide();
+    fireEvent.click(screen.getByRole("button", { name: "2 位" }));
+    const confirmed = { ...replace.mock.calls.at(-1)![0], key: "confirmed" };
+    arrive(confirmed);
+    fireEvent.click(screen.getByRole("button", { name: "同时量化" }));
+    arrive(initial, NavigationType.Pop);
+    expect(screen.getByRole("button", { name: "3 位" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "原始精度" }).getAttribute("aria-pressed")).toBe("true");
+    arrive(confirmed, NavigationType.Pop);
+    expect(screen.getByRole("button", { name: "2 位" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "原始精度" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "只量化 V" }));
+    expect(Object.fromEntries(latest())).toEqual({ utm_source: "guide", bits: "2", mode: "v" });
   });
 });
 

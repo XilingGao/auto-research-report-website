@@ -108,3 +108,23 @@ it("retains text scroll while the hidden reader is reauthorized after management
   await waitFor(() => expect(sheet.scrollTop).toBe(300));
   expect(f.original).toHaveBeenCalledTimes(1);
 });
+
+it("passes the original parsed segment to the research composer", async () => {
+  const f = fixture("md"), select = vi.fn();
+  render(<WorkbenchLocalFileReader api={f.api} notesApi={notes} fileId="f1" context={{ sessionId: "s1" }}
+    canWrite onChanged={vi.fn()} onSelectSegment={select} />);
+  fireEvent.click((await screen.findAllByRole("button", { name: "选此段精读" }))[3]);
+  expect(select).toHaveBeenCalledWith(segments[3], file.filename);
+});
+
+it("selects the published PDF paragraph with its real page and location", async () => {
+  const f = fixture("pdf"), select = vi.fn();
+  const paragraph: LocalFileSegment = { ...segments[8], location: { kind: "pdf", page: 2 } };
+  f.location.mockResolvedValue(paragraph);
+  f.content.mockResolvedValue({ fileId: "f1", parseVersion: "v1", coverage: file.coverage, total: 1, segments: [paragraph] });
+  render(<WorkbenchLocalFileReader api={f.api} notesApi={notes} fileId="f1" context={{ sessionId: "s1" }}
+    anchor={paragraph} canWrite onChanged={vi.fn()} onSelectSegment={select} />);
+  fireEvent.click(await screen.findByText("查看解析内容"));
+  fireEvent.click(await screen.findByRole("button", { name: "选此段精读" }));
+  expect(select).toHaveBeenCalledWith(paragraph, file.filename);
+});

@@ -10,6 +10,7 @@ from pathlib import Path
 from time import time
 from uuid import uuid4
 
+from ..interactive_writes import fenced
 from .models import AuthError, CurrentMember
 from .security import fingerprint
 
@@ -827,6 +828,7 @@ class AuthStore:
                 "next_offset": offset + limit if len(rows) > limit else None,
             }
 
+    @fenced(lambda store, actor, user_id, *args, **kwargs: user_id)
     def update_member(self, actor, user_id, changes, *, actor_authz_version=None):
         with self.transaction() as connection:
             self._admin(connection, actor, actor_authz_version)

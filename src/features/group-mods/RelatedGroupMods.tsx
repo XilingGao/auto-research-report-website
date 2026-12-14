@@ -1,7 +1,19 @@
 import { Link } from "react-router-dom";
+import type { relatedResearchMods } from "./research-topics";
 import { useModSearchIndex } from "./search";
 import "./related.css";
-export default function RelatedGroupMods({topicId, hideEmpty = false}:{topicId:string; hideEmpty?: boolean}) {
+
+export default function RelatedGroupMods({ mods }: { mods: ReturnType<typeof relatedResearchMods> }) {
+  return <section className="topic-related-mods" id="topic-related-mods" aria-labelledby="topic-related-mods-title" tabIndex={-1}>
+    <h2 id="topic-related-mods-title">关联 MOD</h2>
+    <ul className="topic-related-mods-list">{mods.map(mod => <li key={mod.id}>
+      <h3><Link to={mod.href}>{mod.name}</Link></h3>
+      <ul>{mod.problems.map(problem => <li key={problem.href}><Link to={problem.href}>{problem.question}</Link></li>)}</ul>
+    </li>)}</ul>
+  </section>;
+}
+
+export function ArchivedRelatedGroupMods({topicId, hideEmpty = false}:{topicId:string; hideEmpty?: boolean}) {
  const index=useModSearchIndex(true);
  if(!index.data&&!index.error)return null;
  const mods=index.data?.modSearchIndex.filter(m=>m.topicIds?.includes(topicId))||[];

@@ -13,7 +13,7 @@ from time import monotonic
 from fastapi import HTTPException
 
 from ..research_contracts import SkillArtifact
-from .workflow_specs import StageSpec, workflow
+from .workflow_specs import StageSpec, request_budget_seconds, workflow
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,14 +107,18 @@ class WorkflowRunner:
         managed = bool(getattr(self.executor, "manages_admission", False))
         try:
             view = await asyncio.to_thread(self.store.get_run, identity, run_id)
-            stages = workflow(view.skillKey, view.workflowVersion, timeouts=self.timeouts)
+            budget = request_budget_seconds()
+            request_deadline = monotonic() + budget - 5
+            stages = workflow(
+                view.skillKey, view.workflowVersion, timeouts=self.timeouts, request_budget=budget
+            )
             for index, spec in enumerate(stages):
                 if spec.stageKey in view.completedStages:
                     continue
                 attempt = None
                 result = None
                 billable = bool(spec.billable and getattr(self.executor, "billable", False))
-                deadline = monotonic() + spec.timeoutSeconds
+                deadline = min(request_deadline, monotonic() + spec.timeoutSeconds)
                 started = await asyncio.to_thread(
                     self.store.start_stage, identity, lease, spec, billable=billable
                 )
@@ -129,6 +133,16 @@ class WorkflowRunner:
                     record_consumption=not managed,
                 )
                 if materials is None:
+                    return
+                if not materials:
+                    await self._stop(
+                        identity,
+                        lease,
+                        spec,
+                        attempt,
+                        state="failed",
+                        error_code="no_readable_material",
+                    )
                     return
                 artifacts = tuple(
                     [

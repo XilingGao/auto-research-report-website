@@ -109,7 +109,9 @@ export async function readerInputs(base = root) {
   }
   for (const path of ["src", "public", "schemas", "topics"]) await visit(path);
   entries.push("index.html", "vite.config.ts", "package-lock.json", "scripts/freeze-public-pages.mjs",
-    "scripts/public-feedback-release.mjs", "data/group-research/inference-stage-mapping.v1.json");
+    "scripts/public-feedback-release.mjs", "data/group-research/inference-stage-mapping.v1.json",
+    "data/group-research/research-atlas.v1.json", "data/group-research/research-audit.v3.json",
+    "data/group-research/research-comparisons.v1.json");
   const digest = createHash("sha256");
   for (const path of entries.sort()) {
     const bytes = await readFile(join(base, path));

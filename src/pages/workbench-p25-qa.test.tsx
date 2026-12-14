@@ -7,6 +7,7 @@ import WorkbenchReportOutline from "./WorkbenchReportOutline";
 import { type AgentSessionDetail, type AgentSSEEvent, type AgentTurn, type RetrievalTraceHit } from "./workbench-agent-contracts";
 import { agentWorkspaceReducer, createInitialAgentWorkspaceState, type AgentWorkspaceState } from "./workbench-agent-state";
 import { parseStructuredReport } from "./workbench-report-model";
+import * as markdown from "../shell/ResearchAssistantMarkdown";
 
 afterEach(cleanup);
 const at = "2026-12-01T08:00:00Z";
@@ -98,11 +99,15 @@ describe("P2.5 retrieval result shapes", () => {
 });
 
 describe("P2.5 interrupted draft", () => {
-  const unavailableReceipts: { name: string; patch: Partial<AgentTurn> }[] = [
+  const revokedSources: { name: string; patch: Partial<AgentTurn> }[] = [
     { name: "source revocation", patch: { referencesUnavailable: true } },
-    ...["unauthenticated", "authz_stale", "forbidden", "not_found", "stream_resume_unavailable"].map(errorCode => ({ name: errorCode, patch: { errorCode } })),
+    ...["unauthenticated", "authz_stale", "forbidden", "not_found"].map(errorCode => ({ name: errorCode, patch: { errorCode } })),
+  ];
+  const replayFailures = [
+    { name: "stream_resume_unavailable", patch: { errorCode: "stream_resume_unavailable" } },
     { name: "unavailable replay prefix", patch: { replayStartSeq: 4 } },
   ];
+  const unavailableReceipts = [...revokedSources, ...replayFailures];
   function sourcedDraft() {
     let state = emit(start(), "tool.called", { callId: "source", tool: "public_daily_search", status: "started" });
     state = emit(state, "tool.result", { callId: "source", status: "completed", sourceArchived: false,
@@ -125,15 +130,40 @@ describe("P2.5 interrupted draft", () => {
       expect(state.activeTurn).toMatchObject({ streamingBody: "", citations: [], replayIncomplete: true });
     },
   );
-  it.each(unavailableReceipts)("blocks stale live and saved draft rendering from an authoritative $name receipt", ({ patch }) => {
+  it.each(unavailableReceipts)("blocks stale live rendering from an authoritative $name receipt", ({ patch }) => {
     const initial = sourcedDraft(), turn = { ...receipt, state: "failed" as const, ...patch };
     // Deliberately retain stale local bytes to exercise the independent render guard.
     const state = { ...initial, sessionDetail: { ...initial.sessionDetail!, turns: [turn] } };
-    const view = render(conversation(state)); expect(screen.queryByText(draft)).toBeNull();
+    render(conversation(state)); expect(screen.queryByText(draft)).toBeNull();
     expect(screen.queryByText("旧引用标题")).toBeNull(); expect(screen.queryByLabelText("检索来源")).toBeNull();
-    view.rerender(conversation({ ...state, sessionDetail: { ...state.sessionDetail, messages: [{ messageId: "a", turnId: "t", sessionId: "s",
-      role: "assistant", body: draft, sourceRefs: ["private-source"], createdAt: at, citations: initial.activeTurn!.citations }] } }));
+  });
+  it.each(revokedSources)("blocks stored drafts and sources after $name", ({ patch }) => {
+    const initial = sourcedDraft();
+    const state = sync(initial, { replayStartSeq: 37, ...patch }, [{ messageId: "a", turnId: "t", sessionId: "s",
+      role: "assistant", body: draft, sourceRedacted: false, sourceRefs: ["private-source"], createdAt: at, citations: initial.activeTurn!.citations }]);
+    render(conversation(state, { onLoadTurnSources: vi.fn() }));
     expect(screen.queryByText(draft)).toBeNull(); expect(screen.queryByText("旧引用标题")).toBeNull();
+    expect(screen.queryByText("查看本次依据")).toBeNull();
+  });
+  it("honors per-message redaction independently of a shortened replay window", () => {
+    const state = sync(sourcedDraft(), { replayStartSeq: 37 }, [
+      { messageId: "u", turnId: "t", sessionId: "s", role: "user", body: "可见的原问题", sourceRedacted: false, sourceRefs: [], createdAt: at },
+      { messageId: "a", turnId: "t", sessionId: "s", role: "assistant", body: draft, sourceRedacted: true, sourceRefs: [], createdAt: at },
+    ]);
+    render(conversation(state, { onLoadTurnSources: vi.fn() }));
+    expect(screen.getByText("可见的原问题")).toBeTruthy();
+    expect(screen.getByText(/正文已隐藏/)).toBeTruthy();
+    expect(screen.queryByText(draft)).toBeNull();
+    expect(screen.queryByText("查看本次依据")).toBeNull();
+  });
+  it.each(replayFailures)("uses only the saved draft when the live stream reports $name", ({ patch }) => {
+    const state = sync(sourcedDraft(), patch, [{ messageId: "a", turnId: "t", sessionId: "s",
+      role: "assistant", body: "未完成草稿：服务端已保存的部分", sourceRedacted: false, sourceRefs: [], createdAt: at }]);
+    render(conversation(state, { onLoadTurnSources: vi.fn() }));
+    expect(screen.getByText("未完成草稿：服务端已保存的部分")).toBeTruthy();
+    expect(screen.getByText("查看本次依据")).toBeTruthy();
+    expect(screen.queryByText(draft)).toBeNull();
+    expect(screen.queryByText("旧引用标题")).toBeNull();
   });
   it("scrubs an invalidated active turn even while the session detail is absent", () => {
     const state = agentWorkspaceReducer({ ...sourcedDraft(), sessionDetail: null }, { type: "TURN_STATUS", turn: { ...receipt, referencesUnavailable: true } });
@@ -209,7 +239,7 @@ describe("main draft protection with paragraph sources", () => {
     state = emit(state, "error", { code: "answer_stream_interrupted", message: "stream ended", retryable: false });
     return emit(state, "turn.completed", { status: "failed", settlementState: "settled" });
   }
-  it("keeps a failed paragraph draft outside completed history until authoritative marked paragraphs replace it", () => {
+  it.each([1, 37])("replaces live drafts with saved paragraphs and working citations at replayStartSeq=%i", replayStartSeq => {
     let state = sync(paragraphDraft(), { errorCode: "answer_stream_interrupted", settlementState: "settled" });
     expect(state.sessionDetail?.messages).toEqual([]);
     expect(state.activeTurn?.paragraphs?.map(p=>p.text)).toEqual(["PRIVATE_PARAGRAPH_FIRST", "PRIVATE_PARAGRAPH_SECOND"]);
@@ -217,14 +247,20 @@ describe("main draft protection with paragraph sources", () => {
     expect(screen.getByRole("note").textContent).toContain("未完成草稿");expect(screen.getAllByRole("button", { name: "来源 1" })).toHaveLength(2);
     fireEvent.click(screen.getAllByRole("button", { name: "来源 1" })[0]);expect(open).toHaveBeenCalledWith(citation);expect(evidence).not.toHaveBeenCalled();
     const marked = "未完成草稿（流式中断，不可作为最终结论）\n\nPRIVATE_PARAGRAPH_FIRST";
-    state = sync(state, { errorCode: "answer_stream_interrupted", settlementState: "settled" }, [{ messageId: "a", turnId: "t", sessionId: "s", role: "assistant", createdAt: at,
+    state = sync(state, { errorCode: "answer_stream_interrupted", settlementState: "settled", replayStartSeq }, [{ messageId: "a", turnId: "t", sessionId: "s", role: "assistant", createdAt: at,
       body: marked+"\n\nPRIVATE_PARAGRAPH_SECOND", sourceRefs: [], paragraphs: [{ text: marked, citations: [citation] }, { text: "PRIVATE_PARAGRAPH_SECOND", citations: [citation] }] }]);
     expect(state.activeTurn?.paragraphs).toBeUndefined();view.rerender(conversation(state, { onOpenLocalFile: open, onLoadTurnSources: evidence }));
     expect([...document.querySelectorAll(".wb-agent-message-body")].some(node=>node.textContent===marked)).toBe(true);expect(screen.queryByRole("note")).toBeNull();expect(screen.getAllByRole("button", { name: "来源 1" })).toHaveLength(2);expect(evidence).not.toHaveBeenCalled();
+    open.mockClear();
+    fireEvent.click(screen.getAllByRole("button", { name: "来源 1" })[1]);
+    expect(open).toHaveBeenCalledWith(citation);
   });
-  it.each([{ referencesUnavailable: true }, { errorCode: "authz_stale" }, { errorCode: "forbidden" }, { replayStartSeq: 4 }])("scrubs paragraph caches and blocks stale paragraph history for %j", patch => {
+  it.each([{ referencesUnavailable: true }, { errorCode: "authz_stale" }, { errorCode: "forbidden" }, { replayStartSeq: 4 }])("scrubs live paragraph caches for %j", patch => {
     const original = paragraphDraft();const state = agentWorkspaceReducer(original, { type: "TURN_STATUS", turn: { ...receipt, state: "failed", ...patch } });
     expect(state.activeTurn?.paragraphs).toBeUndefined();expect(state.activeTurn?.streamingBody).toBe("");
+  });
+  it.each([{ referencesUnavailable: true }, { errorCode: "authz_stale" }, { errorCode: "forbidden" }])("blocks revoked paragraph history for %j", patch => {
+    const original = paragraphDraft();
     const stale = { ...original, sessionDetail: { ...detail, turns: [{ ...receipt, state: "failed" as const, ...patch }], messages: [{ messageId: "a", turnId: "t", sessionId: "s", role: "assistant" as const, createdAt: at,
       body: "PRIVATE_PARAGRAPH_FIRST", sourceRefs: [], paragraphs: [{ text: "PRIVATE_PARAGRAPH_FIRST", citations: [citation] }] }] } };
     render(conversation(stale, { onOpenLocalFile: vi.fn() }));expect(document.body.textContent).not.toContain("PRIVATE_PARAGRAPH");expect(screen.queryByRole("button", { name: "来源 1" })).toBeNull();
@@ -236,4 +272,112 @@ describe("main draft protection with paragraph sources", () => {
     expect(state.activeTurn?.toolCalls[0].hits).toHaveLength(1);const open = vi.fn();render(conversation(state, { onOpenLocalFile: open }));
     expect(screen.getByText("已检索 1 条资料")).toBeTruthy();fireEvent.click(screen.getByRole("button", { name: "查看文件原文" }));expect(open).toHaveBeenCalledWith(expect.objectContaining({ fileId: "file", parseVersion: "v1", locationId: "p2" }));
   });
+});
+describe("Markdown deltas and recovery (#277)", () => {
+  it("reuses historical Markdown through typing, resizing and citation-only updates", () => {
+    const parse = vi.spyOn(markdown, "default");
+    try {
+      const live = emit(start(), "message.delta", { messageId: "a", text: "**已知事实**", paragraphIndex: 0 });
+      const done = emit(live, "turn.completed", { status: "completed", settlementState: "settled" });
+      const view = render(conversation(done));
+      expect(parse).toHaveBeenCalledTimes(1);
+      const typing = agentWorkspaceReducer(done, { type: "COMPOSER", patch: { text: "下一条问题" } });
+      view.rerender(conversation(typing));
+      view.container.style.width = "375px";
+      fireEvent(window, new Event("resize"));
+      const updated = done.sessionDetail!.messages.map(m => ({ ...m, paragraphs: [
+        { text: "**已知事实**", citations: [{ reportId: "report", sectionId: "sec" }] },
+      ] }));
+      const open = vi.fn();
+      view.rerender(conversation(sync(typing, { state: "completed" }, updated), { onOpenReport: open }));
+      fireEvent.click(screen.getByText("来源 1"));
+      expect(open).toHaveBeenCalledWith("report", "sec");
+      expect(parse).toHaveBeenCalledTimes(1);
+      view.rerender(conversation(sync(typing, { state: "completed" }, updated.map(m => ({ ...m, sourceRedacted: true })))));
+      expect(screen.queryByText("已知事实")).toBeNull();
+      expect(screen.queryByText("来源 1")).toBeNull();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("stops following new Markdown after scrolling back to read history", () => {
+    const state = agentWorkspaceReducer(start(), { type: "SESSION_DETAIL", detail });
+    const view = render(conversation(state));
+    const history = view.container.querySelector<HTMLElement>(".wb-message-history")!;
+    vi.spyOn(history, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 375, 300));
+    const sent = agentWorkspaceReducer(state, { type: "TURN_START", turn: { ...receipt, turnId: "new" },
+      userMessage: { messageId: "u", sessionId: "s", turnId: "new", role: "user", body: "问题", sourceRefs: [], createdAt: at } });
+    view.rerender(conversation(sent));
+    const delta = (s: AgentWorkspaceState, seq: number) => agentWorkspaceReducer(s, { type: "SSE_EVENT",
+      event: { v: 1, event: "message.delta", id: "new:" + seq, turnId: "new", seq, at,
+        payload: { messageId: "new-a", text: "**段落**\n\n" } } as AgentSSEEvent });
+    const first = delta(sent, 1);
+    view.rerender(conversation(first));
+    const target = view.container.querySelector<HTMLElement>(".wb-agent-live-turn")!.lastElementChild!;
+    vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 375, 600));
+    const second = delta(first, 2);
+    view.rerender(conversation(second));
+    expect(history.scrollTop).toBe(300);
+    history.scrollTop = 50;
+    fireEvent.scroll(history);
+    view.rerender(conversation(delta(second, 3)));
+    expect(history.scrollTop).toBe(50);
+    expect(view.container.querySelectorAll("strong")).toHaveLength(3);
+  });
+
+  const table = "| 维度 | 内容 |\n|---|---|\n| 管理 | 释放 |";
+  it.each(["结论 | 优先做 X | 不要执行 Y", "| a | b | c |\n|---|---|---|\n| x | y | 不要执行 Y |"])
+    ("keeps paragraph 1 after a table through interrupted and completed reads: %s", text => {
+      const delta = (state: AgentWorkspaceState, paragraphIndex: number, chunk: string) =>
+        emit(state,"message.delta",{messageId:"a",text:chunk,paragraphIndex});
+      const first = delta(start(),0,table);
+      const live = delta(first,1,text.slice(0, -3));
+      const view = render(conversation(live));
+      const failed = emit(emit(live,"error",{code:"answer_stream_interrupted",message:"interrupted",retryable:false}),
+        "turn.completed",{status:"failed",settlementState:"settled"});
+      view.rerender(conversation(failed));
+      expect(screen.getByRole("note").textContent).toContain("不可作为最终结论");
+      expect(view.container.textContent).toContain("不要");
+      const resumed = delta(live,1,text.slice(-3));
+      const done = emit(resumed,"turn.completed",{status:"completed",settlementState:"settled"});
+      for (const state of [resumed,done,sync(start(),{state:"completed"},done.sessionDetail!.messages)]) {
+        view.rerender(conversation(state));
+        expect(view.container.textContent).toContain("不要执行 Y");
+        expect(screen.getAllByRole("table")).toHaveLength(text.startsWith("|") ? 2 : 1);
+      }
+    });
+  for (const indexed of [false,true]) {
+    it.each([
+      [table.slice(0,table.indexOf("---")+2),table,"维度","table td"],
+      [table.slice(0,table.lastIndexOf("\n")),table,"内容","table td"],
+      ["**重点","**重点**","重点","strong"],
+      ["```js\nif (ok) {\n\n  run", "```js\nif (ok) {\n\n  run();\n}\n```","run","pre code"],
+    ])("retains partial %s then completes, indexed="+indexed, (partial, full, visible, selector) => {
+      const delta = (state: AgentWorkspaceState, text: string) =>
+        emit(state,"message.delta",{messageId:"a",text,...(indexed ? {paragraphIndex:0} : {})});
+      const live=delta(start(),partial);
+      const view=render(conversation(live));
+      const body=()=>view.container.querySelector(".wb-agent-message-body")!;
+      expect(body().textContent).toContain(visible);
+      const failed=emit(emit(live,"error",{code:"answer_stream_interrupted",message:"interrupted",retryable:false}),
+        "turn.completed",{status:"failed",settlementState:"settled"});
+      view.rerender(conversation(failed));
+      expect(screen.getByRole("note").textContent).toContain("不可作为最终结论");
+      expect(body().textContent).toContain(visible);
+      const resumed=delta(live,full.slice(partial.length));
+      view.rerender(conversation(resumed));
+      expect(body().querySelector(selector)).toBeTruthy();
+      const formatted=body().innerHTML;
+      const completed=emit(resumed,"turn.completed",{status:"completed",settlementState:"settled"});
+      view.rerender(conversation(completed));
+      expect(body().innerHTML).toBe(formatted);
+      const messages=completed.sessionDetail!.messages;
+      expect(messages.at(-1)?.body).toBe(full);
+      view.rerender(conversation(sync(start(),{state:"completed"},messages)));
+      expect(body().innerHTML).toBe(formatted);
+      view.rerender(conversation(delta(start(),full)));
+      expect(body().innerHTML).toBe(formatted);
+    });
+  }
 });

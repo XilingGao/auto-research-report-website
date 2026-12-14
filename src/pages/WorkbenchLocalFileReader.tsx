@@ -11,7 +11,8 @@ import type { LocalFileNotesProps } from "./WorkbenchLocalFileNotes";
 import type { OriginalTextSelection } from "./LocalFileContentSelection";
 const PdfPage = lazy(() => import("./WorkbenchLocalPdfPage"));
 
-export default function WorkbenchLocalFileReader({ api, notesApi, fileId, context, anchor, canWrite, onChanged, onBack, backLabel = "文件管理", active: visible = true }: {
+export default function WorkbenchLocalFileReader({ api, notesApi, fileId, context, anchor, canWrite, onSelectSegment, onChanged, onBack, backLabel = "文件管理", active: visible = true }: {
+  onSelectSegment?: (segment: LocalFileSegment, filename: string) => void;
   api: WorkbenchLocalFilesApi; notesApi: NotesClientLike; fileId: string; context: LocalFileContext; anchor?: LocalFileAnchor; canWrite: boolean; onChanged: () => void; onBack?: () => void; backLabel?: string; active?: boolean;
 }) {
   const [file, setFile] = useState<LocalFileReaderMetadata>(), [segments, setSegments] = useState<LocalFileSegment[]>([]), [active, setActive] = useState<LocalFileSegment>();
@@ -170,6 +171,8 @@ export default function WorkbenchLocalFileReader({ api, notesApi, fileId, contex
     <PublicContentSelection local={{ enabled: canWrite && !!context.sessionId && segment.representation !== "visual_description", identity: `${fileId}:${segment.locationId}`, onAddNote: selected => {
       setPending({ segment, text: selected.text, start: selected.start, end: selected.end, nonce: Date.now() }); setNotesOpen(true);
     } }}><p className="wb-file-source-text">{parsedText(segment)}</p></PublicContentSelection>
+    {canWrite && onSelectSegment && file && segment.locationId && segment.representation !== "visual_description" &&
+      <button type="button" onClick={() => onSelectSegment(segment, file.filename)}>选此段精读</button>}
     {segment.representation === "visual_description" && canWrite && context.sessionId && <button type="button" onClick={() => { setPending({ segment, text: "", start: 0, end: 0, nonce: Date.now() }); setNotesOpen(true); }}>为此图写批注</button>}
   </div>;
   return <section className="wb-local-reader" aria-label="本地文献原文" aria-busy={loading} data-notes-open={notesOpen}>

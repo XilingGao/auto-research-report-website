@@ -21,11 +21,13 @@
 
 网站拥有当前发布清单 `public/feedback-pages/index.json`、按 SHA-256 存放的 JSON 原文及 PNG 图像。发布工具用未登录的本地 Chromium 渲染本站，遍历公共阅读路由、报告版本、MOD 快照、周报和证据弹窗。仅从本次构建的本地服务取材料，涵盖正文、标题、表格、图注和可选择的图中文字。资料不从提交者的浏览器导出。
 
-1. 更新公开阅读内容或排版后，在网站仓库根目录运行 `npm ci`。Windows 默认使用本机 Edge。其他系统可使用 `npx playwright-core install chromium` 安装匹配版本，或用 `FEEDBACK_CHROMIUM` 指定本机 Chromium 可执行文件。
-2. 新增专题时，把使用稳定 ID 的专题加入 `public/word-reports/topics.json`。修改现有专题时，更新该专题实际读取的正文、组件或数据。运行 `npm run prepare:feedback`，它会依次生成专题剖析原文、公共页面快照，再校验发布结果。
+1. 提交快照时使用 x86-64 Linux 或 WSL，在仓库根目录运行 `npm ci`。首次运行需安装 curl、dpkg、fontconfig 和 Chromium 的系统依赖（`npx playwright-core install --with-deps --only-shell chromium`）。
+2. 新增专题时，把使用稳定 ID 的专题加入 `public/word-reports/topics.json`。修改现有专题时，更新该专题实际读取的正文、组件或数据。和日报导入流程一样，运行 `npm run prepare:feedback:linux` 生成专题剖析原文、公共页面快照并校验发布结果。
 3. 一起提交编辑内容、更新的索引与发布记录，以及新生成的原文和图片文件。保留旧文件，以便已有反馈回跳。发布记录 `public/feedback-pages/release.json` 将阅读器输入与当前索引的 SHA-256 关联。索引和发布记录分两次原子替换，中途退出导致两者不匹配时，构建会失败。
 4. 运行 `npm run build` 或正常的工作台构建。构建会检查阅读器输入、专题及日报目录、当前索引和引用的原文、图像哈希。在同一路由只改一个句子，漏生成快照也会使构建失败。网站的已审核日报导入工作流会在内容变化时生成快照，并与日报放进同一发布补丁。独立热更新的内容仍需同步到网站发布单元。
 5. 分别用普通成员、只读成员和指定审核账号验收。用实际工作台验证提交、回执、本人明细、审核统计、撤回或删除。静态镜像可复用定位并引导到工作台。
+
+发布命令使用锁文件指定的 Playwright Chromium Headless Shell，忽略 `FEEDBACK_CHROMIUM`。它在临时目录校验并解包 Noto CJK 20220127，只让截图进程使用这套字体。可用 `FEEDBACK_FONT_DEB` 指向已下载的同一份 deb 包，仍会校验 SHA-256。更新浏览器或字体版本时，请把基线变化单独提交，并检查未改动页面的图像差异。跨平台的 `npm run prepare:feedback` 仍可用于本地预览（Windows 默认使用 Edge），其字体和浏览器可能不同。
 
 已发布且带完整 SHA-256 `version` 或 `snapshot` 的 URL，在页面内容不变时保持原快照映射。发布器核对旧索引与回执、旧原文与图像的实际哈希，并重新抓取这些 URL（即使当前导航不再链接它们）。它要求实际加载的原文组件提供与请求匹配的 `data-public-reader-kind`、`data-public-reader-id`、`data-public-reader-version`；加载提示、错误页或另一版本不能代替成功加载的原文。
 

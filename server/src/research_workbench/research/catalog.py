@@ -8,6 +8,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from ..archive_contract import ADMIN_REPORTS
+from ..interactive_writes import fenced
 from .common import _field, _hash, _iso, _json
 from .engine_client import EngineError
 from .errors import ResearchError, missing
@@ -291,6 +292,11 @@ class CatalogStoreMixin:
             raise
         return stream, item
 
+    @fenced(
+        lambda store, user, *args, **kwargs: _field(user, "user_id")
+        if not isinstance(user, str)
+        else user
+    )
     def delete_archive(self, user, report_id):
         with self._connection(write=True) as conn:
             owner = _field(self._member(conn, user), "user_id")

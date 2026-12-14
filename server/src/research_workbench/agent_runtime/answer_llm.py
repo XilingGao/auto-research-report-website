@@ -109,6 +109,7 @@ class AnswerLLMConfig:
     context_window_tokens: int = 128_000
     # Conservative per-call reservation, never a substituted actual price.
     max_cost_nusd: int = 250_000_000
+    accept_json_completion: bool = False
 
     def __post_init__(self):
         try:
@@ -491,16 +492,67 @@ class OpenAICompatibleAnswerLLMClient:
                 )
             if response.headers.get("content-encoding", "identity").lower() not in {"", "identity"}:
                 raise AnswerLLMError("invalid_response")
-            if (
-                response.headers.get("content-type", "").split(";")[0].strip()
-                != "text/event-stream"
-            ):
+            mime = response.headers.get("content-type", "").split(";")[0].strip()
+            single = self.config.accept_json_completion and mime == "application/json"
+            if not single and mime != "text/event-stream":
                 raise AnswerLLMError("invalid_response")
             buf, total = bytearray(), 0
             finished = False
             iterator = (
                 response.aiter_bytes() if response.is_stream_consumed else response.aiter_raw()
             )
+
+            async def consume(data):
+                nonlocal finished
+                try:
+                    value = json.loads(data)
+                    if not isinstance(value, dict) or "error" in value:
+                        raise ValueError
+                    if value.get("model") not in {
+                        None,
+                        self.config.model,
+                        "moonshotai/" + self.config.model,
+                    }:
+                        raise ValueError
+                    if value.get("usage") is not None:
+                        receipt.update(_usage(value["usage"], require_go=is_opencode))
+                    choices = value.get("choices", [])
+                    if not isinstance(choices, list) or len(choices) > 1:
+                        raise ValueError
+                    for choice in choices:
+                        delta = choice.get("message" if single else "delta", {})
+                        text = delta.get("content") or ""
+                        if not isinstance(text, str):
+                            raise ValueError
+                        text.encode("utf-8")
+                        finish_reason = choice.get("finish_reason")
+                        if finish_reason is not None:
+                            if not isinstance(finish_reason, str):
+                                raise ValueError
+                            if self.config.accept_json_completion and (
+                                receipt.get("finish_reason") == "length"
+                                or finish_reason.lower()
+                                in {
+                                    "length",
+                                    "max_tokens",
+                                    "max_output_tokens",
+                                    "max_completion_tokens",
+                                    "token_limit",
+                                    "max_length",
+                                }
+                            ):
+                                finish_reason = "length"
+                            receipt["finish_reason"] = (
+                                finish_reason if finish_reason in FINISH_REASONS else "other"
+                            )
+                            finished = True
+                        if text:
+                            await queue.put(AnswerLLMStreamChunk(text=text))
+                except AnswerLLMError:
+                    raise
+                except (ValueError, TypeError, AttributeError, UnicodeError, RecursionError):
+                    raise AnswerLLMError("invalid_response") from None
+
             async for chunk in iterator:
                 check_deadline()
                 total += len(chunk)
@@ -510,6 +562,8 @@ class OpenAICompatibleAnswerLLMClient:
                 ):
                     raise AnswerLLMError("response_too_large")
                 buf.extend(chunk)
+                if single:
+                    continue
                 while b"\n" in buf:
                     check_deadline()
                     line, _, rest = buf.partition(b"\n")
@@ -530,44 +584,17 @@ class OpenAICompatibleAnswerLLMClient:
                         receipt["elapsed_ms"] = int((time.monotonic() - start) * 1000)
                         await queue.put(AnswerLLMStreamChunk(done=True, **receipt))
                         return
-                    try:
-                        value = json.loads(data)
-                        if not isinstance(value, dict) or "error" in value:
-                            raise ValueError
-                        if value.get("model") not in {
-                            None,
-                            self.config.model,
-                            "moonshotai/" + self.config.model,
-                        }:
-                            raise ValueError
-                        if value.get("usage") is not None:
-                            receipt.update(_usage(value["usage"], require_go=is_opencode))
-                        choices = value.get("choices", [])
-                        if not isinstance(choices, list) or len(choices) > 1:
-                            raise ValueError
-                        for choice in choices:
-                            delta = choice.get("delta", {})
-                            text = delta.get("content") or ""
-                            if not isinstance(text, str):
-                                raise ValueError
-                            text.encode("utf-8")
-                            finish_reason = choice.get("finish_reason")
-                            if finish_reason is not None:
-                                if not isinstance(finish_reason, str):
-                                    raise ValueError
-                                receipt["finish_reason"] = (
-                                    finish_reason if finish_reason in FINISH_REASONS else "other"
-                                )
-                                finished = True
-                            if text:
-                                await queue.put(AnswerLLMStreamChunk(text=text))
-                    except AnswerLLMError:
-                        raise
-                    except (ValueError, TypeError, AttributeError, UnicodeError, RecursionError):
-                        raise AnswerLLMError("invalid_response") from None
+                    await consume(data)
                 if len(buf) > self.config.max_line_bytes:
                     raise AnswerLLMError("response_too_large")
             check_deadline()
+            if single:
+                await consume(buf)
+                if not finished:
+                    raise AnswerLLMError("invalid_response")
+                receipt["elapsed_ms"] = int((time.monotonic() - start) * 1000)
+                await queue.put(AnswerLLMStreamChunk(done=True, **receipt))
+                return
             raise AnswerLLMError("provider_unavailable", retryable=True, error_kind="stream_error")
 
     async def complete(self, messages, **kwargs):
@@ -619,8 +646,13 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
             if coverage.get("firstDay"):
                 text += f" 覆盖日期：{coverage['firstDay']} 至 {coverage['lastDay']}。"
             text += " 可打开 /#/reports 按日期核对；历史提问和旧回答不作为本次日报证据。"
-        return dict(text=text, citations=list(evidence.citations))
-    text = "\n\n".join(hit["text"] for hit in evidence.data.get("hits", [])) or (
+        result = dict(text=text, citations=list(evidence.citations))
+        if facts:
+            result["answerKind"] = "retrieval_only"
+        return result
+    excerpts = "\n\n".join(hit["text"] for hit in evidence.data.get("hits", []))
+    has_material = bool(excerpts.strip())
+    text = excerpts or (
         "Research query draft is ready for your confirmation."
         if tool in {"research_query", "research_query_draft"}
         else "No matching evidence was found in the enabled sources."
@@ -628,6 +660,7 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
     if evidence.data.get("status") == "project_required":
         text = evidence.data["message"]
     elif tool == "public_daily_search":
+        has_material = any(item["text"].strip() for item in evidence.data.get("results", []))
         lines = ["以下是公开资料的关键词检索结果（未调用回答模型）："]
         lines.extend(item["text"] for item in evidence.data.get("results", []))
         if not evidence.data.get("results"):
@@ -638,6 +671,7 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
     elif tool == "auto_retrieval":
         from types import SimpleNamespace
 
+        has_material = False
         lines = [evidence.data["summary"]]
         lines.extend(evidence.data.get("warnings", []))
         for source in evidence.data.get("sources", []):
@@ -649,9 +683,9 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
                     )
                     continue
                 child = SimpleNamespace(data=source["data"], citations=())
-                lines.append(
-                    source["label"] + "：\n" + deterministic_answer(child, source["tool"])["text"]
-                )
+                material = deterministic_answer(child, source["tool"])
+                has_material |= material.get("answerKind") == "retrieval_only"
+                lines.append(source["label"] + "：\n" + material["text"])
         text = "\n\n".join(lines)
     elif tool == "feedback_lookup":
         data = evidence.data
@@ -710,6 +744,7 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
         from .sse import json_line
 
         text = json_line(evidence.data)
+        has_material = bool(evidence.data)
     selected = evidence.data.get("selectedContent", {}).get("items", [])
     if selected:
         text = (
@@ -730,7 +765,15 @@ def deterministic_answer(evidence, tool="kb_decision_search", *, request=None):
             f"第 {where} 页的扫描内容尚未完成视觉复核，该表读数待复核。"
             "以下仅为已入库的 OCR 摘录，不能据此确认数值；请点击回答引用打开原表核对。\n\n" + text
         )
-    return dict(text=text, citations=list(evidence.citations))
+    result = dict(text=text, citations=list(evidence.citations))
+    if (
+        (has_material or any(item["excerpt"].strip() for item in selected))
+        and tool not in {"research_query", "research_query_draft", "feedback_lookup", "note_lookup"}
+        and evidence.data.get("status") != "project_required"
+        and not evidence.data.get("clarification")
+    ):
+        result["answerKind"] = "retrieval_only"
+    return result
 
 
 def build_answer_generator(client, *, allow_fallback=True):
@@ -1047,7 +1090,9 @@ def build_answer_generator(client, *, allow_fallback=True):
                     delivery_state="completed",
                     usage=last,
                 )
-            # ParagraphDecoder only attaches IDs selected by the model from this request.
+            # Metadata only: ParagraphDecoder owns the selected citations.
+            if not _planning:
+                yield {"answerKind": "synthesized"}
 
         except asyncio.CancelledError:
             if not send_admitted:

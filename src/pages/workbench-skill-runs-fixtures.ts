@@ -68,3 +68,11 @@ export const skillRunEventFixture = <T extends SkillSseEnvelope["type"]>(
 export function encodeSkillRunEvent(event: SkillSseEnvelope): string {
   return `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
+
+export const readableManifestFixture = structuredClone(skillRunManifestFixture);
+readableManifestFixture.manifest!.mode = "local_skill";
+readableManifestFixture.unsupported = [];
+for (const item of readableManifestFixture.manifest!.materials) item.exclusionReason = null;
+for (const receipt of [...readableManifestFixture.receipts, ...readableManifestFixture.manifest!.receipts]) {
+  if (receipt.evidenceId === "private-pdf") receipt.reason = "local_consumption_pending";
+}

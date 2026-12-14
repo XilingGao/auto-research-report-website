@@ -85,7 +85,7 @@ describe("SpecDec novice-to-research reading contract", () => {
     expect(analysis).toContain("SPEED-Bench");
     expect(analysis).toContain("github.com/sgl-project/sglang/pull/50966");
     expect(analysis).toContain("github.com/sgl-project/sglang/pull/40001");
-    expect(analysis).toContain("/group-mods/diffspec?view=compare");
+    expect(analysis).toContain('href="/group-mods?researchMod=diffspec"');
     expect(analysis).toContain("view=evidence");
     expect(analysis).not.toContain("view=paper");
     expect(analysis).not.toContain("view=report");

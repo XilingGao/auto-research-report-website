@@ -1444,8 +1444,8 @@ describe("R2 finding 1: in-place auth rotation evicts private state without a pa
     reportRead.mockResolvedValueOnce({ text: () => text.promise } as Blob);
     await click("下载 HTML"); api.cancelAuth();
     await act(async () => text.resolve("STALE DOWNLOAD")); await settle();
-    expect(screen.queryByTitle("当前报告预览")).toBeNull(); expect(URL.createObjectURL).toHaveBeenCalledOnce();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:reader-test"); expect(onAuthLost).toHaveBeenCalledOnce();
+    expect(screen.queryByTitle("当前报告预览")).toBeNull(); expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled(); expect(onAuthLost).toHaveBeenCalledOnce();
   });
 
   it("a rerender aborts pending HTML decoding before its promise settles", async () => {
@@ -1455,13 +1455,12 @@ describe("R2 finding 1: in-place auth rotation evicts private state without a pa
     const signal = requests("html")[0][3]!;
     api.cancelAuth(); view.rerender(display({ enabled: true }));
     expect(signal.aborted).toBe(true); await settle();
-    expect(screen.getByTitle("当前报告预览").getAttribute("src")).toBe("blob:reader-test");
-    expect(screen.getByTitle("当前报告预览").hasAttribute("srcdoc")).toBe(false);
-    const preview = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as Blob;
-    expect(await preview.text()).toContain("Sandbox report");
-    await act(async () => body.resolve("STALE HTML"));
-    expect(await preview.text()).not.toContain("STALE HTML");
-    expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0]).toBe(preview);
+    const frame = screen.getByTitle("当前报告预览");
+    const preview = frame.getAttribute("srcdoc");
+    expect(preview).toContain("Sandbox report");
+    await act(async () => body.resolve("STALE HTML")); await settle();
+    expect(screen.getByTitle("当前报告预览").getAttribute("srcdoc")).toBe(preview);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 
   it.each(["resolve", "reject"] as const)("evicts loaded notes and their editor when a pending save %ss after rotation", async outcome => {

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchApi, WorkbenchError } from "./workbench-api";
+import { reportPreviewDocument } from "./workbench-report-preview";
 import WorkbenchJobCard from "./WorkbenchJobCard";
 import WorkbenchReportFiles, { type ReportFileReader } from "./WorkbenchReportFiles";
 const now = Date.parse("2026-11-29T02:00:00Z"), deadline = new Date(now + 30 * 86400000).toISOString();
@@ -21,39 +22,90 @@ beforeEach(async () => {
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();vi.useRealTimers();});
 const settle=()=>act(async()=>{await Promise.resolve();await Promise.resolve();});
 describe("single-format report reading with owner deadline",()=>{
-  it("uses only a CSP-protected blob src so internal anchors stay inside the sandbox", async () => {
-    reader.mockResolvedValue(await new Response('<a href="#papers">相关论文</a><h2 id="papers">论文</h2>').blob());
+  it("resolves real fragment ids after a single decode and tolerates malformed escapes", () => {
+    const ids = ["相关论文", "section:1", "part[1]", "papers", "100%"];
+    const links = [...ids, encodeURIComponent(ids[0]), "%70apers", "%ZZ", "%E0%A4", "%2570apers", "missing"];
+    const html = ids.map(id => `<h2 id="${id}">title</h2>`).join("") +
+      links.map(href => `<a href="#${href}">link</a>`).join("");
+    const doc = new DOMParser().parseFromString(reportPreviewDocument(html), "text/html");
+    for (const id of ids) expect(doc.getElementById(id)).toBeTruthy();
+    expect(Array.from(doc.links, a => a.getAttribute("href"))).toEqual(
+      [...ids, ids[0], "papers"].map(id => "about:srcdoc#" + encodeURIComponent(id)));
+  });
+  it("retains only embedded raster images and removes active report markup", () => {
+    const raster = ["png","jpeg","gif","webp"].map(type => `data:image/${type};base64,AAAA`);
+    const html = [...raster, "data:image/svg+xml;base64,AAAA", "https://example.org/file.png"]
+      .map(src => `<img src="${src}" onerror="alert(1)">`).join("") +
+      '<script>void 0</script><a href="javascript:void(0)" onclick="alert(1)">link</a>';
+    const doc = new DOMParser().parseFromString(reportPreviewDocument(html), "text/html");
+    expect(Array.from(doc.querySelectorAll("img[src]"), img => img.getAttribute("src"))).toEqual(raster);
+    expect(doc.querySelector("script, [onerror], [onclick], a[href]")).toBeNull();
+  });
+  it.each([
+    ["pull-requests", "papers", "gaps"],
+    ["abstract", "research-questions", "section-1", "section-2", "taxonomy", "pull-requests", "papers", "gaps"],
+  ].map(ids => ({ ids })))("keeps $ids inside the sandboxed report document", async ({ ids }) => {
+    const links = ids.map(id => `<a href="#${id}">${id}</a>`).join("");
+    const sections = ids.map(id => `<section id="${id}"><h2>${id}</h2></section>`).join("");
+    reader.mockResolvedValue(new Blob([`<style>nav{display:flex}</style><nav>${links}</nav>${sections}`]));
     const view = render(display()); await settle();
     const frame = screen.getByTitle("当前报告预览");
-    expect(frame.getAttribute("src")).toBe("blob:controlled");
-    expect(frame.hasAttribute("srcdoc")).toBe(false);
+    expect(frame.hasAttribute("src")).toBe(false);
     expect(frame.getAttribute("sandbox")).toBe("allow-popups allow-popups-to-escape-sandbox");
-    expect(frame.getAttribute("sandbox")).not.toMatch(/allow-scripts|allow-same-origin/);
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
-    const html = await (createUrl.mock.calls[0][0] as Blob).text();
+    const html = frame.getAttribute("srcdoc")!;
     expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'");
-    expect(html).toContain('href="#papers"');
-    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf('href="#papers"'));
-    view.unmount(); expect(revokeUrl).toHaveBeenCalledWith("blob:controlled");
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<style>"));
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    expect(Array.from(doc.querySelectorAll("nav a"), link => link.getAttribute("href"))).toEqual(ids.map(id => "about:srcdoc#" + id));
+    for (const id of ids) expect(doc.getElementById(id)?.textContent).toBe(id);
+    view.unmount();
+    expect(frame.isConnected).toBe(false);
+    expect(createUrl).not.toHaveBeenCalled();
+  });
+  it("limits navigation to existing targets and external HTTP sources while retaining report formatting", async () => {
+    reader.mockResolvedValue(new Blob([`<base href="https://example.org"><meta http-equiv="refresh" content="1">
+      <nav><a href="#missing">无目标</a><a href="/home">相对路径</a><a href="https://example.org/p">原文</a></nav>
+      <details open><summary>证据</summary><dl><dt>说明</dt><dd>内容</dd></dl></details><iframe></iframe><form></form>`]));
+    render(display()); await settle();
+    const doc = new DOMParser().parseFromString(screen.getByTitle("当前报告预览").getAttribute("srcdoc")!, "text/html");
+    expect(doc.querySelector("base,meta[http-equiv=refresh],iframe,form")).toBeNull();
+    expect(doc.querySelector("details[open] dd")?.textContent).toBe("内容");
+    expect(doc.querySelectorAll("a[href]")).toHaveLength(1);
+    const source = doc.querySelector("a[href]")!;
+    expect(source.getAttribute("href")).toBe("https://example.org/p");
+    expect(source.getAttribute("target")).toBe("_blank");
+    expect(source.getAttribute("rel")).toBe("noopener noreferrer");
   });
   it("previews legacy UTF-8 HTML with an explicit charset and downloads the original blob",async()=>{
     const source="<p>受控 PRIVATE_RESULT</p>";
     const original=await new Response(source,{headers:{"content-type":"text/html"}}).blob();
     reader.mockResolvedValue(original);
     render(display());await settle();
-    expect((createUrl.mock.calls[0][0] as Blob).type).toBe("text/html;charset=utf-8");
+    expect(screen.getByTitle("当前报告预览").getAttribute("srcdoc")).toContain('<meta charset="utf-8">');
+    expect(createUrl).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("更多报告操作", { selector: "summary" }));fireEvent.click(screen.getByRole("button",{name:"下载 HTML"}));await settle();
     expect(createUrl.mock.calls.at(-1)?.[0]).toBe(original);
     expect(await original.text()).toBe(source);
+  });
+  it("revokes a download URL even after the preview has unmounted", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const view = render(display()); await settle();
+    fireEvent.click(screen.getByText("更多报告操作", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "下载 HTML" })); await settle();
+    expect(createUrl).toHaveBeenCalledOnce();
+    view.unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(revokeUrl).toHaveBeenCalledWith("blob:controlled");
   });
   it("opens only HTML and reads JSON or PDF only after explicit download",async()=>{
     render(display());await settle();expect(reader.mock.calls.map(call=>call[0])).toEqual(["html"]);expect(screen.getByTitle("当前报告预览")).toBeTruthy();
     fireEvent.click(screen.getByText("更多报告操作", { selector: "summary" }));fireEvent.click(screen.getByRole("button",{name:"下载 JSON"}));await settle();expect(reader.mock.calls.map(call=>call[0])).toEqual(["html","json"]);
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
   });
-  it("clears an open preview, revokes its blob and removes downloads exactly at expiry",async()=>{
+  it("clears an open preview and removes downloads exactly at expiry",async()=>{
     vi.useFakeTimers(); vi.setSystemTime(Date.parse(deadline)-1);render(display({ actions: <button>返回研究</button> }));await settle();expect(screen.getByTitle("当前报告预览")).toBeTruthy();
-    await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(screen.queryByTitle("当前报告预览")).toBeNull();expect(screen.queryByRole("button",{name:/下载/})).toBeNull();expect(revokeUrl).toHaveBeenCalledWith("blob:controlled");
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(screen.queryByTitle("当前报告预览")).toBeNull();expect(screen.queryByRole("button",{name:/下载/})).toBeNull();expect(createUrl).not.toHaveBeenCalled();
     expect(screen.getByText("这份报告已超过 30 天，原文不再在线提供；摘要和你的笔记仍保留")).toBeTruthy();expect(screen.getByRole("button",{name:"返回研究"})).toBeTruthy();
   });
   it("does not restore a late HTML response or finish an in-flight download after expiry",async()=>{
@@ -80,11 +132,16 @@ describe("single-format report reading with owner deadline",()=>{
   });
   it("discards a previous report's late response after switching or unmounting",async()=>{
     let resolve!:(value:Blob)=>void;reader.mockImplementationOnce(()=>new Promise<Blob>(done=>resolve=done));
-    const view=render(display());await settle();view.rerender(display({id:"report-b"}));await settle();expect(createUrl).toHaveBeenCalledOnce();
-    await act(async()=>{resolve(new Blob(["report-a late"]));});expect(createUrl).toHaveBeenCalledOnce();view.unmount();expect(revokeUrl).toHaveBeenCalled();
+    const view=render(display());await settle();view.rerender(display({id:"report-b"}));await settle();
+    const frame = screen.getByTitle("当前报告预览");
+    expect(frame.getAttribute("srcdoc")).toContain("Controlled report");
+    await act(async()=>{resolve(new Blob(["report-a late"]));});
+    expect(screen.getByTitle("当前报告预览")).toBe(frame);
+    expect(frame.getAttribute("srcdoc")).not.toContain("report-a late");
+    view.unmount(); expect(frame.isConnected).toBe(false);
   });
   it("clears previews and cancels pending reads once catalog reading is revoked",async()=>{
-    const view=render(display());await settle();view.rerender(display({readAllowed:false}));await settle();expect(screen.queryByTitle("当前报告预览")).toBeNull();expect(screen.queryByRole("button",{name:/下载/})).toBeNull();expect(revokeUrl).toHaveBeenCalled();
+    const view=render(display());await settle();view.rerender(display({readAllowed:false}));await settle();expect(screen.queryByTitle("当前报告预览")).toBeNull();expect(screen.queryByRole("button",{name:/下载/})).toBeNull();expect(createUrl).not.toHaveBeenCalled();
   });
 });
 

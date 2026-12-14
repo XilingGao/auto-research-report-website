@@ -3,11 +3,12 @@ import { localFileError, type WorkbenchLocalFilesApi } from "./workbench-local-f
 import type { LocalFileContext, LocalFileQuota, LocalFileRecord, NewFileBinding } from "./workbench-local-files-types";
 import { fileBytes, fileHasPublishedContent } from "./workbench-local-files-types";
 import WorkbenchLocalFileStatus from "./WorkbenchLocalFileStatus";
-import type { StructuredReferenceChip } from "./workbench-agent-contracts";
-export function fileReference(file: LocalFileRecord): StructuredReferenceChip { return { id: `local:${file.fileId}`, kind: "local_file", label: file.filename, fileId: file.fileId, ...(file.parseVersion ? { parseVersion: file.parseVersion } : {}) }; }
-export default function WorkbenchLocalFilesPanel({ api, context, projects, sessions, canWrite, onChanged, onOpen, onSelect, onUpload, uploadDisabled = false, selectedIds = [] }: {
+import { selectionPageCount, type StructuredReferenceChip } from "./workbench-agent-contracts";
+export function fileReference(file: LocalFileRecord): StructuredReferenceChip { return { id: `local:${file.fileId}`, kind: "local_file", label: file.filename, fileId: file.fileId, [selectionPageCount]: file.coverage?.totalPages, ...(file.parseVersion ? { parseVersion: file.parseVersion } : {}) }; }
+export default function WorkbenchLocalFilesPanel({ api, context, projects, sessions, canWrite, onChanged, onOpen, onSelect, selectionScope, onUpload, uploadDisabled = false, selectedIds = [] }: {
   api: WorkbenchLocalFilesApi; context: LocalFileContext; projects: { id: string; name: string }[]; sessions: { sessionId: string; title: string }[];
   canWrite: boolean; onChanged: () => void; onOpen: (file: LocalFileRecord, context: LocalFileContext) => void;
+  selectionScope?: { sessionId: string | null; studyId: string | null };
   onSelect?: (reference: StructuredReferenceChip) => void; onUpload?: () => void; uploadDisabled?: boolean; selectedIds?: string[];
 }) {
   const [files, setFiles] = useState<LocalFileRecord[]>([]), [total, setTotal] = useState(0), [loading, setLoading] = useState(true), [error, setError] = useState(""), [revision, setRevision] = useState(0), [offset, setOffset] = useState(0);
@@ -42,7 +43,7 @@ export default function WorkbenchLocalFilesPanel({ api, context, projects, sessi
   async function mutate(work: (signal: AbortSignal) => Promise<unknown>) { if (busy) return; const controller = lifetime.current; setBusy(true); setError(""); try { await work(controller.signal); if (!controller.signal.aborted) changed(); } catch (cause) { if (!controller.signal.aborted) setError(localFileError(cause)); } finally { if (!controller.signal.aborted) setBusy(false); } }
   const bind = (file: LocalFileRecord, binding: NewFileBinding) => void mutate(signal => api.bind(file.fileId, binding, signal));
   return <section className="wb-local-files" aria-label={context.manage ? "文件管理" : "本地文献资料"}>
-    <p>{context.manage ? "管理已上传的文献。撤销关联只影响对应范围；删除文件会清除所有关联并释放额度。" : context.studyId ? "这里上传的文件默认加入当前项目。全局文件也可在本项目使用。" : "这里上传的文件默认仅关联当前对话。选择文件只用于本轮引用。"}</p>
+    <p>{context.manage ? "管理已上传的文献。撤销关联只影响对应范围；删除文件会清除所有关联并释放额度。" : context.studyId ? "这里上传的文件默认加入当前项目。全局文件也可在本项目使用。" : "选择文件只用于本轮引用。上传时可核对使用范围。"}</p>
     {context.manage && quota && <p className="wb-file-quota">已用 {fileBytes(quota.usage.bytes)} / {quota.usage.files} 件；剩余 {fileBytes(quota.remaining.bytes)} / {quota.remaining.files} 件。<br />未关联或处理失败的文件也占用额度。</p>}
     {context.manage && quotaError && <p role="status">无法读取用量：{quotaError}</p>}
     <div className="wb-file-actions">{onUpload && <button type="button" disabled={!canWrite || busy || uploadDisabled} onClick={onUpload}>上传文献</button>}
@@ -53,13 +54,13 @@ export default function WorkbenchLocalFilesPanel({ api, context, projects, sessi
       <div className="wb-file-summary">
         <div className="wb-file-summary-title"><h3>{file.filename}</h3><p className="wb-file-scope" aria-label="使用范围">{file.bindings.map(bindingLabel).join(" · ") || "零关联"}</p></div>
         <WorkbenchLocalFileStatus file={file} compact />
+        {onSelect && <button type="button" disabled={!canWrite || busy || (context.manage && !file.bindings.some(b => b.scope === "global" || !!b.sessionId && b.sessionId === selectionScope?.sessionId || !!b.studyId && b.studyId === selectionScope?.studyId)) || !fileHasPublishedContent(file) || selectedIds.includes(file.fileId)} onClick={() => onSelect(fileReference(file))}>{selectedIds.includes(file.fileId) ? "已选中" : "引用本文件"}</button>}
         <button type="button" className="wb-file-expand" aria-expanded={expanded.has(file.fileId)} aria-controls={`${detailId}-${file.fileId}`} aria-label={`${expanded.has(file.fileId) ? "收起" : "展开"} ${file.filename} 详情`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(file.fileId)) next.delete(file.fileId); else next.add(file.fileId); return next; })}>{expanded.has(file.fileId) ? "收起" : "展开"}</button>
       </div>
       {expanded.has(file.fileId) && <div id={`${detailId}-${file.fileId}`} className="wb-file-details">
       <p className="wb-file-size">{file.format.toUpperCase()} · {fileBytes(file.byteLength)}</p><WorkbenchLocalFileStatus file={file} detailsOnly />
       <div className="wb-file-actions">
         {fileHasPublishedContent(file) && <button type="button" disabled={busy} onClick={() => onOpen(file, context)}>阅读原文与笔记</button>}
-        {onSelect && <button type="button" disabled={busy || !fileHasPublishedContent(file) || selectedIds.includes(file.fileId)} onClick={() => onSelect(fileReference(file))}>{selectedIds.includes(file.fileId) ? "已选中" : "引用本文件"}</button>}
         {canWrite && file.state === "ready" && (file.coverage.missing.length > 0 || file.coverage.issues.length > 0) && <button type="button" disabled={busy} onClick={() => void mutate(signal => api.retryMissing(file.fileId, signal))}>重试未完成的解析</button>}
         {canWrite && file.state === "failed" && file.error?.retryable !== false && <button type="button" disabled={busy} onClick={() => void mutate(signal => api.retry(file.fileId, signal))}>重试处理</button>}
       </div>

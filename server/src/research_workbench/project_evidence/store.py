@@ -91,73 +91,76 @@ class ProjectEvidenceStore:
         owner, epoch, session_hash = self._context(request, member, project, write=True)
         with self.kb.transaction(owner) as db, self.control.connection() as control:
             self._authorize(control, owner, epoch, session_hash, project, write=True)
-            projection = self.resolver.resolve(
-                owner, project, db, control, body.sourceKey, body.pinnedRevision, body.locator
-            )
-            if body.kind is not None and body.kind != projection.kind:
-                raise fail(422, "source_kind_mismatch")
-            if body.paperIdentity is not None and body.paperIdentity != projection.identity:
-                raise fail(422, "source_identity_mismatch")
-            if projection.kind == "arxiv" and body.readDepth != "metadata":
-                # Offline identity resolution is not evidence of reading the paper.
-                raise fail(422, "read_depth_unverified")
-            locator_key = hashlib.sha256(
-                canonical(projection.locator.model_dump()).encode()
-            ).hexdigest()
-            previous = db.execute(
-                "SELECT * FROM agent_project_evidence WHERE study_id=? AND source_key=? "
-                "AND pinned_revision=? AND locator_key=?",
-                (project, body.sourceKey, body.pinnedRevision, locator_key),
-            ).fetchone()
-            if previous:
-                item = ProjectEvidenceItem.model_validate_json(previous["projection_json"])
-            else:
-                # A lightweight identity row satisfies the shared FK; no text is copied.
-                if not db.execute(
-                    "SELECT 1 FROM kb_sources WHERE source_key=?", (body.sourceKey,)
-                ).fetchone():
-                    self.kb.upsert_kb_source(
-                        owner,
-                        source_key=body.sourceKey,
-                        source_id=projection.source_id,
-                        source_type=projection.source_type,
-                        source_version=body.pinnedRevision,
-                        now=self.clock(),
-                    )
-                item = ProjectEvidenceItem(
-                    id=str(uuid4()),
-                    projectId=project,
-                    sourceKey=body.sourceKey,
-                    pinnedRevision=body.pinnedRevision,
-                    kind=projection.kind,
-                    paperIdentity=projection.identity,
-                    locator=projection.locator,
-                    readDepth=body.readDepth,
-                    evidenceLevel=body.evidenceLevel,
-                    conditions=body.conditions,
-                    limitations=list(dict.fromkeys([*projection.limitations, *body.limitations])),
-                    revision=1,
+            return self._pin(db, control, owner, epoch, session_hash, project, body)
+
+    def _pin(self, db, control, owner, epoch, session_hash, project, body):
+        projection = self.resolver.resolve(
+            owner, project, db, control, body.sourceKey, body.pinnedRevision, body.locator
+        )
+        if body.kind is not None and body.kind != projection.kind:
+            raise fail(422, "source_kind_mismatch")
+        if body.paperIdentity is not None and body.paperIdentity != projection.identity:
+            raise fail(422, "source_identity_mismatch")
+        if projection.kind == "arxiv" and body.readDepth != "metadata":
+            # Offline identity resolution is not evidence of reading the paper.
+            raise fail(422, "read_depth_unverified")
+        locator_key = hashlib.sha256(
+            canonical(projection.locator.model_dump()).encode()
+        ).hexdigest()
+        previous = db.execute(
+            "SELECT * FROM agent_project_evidence WHERE study_id=? AND source_key=? "
+            "AND pinned_revision=? AND locator_key=?",
+            (project, body.sourceKey, body.pinnedRevision, locator_key),
+        ).fetchone()
+        if previous:
+            item = ProjectEvidenceItem.model_validate_json(previous["projection_json"])
+        else:
+            # A lightweight identity row satisfies the shared FK; no text is copied.
+            if not db.execute(
+                "SELECT 1 FROM kb_sources WHERE source_key=?", (body.sourceKey,)
+            ).fetchone():
+                self.kb.upsert_kb_source(
+                    owner,
+                    source_key=body.sourceKey,
+                    source_id=projection.source_id,
+                    source_type=projection.source_type,
+                    source_version=body.pinnedRevision,
+                    now=self.clock(),
                 )
-                db.execute(
-                    "INSERT INTO agent_project_evidence VALUES(?,?,?,?,?,?,?,?)",
-                    (
-                        item.id,
-                        project,
-                        item.sourceKey,
-                        item.pinnedRevision,
-                        locator_key,
-                        item.model_dump_json(),
-                        item.revision,
-                        self.clock(),
-                    ),
-                )
-                self.kb._bump(db)
-            # Recheck immediately before returning, including an idempotent response.
-            self.resolver.resolve(
-                owner, project, db, control, item.sourceKey, item.pinnedRevision, item.locator
+            item = ProjectEvidenceItem(
+                id=str(uuid4()),
+                projectId=project,
+                sourceKey=body.sourceKey,
+                pinnedRevision=body.pinnedRevision,
+                kind=projection.kind,
+                paperIdentity=projection.identity,
+                locator=projection.locator,
+                readDepth=body.readDepth,
+                evidenceLevel=body.evidenceLevel,
+                conditions=body.conditions,
+                limitations=list(dict.fromkeys([*projection.limitations, *body.limitations])),
+                revision=1,
             )
-            self._authorize(control, owner, epoch, session_hash, project, write=True)
-            return item
+            db.execute(
+                "INSERT INTO agent_project_evidence VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    item.id,
+                    project,
+                    item.sourceKey,
+                    item.pinnedRevision,
+                    locator_key,
+                    item.model_dump_json(),
+                    item.revision,
+                    self.clock(),
+                ),
+            )
+            self.kb._bump(db)
+        # Recheck immediately before returning, including an idempotent response.
+        self.resolver.resolve(
+            owner, project, db, control, item.sourceKey, item.pinnedRevision, item.locator
+        )
+        self._authorize(control, owner, epoch, session_hash, project, write=True)
+        return item
 
     def list(
         self,

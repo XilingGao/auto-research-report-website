@@ -1,3 +1,6 @@
+import { previewScope, type ScopeLine, type LibraryPreview } from "./workbench-library-preview";
+import { ResearchSource } from "./WorkbenchResearchSource";
+import type { ProjectEvidenceItem } from "./workbench-research-contracts";
 import { useRef, useState } from "react";
 import type { MaterialManifestView, MaterialReceipt, MaterialSelection, ResearchRunMaterialManifest } from "./workbench-research-contracts";
 import { isManifestRebuildError, manifestConfirmationErrorMessage } from "./workbench-material-manifest-api";
@@ -5,6 +8,10 @@ import { isAgentAbortError } from "./workbench-agent-contracts";
 import "./workbench-material-manifest.css";
 
 export interface WorkbenchMaterialManifestCardProps {
+  skill?: string;
+  preview?: LibraryPreview;
+  previous?: ScopeLine[];
+  evidence?: readonly ProjectEvidenceItem[];
   view: MaterialManifestView;
   feeSummary: string;
   onConfirm: (manifest: ResearchRunMaterialManifest) => Promise<void>;
@@ -15,14 +22,25 @@ export interface WorkbenchMaterialManifestCardProps {
 const reasons: Record<string, string> = {
   engine_materials_unsupported: "当前公开研究引擎不支持私有材料（未传输、未消费）",
   public_lookup_pending: "等待公开检索，尚未发送或消费",
-  local_consumption_pending: "仅限当前账号、本项目及所列定位，等待本地处理，尚未消费",
+  local_consumption_pending: "仅限当前账号、本项目及所列定位，等待授权分析，尚未消费",
   source_unavailable: "来源已撤销、删除或超过原文保留期",
 };
 const statuses: Record<MaterialReceipt["status"], string> = {
   not_sent: "未发送", received: "已接收，尚未确认消费", consumed: "已消费", excluded: "已排除", failed: "处理失败",
 };
 
-function Card({ view, feeSummary, onConfirm, onRebuild, disabled }: WorkbenchMaterialManifestCardProps) {
+export function ScopeComparison({ previous, current }: { previous: ScopeLine[]; current?: ScopeLine[] }) {
+  const column = (title: string, lines: ScopeLine[]) => <div><strong>{title}</strong>
+    {lines.map((line, index) => <p key={index}>{line.label} · 版本 {line.revision} · {line.total === undefined ? "页数未知" :
+      line.total ? `共 ${line.total} 页` : "无物理页码"} · {line.range}{line.location && ` · 定位 ${line.location}`}</p>)}</div>;
+  return <section aria-label="新旧范围对照" className="wb-material-warning">
+    <div className="wb-scope-comparison">{column("旧范围", previous)}
+      {current ? column("新范围", current) : <strong>新范围：待重新预检</strong>}</div>
+    {current && <p>请核对变化，重新确认后才会开始分析。</p>}
+  </section>;
+}
+
+function Card({ skill, preview, previous, evidence, view, feeSummary, onConfirm, onRebuild, disabled }: WorkbenchMaterialManifestCardProps) {
   const [pending, setPending] = useState(false), [conflict, setConflict] = useState(false);
   const [error, setError] = useState("");
   const busy = useRef(false);
@@ -34,21 +52,53 @@ function Card({ view, feeSummary, onConfirm, onRebuild, disabled }: WorkbenchMat
   const unsupported = new Set(view.unsupported.map(item => item.evidenceId));
   const invalid = conflict || view.state === "revoked";
 
+  function readability(item: MaterialSelection) {
+    if (!item.selected || item.exclusionReason != null || unsupported.has(item.evidenceId)) return "已略过";
+    const kind = evidence?.find(source => source.id === item.evidenceId)?.kind ?? item.sourceKey.split(":")[0];
+    if (kind === "report_excerpt") return "可读报告摘录";
+    if (kind === "local_file") {
+      if (preview) return item.locator.locationId ? "可读段落" : "可读正文（按预算抽样）";
+      if (item.locator.locationId) return "可读段落";
+      if (item.locator.parseVersion) return "可读正文（自动选段）";
+    }
+    return "仅作来源线索";
+  }
+  const local = manifest?.mode === "local_skill";
+  const labels = manifest?.materials.map(readability) ?? [];
+  const readable = labels.filter(label => label.startsWith("可读")).length;
+  const clues = labels.filter(label => label === "仅作来源线索").length;
+  const empty = local && !readable;
+
   function list(items: MaterialSelection[]) {
     return items.length ? <ul>{items.map(item => {
       const receipt = receipts.get(item.evidenceId);
+      const file = preview?.files.find(f => item.sourceKey === `local_file:${f.fileId}` && item.locator.locationId === f.locationId);
       return <li key={item.evidenceId}>
+        {file && <>
+          <strong>{file.filename}</strong>
+          <p>{file.totalPages ? `共 ${file.totalPages} 页 · 可用文字 ${file.textPages} 页` : "无物理页码"} · 解析版本 {file.parseVersion}</p>
+          <p>授权范围 {file.selectedRanges.map(([from, to]) => from === to ? `第 ${from} 页` : `第 ${from}–${to} 页`).join("、") || (file.locationId ? "指定段落" : "整篇")}
+            {file.locationId && ` · 仅定位 ${file.locationId}`}</p>
+          <p>预计读取 {file.estimatedPages.length ? `第 ${file.estimatedPages.join("、")} 页的摘录` : "以摘录清单为准"}，尚未发送</p>
+          {!!file.visualPendingPages.length && <p className="wb-material-warning">{file.visualPendingPages.length} 页视觉图表待复核（第 {file.visualPendingPages.join("、")} 页）</p>}
+          {!!file.unreadablePages.length && <p>无可用文字页 {file.unreadablePages.join("、")}</p>}
+        </>}
+        <details><summary><ResearchSource source={item.sourceKey} item={evidence?.find(source => source.id === item.evidenceId)} />
+          {local ? <small className="wb-material-badge">{readability(item)}
+            {item.locator.page && ` · 第 ${item.locator.page} 页`}{item.locator.locationId && ` · ${item.locator.locationId}`}</small>
+            : readability(item) === "已略过" ? "本轮略过" : "来源信息"}</summary>
         <strong>{item.sourceKey}</strong><p>固定版本：{item.pinnedRevision}</p>
         <p>范围：{item.locator.page ? `第 ${item.locator.page} 页` : "来源元数据"}
           {item.locator.section && ` · ${item.locator.section}`}{item.locator.locationId && ` · 定位 ${item.locator.locationId}`}</p>
         <p>{receipt ? statuses[receipt.status] : "暂无消费收据"}：
           {receipt?.reason ? reasons[receipt.reason] ?? receipt.reason : "以实际消费收据为准"}</p>
+        </details>
       </li>;
     })}</ul> : <p>未选择</p>;
   }
 
   async function confirm() {
-    if (busy.current || disabled || invalid || !view.canConfirm || !manifest) return;
+    if (busy.current || disabled || invalid || empty || !view.canConfirm || !manifest) return;
     busy.current = true; setPending(true); setError("");
     try { await onConfirm(manifest); }
     catch (failure) {
@@ -67,27 +117,35 @@ function Card({ view, feeSummary, onConfirm, onRebuild, disabled }: WorkbenchMat
   }
 
   return <section className="wb-material-manifest" aria-label="材料确认清单" aria-busy={pending}>
-    <h2>确认本次研究材料</h2>
+    <h2>{skill && <span>@{skill}</span>} 确认本次研究材料</h2>
     {invalid ? <div role="alert" className="wb-material-warning">
       <p>材料或权限已更新，此确认卡已失效，请重建后重新确认。</p>
+      {preview && view.state !== "revoked" && <ScopeComparison previous={previewScope(preview)} />}
       <button disabled={disabled || pending} onClick={() => void rebuild()}>重建确认卡</button>
     </div> : manifest && <>
-      <p>研究问题：{manifest.query}</p><p>检索范围：{manifest.days} 天 · 清单版本 {view.revision}</p>
+      {previous && preview && <ScopeComparison previous={previous} current={previewScope(preview)} />}
+      {preview && <p>预计最多调用 {preview.estimatedMaxCalls} 次</p>}
+      <p className="wb-question">{manifest.query}</p>
+      {local && <>
+        <p>可读正文 {readable} 条 · 仅作线索 {clues} 条 · 略过 {labels.length - readable - clues} 条</p>
+        {clues > 0 && <p>来源线索仅供核对，本技能不自动拉取外网全文。</p>}
+        {empty && <p role="alert" className="wb-material-warning">没有可读取的正文，请先上传并解析 PDF 或选择带原文段落的资料，再重新核对。</p>}
+      </>}
       <div className="wb-material-groups">
-        <section aria-label="公开资料"><h3>将用于本次检索的公开资料</h3>{list(publicMaterials)}</section>
-        <section aria-label="私有材料" className={unsupported.size ? "wb-material-warning" : "wb-material-private"}>
-          <h3>{manifest.mode === "deep_research" ? "未发送/未消费的私有材料" : "仅限本地处理的私有材料"}</h3>
-          {manifest.mode === "deep_research" && privateMaterials.length > 0
-            ? <p>本次仅检索公开资料，以下私有材料未传输、未消费</p>
-            : <p>私有材料仅限当前账号和本项目使用；确认卡不表示已经消费。</p>}
+        {!!publicMaterials.length && <section aria-label="公开资料">{list(publicMaterials)}</section>}
+        {!!privateMaterials.length && <section aria-label="私有材料">
+          {manifest.mode === "deep_research" && <p className="wb-material-warning">本次仅检索公开资料，以下私有材料未传输、未消费</p>}
           {list(privateMaterials)}
-        </section>
+        </section>}
+        {manifest.materials.some(item => !item.selected) && list(manifest.materials.filter(item => !item.selected))}
+        {!materials.length && <p>未选择材料</p>}
       </div>
-      <p>隐私范围：{manifest.mode === "deep_research" ? "远端仅允许公开资料检索" : "本地授权范围内处理"}；私有材料不进入公开查询。</p>
-      <p>费用确认：{feeSummary}</p>
-      <details><summary>确认摘要</summary><code>{manifest.digest}</code></details>
-      <button disabled={disabled || pending || !view.canConfirm} onClick={() => void confirm()}>
-        {pending ? "正在确认…" : view.state === "confirmed" ? "已确认" : "按以上材料和费用范围确认"}
+      {local ? <p className="wb-guard"><strong>数据与费用说明</strong>　授权摘录将发送至已配置的零留存（ZDR）模型端点执行分析，原文与产物仅归个人项目私密保存，不写入公开知识库且不用于模型训练；图表未人工视觉核查，{feeSummary}</p>
+        : <p>费用确认：{feeSummary}</p>}
+      <details><summary>确认摘要</summary><p>检索范围：{manifest.days} 天 · 清单版本 {view.revision}</p>
+        <p>私有材料仅限当前账号和本项目，不进入公开查询。选中不代表已读取。</p><code>{manifest.digest}</code></details>
+      <button disabled={disabled || pending || empty || !view.canConfirm} onClick={() => void confirm()}>
+        {pending ? "正在确认…" : view.state === "confirmed" ? "已确认" : "确认并开始分析"}
       </button>
     </>}
     {error && <p role="alert">{error}</p>}

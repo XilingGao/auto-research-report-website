@@ -1,0 +1,2700 @@
+{
+  "reviewedOn": "2026-12-05",
+  "items": [
+    {
+      "modId": "bidkv",
+      "kind": "direct",
+      "axis": "显存紧张时的抢占对象",
+      "reason": "vLLM 原生调度器可作为抢占对象的机制基线，按优先级或运行队列尾部选择。所核 BidKV 维护版用已计算词元估计释放量，按请求完成度和历史抢占次数估计扰动；实际重算耗时需要另测。原论文成果与该宿主维护路径分别引用。",
+      "localSources": [
+        {
+          "label": "效用、抢占接口与负向边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/README.md"
+        },
+        {
+          "label": "Qwen3.5 TP4 压力回放：两轮吞吐、抢占和策略调用",
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/e759add873a1f0a3d2f54b004c2eb650fc811245/archive/mod-git-20261022/website-source-vllm-hust-bidkv/snapshot/results/qwen35-evoscientist-20260929/README.md#L123-L150"
+        },
+        {
+          "label": "维护版 vLLM-HUST 选择器：释放量估计与扰动分数",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/src/bidkv/adapters/vllm_hust/selector.py#L720-L765"
+        },
+        {
+          "label": "SC 2026 BidKV 原论文",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/paper/bidkv.pdf"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 调度器 · 优先级与抢占源码",
+          "url": "https://github.com/vllm-project/vllm/blob/d81a40fe7403d8d8a04dc5d1d08df4c6c5e1eb24/vllm/v1/core/sched/scheduler.py",
+          "kind": "官方源码",
+          "version": "提交 d81a40fe · 源码内容 SHA 0eebefeca6",
+          "condition": "查 vLLM V1 Scheduler.schedule 的 allocate_slots 失败分支，优先级策略取排序最末的请求、FCFS 从运行队尾抢占，且检查是否能释放块。源码可证行为，文件未提供硬件负载或性能对照。",
+          "decisive": true
+        },
+        {
+          "label": "FastServe · NSDI 2026",
+          "url": "https://www.usenix.org/conference/nsdi26/presentation/wu-bingyang",
+          "kind": "论文实验",
+          "condition": "以 NSDI 2026 正式论文为准，逐输出 token 抢占、按输入长度加入反馈队列并换入换出 GPU/主机中间状态。作者报告相对 vLLM 最高 6.1×，不是早期预印本倍率，也不证明显存耗尽时哪个受害请求最优。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "prefix-router-migration",
+      "kind": "direct",
+      "axis": "按前缀缓存路由与负载均衡",
+      "reason": "与 Preble 同在跨副本请求路由处权衡缓存命中和负载。#19708 用会话键固定端点，与本项按实时前缀命中选端点有实质区别。",
+      "localSources": [
+        {
+          "label": "外部路由架构与可信恢复",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefix-router/blob/main/README.md"
+        },
+        {
+          "label": "负载评分与观测边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefix-router/blob/main/docs/lifecycle-load-signals.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Preble 原论文",
+          "url": "https://arxiv.org/abs/2407.00023",
+          "kind": "论文实验",
+          "condition": "论文 §4/Fig. 3。Mistral-7B 用 2/4 张 A6000，Llama-3 70B 用 8 张 H100（4 卡 TP 加 DP），覆盖 ToolBench、VideoQA、LooGLE 等五类负载，以 SGLang DP 为主要基线测平均/P99。一次性 50,000 请求压测只测全局调度器。",
+          "decisive": true
+        },
+        {
+          "label": "vllm-project/vllm-ascend#19708 · 为 Prefill 代理增加可选的会话亲和路由",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/19708",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 6c02126969 · 2026-10-30 合并",
+          "condition": "PR 报告隔离 Linux 环境 proxy 测试 35 通过。作者明确会话落同端点之后仍可能因逐出等原因未命中。",
+          "note": "机制参照 · 上游 proxy 以会话键和端点做 rendezvous hashing，初次预填充及重算用同一路径；默认仍按负载路由。 · 保留。本 MOD 按前缀索引和实时负载做决策；相同会话不等于缓存一定在该副本。",
+          "decisive": true,
+          "relationId": "rel-router-19708"
+        },
+        {
+          "label": "SGLang · RadixAttention 原论文",
+          "url": "https://arxiv.org/abs/2312.07104",
+          "kind": "论文实验",
+          "condition": "SGLang 论文运行时的 RadixAttention 与评估，共享精确前缀，对 agent、JSON、多轮和多模态等任务按原论文基线报告吞吐。没有缓存近似复用或任务质量门控的独立实验。"
+        },
+        {
+          "label": "arxiv:2502.04677 · k-LPM：在前缀复用与请求等待间折中",
+          "url": "https://arxiv.org/html/2502.04677v3",
+          "kind": "论文原文",
+          "version": "论文版本 v3",
+          "condition": "论文原文用于核实排序设计；此处只采用调度机制的比较，双方没有同条件的跨副本路由实验。",
+          "note": "边界参照 · k-LPM 在调度队列中将前缀复用与公平/排队取舍联系起来。 · 保留为排序参照。不能用同一执行队列策略替代副本路由的证据。",
+          "relationId": "rel-router-klpm"
+        }
+      ]
+    },
+    {
+      "modId": "qos-scheduler-migration",
+      "kind": "direct",
+      "axis": "SLO 作为调度控制量",
+      "reason": "原 DistServe 只对齐 SLO 目标，主要动作是 P/D 资源配置。Andes 估计逐请求 QoE 和抢占开销、QLM 做多模型队列编排，前者与本项时限排序在请求调度粒度上更接近。本地只有排序键/时限检查，不支持服务收益。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-qos-scheduler/blob/main/README.md"
+        },
+        {
+          "label": "SLO元数据与排序接口提案",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-qos-scheduler/blob/main/HOST_CONTRACT.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Andes 原论文 v2",
+          "url": "https://arxiv.org/html/2404.16283v2",
+          "kind": "论文实验",
+          "condition": "arXiv:2404.16283v2 §6.1–6.4。A100 4/8 卡，Phi-3-mini、Command R、Phi-3.5-MoE、Llama 3.1 70B，ShareGPT/摘要/代码，真实 BurstGPT 到达和合成 burst；评估 QoE、队列及调度开销。",
+          "decisive": true
+        },
+        {
+          "label": "QLM 原论文（作者 arXiv 版）",
+          "url": "https://arxiv.org/abs/2407.00047",
+          "kind": "论文实验",
+          "condition": "SoCC 2024 作者版 §8，用 vLLM 承载 Mistral-7B、Vicuna-13B 和 Llama-70B，实验台包括 30×A10 24 GB 与 50×A100 80 GB，ShareGPT 衍生负载，单/多模型分别评估吞吐和 SLO 达成。与本项每个请求的排序键验证不同。",
+          "decisive": true
+        },
+        {
+          "label": "DistServe 论文 · TTFT / TPOT goodput",
+          "url": "https://arxiv.org/abs/2401.09670",
+          "kind": "论文实验",
+          "condition": "arXiv:2401.09670，按论文给定模型/应用和两阶段 SLO 测每 GPU goodput，报告的倍数依赖 90% 达标条件。不是请求级队列策略或组内实现实验。"
+        },
+        {
+          "label": "vLLM 调度器 · 优先级与抢占源码",
+          "url": "https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 1e5355c846",
+          "condition": "查 vLLM V1 Scheduler.schedule 的 allocate_slots 失败分支，优先级策略取排序最末的请求、FCFS 从运行队尾抢占，且检查是否能释放块。源码可证行为，文件未提供硬件负载或性能对照。"
+        }
+      ]
+    },
+    {
+      "modId": "quality-bounded-inference",
+      "kind": "context",
+      "axis": "多调用任务与质量受限策略",
+      "reason": "语言运行时、缓存优化和延迟 SLO 都缺少以任务完成质量作为策略放行条件的对应决策，现有原文可作工作流和服务目标参照。",
+      "localSources": [
+        {
+          "label": "当前 ANISE 问题、方法、实现及证据状态",
+          "url": "https://github.com/vLLM-HUST/quality-bounded-inference-plugin/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "SGLang · RadixAttention 原论文",
+          "url": "https://arxiv.org/abs/2312.07104",
+          "kind": "论文实验",
+          "condition": "SGLang 论文运行时的 RadixAttention 与评估，共享精确前缀，对 agent、JSON、多轮和多模态等任务按原论文基线报告吞吐。没有缓存近似复用或任务质量门控的独立实验。",
+          "decisive": true
+        },
+        {
+          "label": "DistServe 论文 · TTFT / TPOT goodput",
+          "url": "https://arxiv.org/abs/2401.09670",
+          "kind": "论文实验",
+          "condition": "arXiv:2401.09670，按论文给定模型/应用和两阶段 SLO 测每 GPU goodput，报告的倍数依赖 90% 达标条件。不是请求级队列策略或组内实现实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "request-throttling-controller",
+      "kind": "provenance",
+      "axis": "复用 ThunderAgent 调度核心的效果与接入差异",
+      "reason": "HUST 复用固定版本官方 ThunderAgent 的程序级调度核心。以直接 vLLM 为基线，HUST 整批耗时下降 30.31%，反映程序级控制在该负载的整体效果。以官方实现为基线，HUST 完成速率达到其 96.49%，反映接入后的效果。FastServe 仅用于理解引擎内逐词抢占的控制粒度。",
+      "localSources": [
+        {
+          "label": "Program 状态与系统分工",
+          "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/README.md"
+        },
+        {
+          "label": "同引擎同输入三方验收：整批耗时与适配结果",
+          "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/docs/FINITE_PROGRAM_ACCEPTANCE_20261012.md#L3-L18"
+        }
+      ],
+      "sources": [
+        {
+          "label": "HUST、官方 ThunderAgent 与直接 vLLM 三方验收",
+          "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/docs/FINITE_PROGRAM_ACCEPTANCE_20261012.md#L3-L18",
+          "kind": "上游实现与适配验收",
+          "version": "报告修订 0d8560a · 官方调度核心 7ddc861",
+          "condition": "同一 Qwen2.5-14B 昇腾引擎、同输入、并发 32，128 个程序和 3,885 轮调用。直接 vLLM 7,427.39 秒、官方 ThunderAgent 4,994.27 秒、HUST 5,176.06 秒，各完成一次，零请求错误和词元偏差。",
+          "decisive": true
+        },
+        {
+          "label": "FastServe · NSDI 2026",
+          "url": "https://www.usenix.org/conference/nsdi26/presentation/wu-bingyang",
+          "kind": "论文实验",
+          "condition": "以 NSDI 2026 正式论文为准，逐输出 token 抢占、按输入长度加入反馈队列并换入换出 GPU/主机中间状态。作者报告相对 vLLM 最高 6.1×，不是早期预印本倍率，也不证明显存耗尽时哪个受害请求最优。",
+          "decisive": false
+        }
+      ]
+    },
+    {
+      "modId": "prefill-admission",
+      "kind": "direct",
+      "axis": "长短预填充如何分享一步预算",
+      "reason": "官方可分别限制长请求的并行 partial prefill 数和单步阈值，确有长请求占用预算与短请求先行的可比机制；Sarathi 只用作切块设计参照。",
+      "localSources": [
+        {
+          "label": "预算分配机制与参考结果",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-admission/blob/main/README.md"
+        },
+        {
+          "label": "后续 R10 负向单元",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 0.31.0 启动参数 · chunked prefill",
+          "url": "https://docs.vllm.ai/en/v0.31.0/cli/serve/",
+          "kind": "官方文档",
+          "condition": "vLLM v0.31.0 CLI，chunked prefill 的长阈值、max_long_partial_prefills、max_num_partial_prefills 与 token budget 选项。足以确认短提示可更早用到配额，未给本 MOD 工况下性能升降。",
+          "decisive": true
+        },
+        {
+          "label": "Sarathi-Serve · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/agrawal",
+          "kind": "论文实验",
+          "condition": "OSDI 2024 论文方法/评测。Mistral-7B 单 A100、Yi-34B 双 A100 的在线服务例子与同篇 vLLM 基线比较，在延迟目标下增加可服务负载。没有单独的 1–256 token 尾段规则实验。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM 调度器 · 优先级与抢占源码",
+          "url": "https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 1e5355c846",
+          "condition": "查 vLLM V1 Scheduler.schedule 的 allocate_slots 失败分支，优先级策略取排序最末的请求、FCFS 从运行队尾抢占，且检查是否能释放块。源码可证行为，文件未提供硬件负载或性能对照。"
+        }
+      ]
+    },
+    {
+      "modId": "capacity-tuning",
+      "kind": "context",
+      "axis": "活跃序列上限与缓存状态上限",
+      "reason": "分页和状态分组能作为资源模型背景；两份上游材料没有执行席位和持久状态席位分别设限的策略，36/54 是发布参数。",
+      "localSources": [
+        {
+          "label": "席位配置、固定资源与制作者",
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM PagedAttention 原论文",
+          "url": "https://arxiv.org/abs/2309.06180",
+          "kind": "论文实验",
+          "condition": "SOSP 2023 PagedAttention §5–6。Google Cloud A2 的 A100，OPT-13B/66B/175B 与 LLaMA-13B，覆盖不同卡数和请求序列分布，对比同篇既有服务系统的吞吐与延迟。组合收益不能拆给目录中的单项 MOD。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "short-prefill-tail",
+      "kind": "context",
+      "axis": "同处预填充尾段时如何排序",
+      "reason": "虽都为短工作释放预算，上游按长请求判定及剩余预算切块，原文未给出按剩余 1–256 token 的尾段优先队列。交付组合无单项消融。",
+      "localSources": [
+        {
+          "label": "优先范围和制作者",
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 0.31.0 启动参数 · chunked prefill",
+          "url": "https://docs.vllm.ai/en/v0.31.0/cli/serve/",
+          "kind": "官方文档",
+          "condition": "vLLM v0.31.0 CLI，chunked prefill 的长阈值、max_long_partial_prefills、max_num_partial_prefills 与 token budget 选项。足以确认短提示可更早用到配额，未给本 MOD 工况下性能升降。",
+          "decisive": true
+        },
+        {
+          "label": "Sarathi-Serve · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/agrawal",
+          "kind": "论文实验",
+          "condition": "OSDI 2024 论文方法/评测。Mistral-7B 单 A100、Yi-34B 双 A100 的在线服务例子与同篇 vLLM 基线比较，在延迟目标下增加可服务负载。没有单独的 1–256 token 尾段规则实验。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM 调度器 · 优先级与抢占源码",
+          "url": "https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 1e5355c846",
+          "condition": "查 vLLM V1 Scheduler.schedule 的 allocate_slots 失败分支，优先级策略取排序最末的请求、FCFS 从运行队尾抢占，且检查是否能释放块。源码可证行为，文件未提供硬件负载或性能对照。"
+        }
+      ]
+    },
+    {
+      "modId": "dla",
+      "kind": "direct",
+      "axis": "长度信息用于何时决策",
+      "reason": "用输出长度约束缓存容纳和准入是共同决策。补 S³ 原文，区分预测并处理预测错误与本地已知预算；FastServe 的输入长度只作背景。",
+      "localSources": [
+        {
+          "label": "已知预算与零触发结果登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "S³ · NeurIPS 2023",
+          "url": "https://proceedings.neurips.cc/paper_files/paper/2023/file/3a13be0c5dae69e0f08065f113fb10b8-Paper-Conference.pdf",
+          "kind": "论文实验",
+          "condition": "NeurIPS 2023 §3/§4。DistilBERT 预测输出长度桶，按 HBM 容量排批并处理低估。A100 80 GB、PCIe 4.0×8，在线与离线负载相对 FasterTransformer 等配置。组内用已知输出预算，0 次延后或抢占不能证明预测有效。",
+          "decisive": true
+        },
+        {
+          "label": "FastServe · NSDI 2026",
+          "url": "https://www.usenix.org/conference/nsdi26/presentation/wu-bingyang",
+          "kind": "论文实验",
+          "condition": "以 NSDI 2026 正式论文为准，逐输出 token 抢占、按输入长度加入反馈队列并换入换出 GPU/主机中间状态。作者报告相对 vLLM 最高 6.1×，不是早期预印本倍率，也不证明显存耗尽时哪个受害请求最优。"
+        },
+        {
+          "label": "DistServe 论文 · TTFT / TPOT goodput",
+          "url": "https://arxiv.org/abs/2401.09670",
+          "kind": "论文实验",
+          "condition": "arXiv:2401.09670，按论文给定模型/应用和两阶段 SLO 测每 GPU goodput，报告的倍数依赖 90% 达标条件。不是请求级队列策略或组内实现实验。"
+        }
+      ]
+    },
+    {
+      "modId": "scheduler-policy-lab",
+      "kind": "context",
+      "axis": "策略和宿主调度器的接口",
+      "reason": "只确认 scheduler 的队列、KV 分配和每步预算接点。CPU 策略快照隔离和插拔测试没有上游成套对照。",
+      "localSources": [
+        {
+          "label": "研究载体及当前状态",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-scheduler-policy-lab/blob/main/README.md"
+        },
+        {
+          "label": "观察和控制接口",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-scheduler-policy-lab/blob/main/HOST_CONTRACT.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 调度器 · 优先级与抢占源码",
+          "url": "https://github.com/vllm-project/vllm/blob/main/vllm/v1/core/sched/scheduler.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 1e5355c846",
+          "condition": "查 vLLM V1 Scheduler.schedule 的 allocate_slots 失败分支，优先级策略取排序最末的请求、FCFS 从运行队尾抢占，且检查是否能释放块。源码可证行为，文件未提供硬件负载或性能对照。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "mooncake",
+      "kind": "provenance",
+      "axis": "KV 与计算分离的系统落地",
+      "reason": "原论文是架构来源，HUST 分支的非 CUDA/昇腾传输接入是迁移；论文集群容量和吞吐不能登记为该分支成果。",
+      "localSources": [
+        {
+          "label": "原论文背景、思想及摘要结果",
+          "url": "https://www.usenix.org/conference/fast25/presentation/qin"
+        },
+        {
+          "label": "系统概览与上游来源",
+          "url": "https://github.com/vLLM-HUST/mooncake-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Mooncake · FAST 2025",
+          "url": "https://www.usenix.org/conference/fast25/presentation/qin",
+          "kind": "论文实验",
+          "condition": "FAST 2025 原系统，预填充/解码分池与集群 CPU/DRAM/SSD/NIC 的 KV 缓存架构，论文给实际 Kimi 工作负载和仿真/实验条件。论文指标属于上游系统，无法迁到 HUST 的 NPU/TCP 接入。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "mooncake-vllm-connectors",
+      "kind": "provenance",
+      "axis": "存储路径与 P/D 传输路径",
+      "reason": "本项对应上游 MooncakeStoreConnector 公开接口。存储卸载与 prefill→decode P2P 是不同路径，P2P 文档仅用来划清边界。",
+      "localSources": [
+        {
+          "label": "连接器功能与性能路径边界",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        },
+        {
+          "label": "vLLM 官方连接器与分离式预填充说明",
+          "url": "https://docs.vllm.ai/en/latest/features/disagg_prefill/"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM MooncakeStoreConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_store_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeStoreConnector 的配置、单机 CPU 卸载和分层存储。按兼容版本匹配 connector 角色、共享存储配置与块对齐，以实际 publish 的文档版为准。文档示例不提供本 MOD 的验证回执。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "pegaflow",
+      "kind": "direct",
+      "axis": "外置缓存及回读准入",
+      "reason": "持久外置 KV 的缓存层和数据移动可直接对照 LMCache。TailGuard 的按在途字节预算拒绝回读没有匹配在线结果，CALVO 排序只作该子问题的参照。",
+      "localSources": [
+        {
+          "label": "系统架构、上游归属与实验层级",
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/README.md"
+        },
+        {
+          "label": "当前研究机制与限制",
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/docs/tailguard.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "LMCache 原论文",
+          "url": "https://arxiv.org/abs/2510.09665",
+          "kind": "论文实验",
+          "condition": "arXiv:2510.09665，外置/多层 KV 池、批量复制、按层流水及 P/D 传输实验。原文的设备、块粒度及上游连接器版本属于 LMCache；PegaFlow 同 NPU 支持范围需对齐后才能比。",
+          "decisive": true
+        },
+        {
+          "label": "CALVO 原论文",
+          "url": "https://arxiv.org/abs/2603.21257",
+          "kind": "论文实验",
+          "condition": "arXiv:2603.21257v1 §4.1–4.3。单张 80 GB GPU，128 GB 本地 DRAM、512 GB 远端 DRAM、400 Gbps RDMA；vLLM 0.9.1、LMCache 0.3.1、Mooncake Store。Llama-3.1-8B-Instruct/Qwen2.5-14B-1M，LooGLE/ICL/代码负载，Poisson 到达。QPS 1.2 的 +61.67% 是相对 vLLM-LMCache 的 TTFT 达标率变化。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "pegaflow-vllm-connectors",
+      "kind": "direct",
+      "axis": "引擎连接器中的设备传输",
+      "reason": "连接器的保存/加载/完成边界和设备复制路径可以逐项比。P/D P2P 不等同于外置持久化，优先用 StoreConnector 和 LMCache 比存储路径。",
+      "localSources": [
+        {
+          "label": "服务与连接器职责",
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/README.md"
+        },
+        {
+          "label": "固定五点效果登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM MooncakeStoreConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_store_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeStoreConnector 的配置、单机 CPU 卸载和分层存储。按兼容版本匹配 connector 角色、共享存储配置与块对齐，以实际 publish 的文档版为准。文档示例不提供本 MOD 的验证回执。",
+          "decisive": true
+        },
+        {
+          "label": "LMCache 原论文",
+          "url": "https://arxiv.org/abs/2510.09665",
+          "kind": "论文实验",
+          "condition": "arXiv:2510.09665，外置/多层 KV 池、批量复制、按层流水及 P/D 传输实验。原文的设备、块粒度及上游连接器版本属于 LMCache；PegaFlow 同 NPU 支持范围需对齐后才能比。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "superload",
+      "kind": "direct",
+      "axis": "多层回读时哪些请求先走",
+      "reason": "双方明确按恢复工作量或预计加载时延改变请求先后。Bidaw 按驻留存储层分组后按 KV 大小排序，SuperLoad 在读盘与设备拷贝分别做，小请求指标与整体吞吐分开。",
+      "localSources": [
+        {
+          "label": "两阶段优先级及变块机制",
+          "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/library.md"
+        },
+        {
+          "label": "四配置同预算对照结果",
+          "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/evidence.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Bidaw · FAST 2026",
+          "url": "https://www.usenix.org/conference/fast26/presentation/hu-shipeng",
+          "kind": "论文实验",
+          "condition": "FAST 2026 §5，1×A800 80 GB、主机内存 200 GB、4 块 SATA SSD 的 RAID-5 约 1.5 GB/s、PCIe 4。OPT/Qwen 多个尺寸，私有交互会话与公开多轮负载；对比 CachedAttention、FlashGen 等方案。结果为整体响应延迟/吞吐。",
+          "decisive": true
+        },
+        {
+          "label": "CALVO 原论文",
+          "url": "https://arxiv.org/abs/2603.21257",
+          "kind": "论文实验",
+          "condition": "arXiv:2603.21257v1 §4.1–4.3。单张 80 GB GPU，128 GB 本地 DRAM、512 GB 远端 DRAM、400 Gbps RDMA；vLLM 0.9.1、LMCache 0.3.1、Mooncake Store。Llama-3.1-8B-Instruct/Qwen2.5-14B-1M，LooGLE/ICL/代码负载，Poisson 到达。QPS 1.2 的 +61.67% 是相对 vLLM-LMCache 的 TTFT 达标率变化。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "kvcompress-ascend",
+      "kind": "direct",
+      "axis": "中段 token 怎么保留",
+      "reason": "对照局限在历史 token 保留/淘汰与容量约束。H2O 重频分数、PyramidKV 分层预算和本地物理块变更需分别写，不可借论文证明混合状态兼容。",
+      "localSources": [
+        {
+          "label": "TriAttention 来源、团队及单对照结果",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-kvcompress-hust/blob/d6de5765fd992b5a130519d2086d12c4afca7885/README.md"
+        },
+        {
+          "label": "选择、事务和混合状态机制",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-kvcompress-hust/blob/d6de5765fd992b5a130519d2086d12c4afca7885/docs/design/methods.md"
+        },
+        {
+          "label": "TP2 SWE C4 固定结果：每卡输出吞吐与首词元时延",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aa041953616fa170014a0c7f43fb06bf1c59b846/archive/mod-targeted-20261023/compress-history/snapshot/docs/results/evidence/kvcompress-qwen35-20261017-v010-swe-pair.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "H2O 原论文",
+          "url": "https://arxiv.org/abs/2306.14048",
+          "kind": "论文实验",
+          "condition": "arXiv:2306.14048 §5.2，T4 16 GB 和 A100 80 GB，OPT 模型，固定长度合成请求及 XSUM。20% KV 预算与 FlexGen、DeepSpeed、Accelerate 比；硬件、batch、是否 CPU offload 均按每张表的记录读，不能把 token 预算等同于本项物理块占用。",
+          "decisive": true
+        },
+        {
+          "label": "PyramidKV 原论文",
+          "url": "https://arxiv.org/abs/2406.02069",
+          "kind": "论文实验",
+          "condition": "arXiv:2406.02069，原论文以 LongBench 检查小 KV 预算下质量，并有 needle-in-a-haystack 实验。文中保留比例对应原模型分层预算，不是昇腾 2 GiB 部署收益。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "kv-tiering-migration",
+      "kind": "direct",
+      "axis": "分层缓存何时移出和恢复",
+      "reason": "设备/主机/第二层的迁移与恢复决策可比。当前对照是设计层，本站仅有写出观测，不具备回读性能结论；AdaptCache 另有有损压缩维度。",
+      "localSources": [
+        {
+          "label": "准入、放置及生命周期设计",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-tiering/blob/main/docs/architecture.md"
+        },
+        {
+          "label": "两层／三层评测与归档状态",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-tiering/blob/main/docs/evaluation-index.zh-CN.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。",
+          "decisive": true
+        },
+        {
+          "label": "AdaptCache 原论文",
+          "url": "https://arxiv.org/abs/2509.00105",
+          "kind": "论文实验",
+          "condition": "arXiv:2509.00105，按缓存条目选压缩方式、速率和存放设备。论文用三类任务比较静态压缩基线，在相同质量或加载延迟量化折中，不能说明本地未知自适应算法。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "knorm-migration",
+      "kind": "direct",
+      "axis": "用 Key 范数还是注意力打分淘汰",
+      "reason": "L2 原论文给出范数作为保留/驱逐评分，本项在块粒度落地并更新块表。H2O 用累计注意力比较评分，单卡淘汰通过不是任务质量或节省字节证明。",
+      "localSources": [
+        {
+          "label": "KNorm 思想、块表修复、历史环境与当前状态",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-knorm/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "L2 Norm-Based KV Compression · EMNLP 2024",
+          "url": "https://aclanthology.org/2024.emnlp-main.1027/",
+          "kind": "论文实验",
+          "condition": "EMNLP 2024，L2 范数用于筛历史 Key token，论文按语言建模、needle 和 passkey 任务验证可压缩比例。证据是 token 级质量和保留比例，不能推导以块为粒度的 NPU 性能。",
+          "decisive": true
+        },
+        {
+          "label": "H2O 原论文",
+          "url": "https://arxiv.org/abs/2306.14048",
+          "kind": "论文实验",
+          "condition": "arXiv:2306.14048 §5.2，T4 16 GB 和 A100 80 GB，OPT 模型，固定长度合成请求及 XSUM。20% KV 预算与 FlexGen、DeepSpeed、Accelerate 比；硬件、batch、是否 CPU offload 均按每张表的记录读，不能把 token 预算等同于本项物理块占用。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "pyramidkv-ascend-migration",
+      "kind": "provenance",
+      "axis": "算法原型与昇腾分页迁移",
+      "reason": "明确的算法来源与昇腾宿主迁移，论文证明分层预算在自己的模型任务上有效。本项 2 GiB KV 限制下的实测不代表论文性能或其他预算。",
+      "localSources": [
+        {
+          "label": "独立适配器及事务机制",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-pyramidkv-hust/blob/ea713133e92e8507b86c97212a18bdd9c8c917ed/docs/host-contract.md"
+        },
+        {
+          "label": "rc1 质量、服务及容量完整报告",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/pyramidkv-standalone-effects-20261103/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "PyramidKV 原论文",
+          "url": "https://arxiv.org/abs/2406.02069",
+          "kind": "论文实验",
+          "condition": "arXiv:2406.02069，原论文以 LongBench 检查小 KV 预算下质量，并有 needle-in-a-haystack 实验。文中保留比例对应原模型分层预算，不是昇腾 2 GiB 部署收益。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "quantized-kv-cache-migration",
+      "kind": "direct",
+      "axis": "KV 缓存量化研究对照",
+      "reason": "对照对象是历史 KV 的位宽、分组、残差和内核接入。KIVI 是其中 INT4 路径的方法来源；Octave 是另一可比实现。分别标明低位格式，而非合算收益。",
+      "localSources": [
+        {
+          "label": "两方案机制与功能表",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/README.md"
+        },
+        {
+          "label": "当前 INT8 接入边界",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/int8-host-integration.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "arxiv:2402.02750 · KIVI：分别量化 Key 与 Value",
+          "url": "https://arxiv.org/html/2402.02750v2",
+          "kind": "论文原文",
+          "version": "论文版本 v2",
+          "condition": "原文在 Llama、Falcon、Mistral 等模型测质量、吞吐和显存。",
+          "note": "方法来源 · KIVI 采用非对称 2 bit，Key 按通道而 Value 按 token，结合近期全精度区与分组压缩历史。 · 确认方法来源。本地 INT4 不能沿用论文位宽或吞吐数字。",
+          "decisive": true,
+          "relationId": "rel-quant-kivi"
+        },
+        {
+          "label": "vllm-project/vllm#59774 · 为 AMD GPU 增加原生低位 Octave KV 缓存后端",
+          "url": "https://github.com/vllm-project/vllm/pull/59774",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 678cc6e19d · 2026-10-26 合并",
+          "condition": "PR 对 RDNA3 与 MI300X 分别选择 FP16 与 AITER FP8 基线。详细数据与容量口径见本站主对照。",
+          "note": "机制参照 · ROCM_OCTAVE 将 3–4 位缓存读取接入原生 HIP 注意力路径，适用全注意力层。 · 保留。设备后端、位宽、head size 和实验基线均与本地不同。",
+          "decisive": true,
+          "relationId": "rel-quant-octave"
+        },
+        {
+          "label": "昇腾 INT4 布局与限制",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/schemes/kivi-int4.md",
+          "kind": "本项目设计",
+          "version": "源码内容 SHA af03e82a18",
+          "condition": "冻结提交 a04488dd。INT4 历史缓存的 layout 与字节公式，以 head=128、group=128 得单侧 72 对 FP16 256 字节。仅几何计算。"
+        },
+        {
+          "label": "昇腾宿主适配",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/int4-host-integration.md",
+          "kind": "本项目集成",
+          "version": "源码内容 SHA c732c5d72c",
+          "condition": "冻结提交 a04488dd。规定 host CLI、dtype、native attention 接入及支持边界。接口说明，与设备跑通和整机性能分开。"
+        },
+        {
+          "label": "昇腾端到端服务记录",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/serving-verification-20261003.md",
+          "kind": "本项目验证",
+          "version": "源码内容 SHA 835c60cacd",
+          "condition": "冻结提交 a04488dd 的 10 月 3–4 日服务记录。2×910B2、CANN 9.1.0，先在 Qwen2.5-1.5B-Instruct 做三组 serve，随后 Qwen3.5-35B-A3B 功能跑通。稠密模型容量记录与混合模型吞吐分开。"
+        },
+        {
+          "label": "动态 INT8 固定补证报告",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/80f15e175962c9b1b155815df796ba5d1daffe2d/reports/tech-outcomes-20261117/quantized-kv-cache/README.md",
+          "kind": "本项目验证",
+          "version": "源码内容 SHA 5fdcdb73c2",
+          "condition": "冻结提交 80f15e17。历史补证是 Qwen3.5-35B-A3B、BF16 权重、TP2，2×910B2，auto/INT8 两臂；合成重复文本 30,720 输入/2,048 强制输出，1,800 s 含排空。该范围不支持 INT4 或任务质量结论。"
+        }
+      ]
+    },
+    {
+      "modId": "simllm-migration",
+      "kind": "direct",
+      "axis": "近似会话前缀与非前缀片段复用",
+      "reason": "CacheBlend 在原位置改变或跨 chunk 复用时局部重算；本项相似会话前缀并保留混合状态，二者可对照复用边界和错配代价。APC 是精确命中基线。",
+      "localSources": [
+        {
+          "label": "匹配与混合状态机制",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-simllm-hust/blob/main/README.md"
+        },
+        {
+          "label": "准入、TTFT 与答案质量诊断",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/simllm-issue3-ttft-admission-20261102/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "CacheBlend 原论文",
+          "url": "https://arxiv.org/abs/2405.16444",
+          "kind": "论文实验",
+          "condition": "arXiv:2405.16444 §7.1，128 GB RAM、A40 GPU、1 TB NVMe。Mistral-7B 和 8-bit Yi-34B 用单 A40，8-bit Llama-70B 用双 A40。四类 RAG 数据上对比全量重算、直接复用与选择性重算，测质量和 TTFT。未覆盖循环状态。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM 自动前缀缓存设计",
+          "url": "https://docs.vllm.ai/en/latest/design/prefix_caching/",
+          "kind": "官方文档",
+          "condition": "vLLM APC 设计的 Block Hashing、分配、命中与逐出示例，涉及父块哈希、块 token、额外身份和引用。示例解释行为，未给被核 MOD 的同配置服务复验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "kv-materialization-arrival-control",
+      "kind": "direct",
+      "axis": "复用边界选择和准入排序",
+      "reason": "仅 CacheFlow 的每请求内按代价划分读取/重算可支撑主对照。两条 PR 处理队列先后，其中 #66558 仍是 CPU 测试/模拟草稿，单列为相邻参照。",
+      "localSources": [
+        {
+          "label": "动作、切点实现、M1/M2 与跨协议边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-materialization-arrival-control/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "arxiv:2604.25080 · CacheFlow：联合规划重算与 KV 加载",
+          "url": "https://arxiv.org/html/2604.25080v2",
+          "kind": "论文原文",
+          "version": "论文版本 v2",
+          "condition": "论文原文提供自己的服务实验配置；项目材料提供实际块边界的跳算计数。",
+          "note": "机制参照 · CacheFlow 联合规划重算与读取，使两者重叠并用策略决定缓存载入和重算的切分。 · 保留。优先比较决策粒度，以及连接器、IO 并发和块对齐假设。",
+          "decisive": true,
+          "relationId": "rel-kvm-cacheflow"
+        },
+        {
+          "label": "vllm-project/vllm#54625 · 增加基于驻留前缀的缓存感知准入排序",
+          "url": "https://github.com/vllm-project/vllm/pull/54625",
+          "kind": "原 PR",
+          "version": "已合并 · PR head f1b9e5b890 · 2026-11-04 合并",
+          "condition": "原 PR 的排序规则保留 blocked/已经计算过的请求位置，并有回归用例；不会直接测量一个请求内的重算切点。",
+          "note": "边界参照 · 默认关闭的 bounded look-ahead 在 FCFS 等待窗内把 GPU 前缀命中请求提前，绕开首个冷请求把已有前缀挤掉的情况。 · 保留为准入顺序参照；MOD 的重点是在哪个块切换复用与计算。",
+          "decisive": true,
+          "relationId": "rel-kvm-54625"
+        },
+        {
+          "label": "vllm-project/vllm#66558 · 将 KV 连接器命中计入缓存感知准入",
+          "url": "https://github.com/vllm-project/vllm/pull/66558",
+          "kind": "原 PR",
+          "version": "草稿，未合并 · PR head 6075903ef5",
+          "condition": "作者记录过 32 个 30k-prefix 请求的 CPU 调度成本和会话模拟。GitHub 当前记录未合并。 原 PR 使用 Apple Silicon CPU，以 main 821851eab 为参照。24 个会话、20 GiB LRU 是模拟；文中明确 GPU 验证和模型评估尚未做。",
+          "note": "未合并提案 · 在 #54625 排序上新增只读 connector 查询，将单 CPU tier 的命中也纳入，且每步最多查两次。 · 保留为提案证据。本项目的块级控制和集成上线不能用这条记录背书。",
+          "decisive": true,
+          "relationId": "rel-kvm-66558"
+        },
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。"
+        }
+      ]
+    },
+    {
+      "modId": "gdn-state-codec",
+      "kind": "context",
+      "axis": "循环状态保留量与状态格式",
+      "reason": "#69401 少写不会使用的检查点，没有改变保留状态的表示或恢复过程。只能对照写入量和保存路径，不能当同类编解码器。",
+      "localSources": [
+        {
+          "label": "机制载体与版本状态",
+          "url": "https://github.com/vLLM-HUST/gdn-state-codec/blob/main/README.md"
+        },
+        {
+          "label": "当前资格与原件索引",
+          "url": "https://github.com/vLLM-HUST/gdn-state-codec/blob/main/catalog.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vllm-project/vllm#69401 · 只写入实际使用的 FlashInfer GDN 预填充检查点",
+          "url": "https://github.com/vllm-project/vllm/pull/69401",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 7ba4f32c58 · 2026-11-24 合并",
+          "condition": "1×B300、Qwen3.8-Flash-Next-FP8 的混合预填充步，PR 报 GDN kernel 约下降至少 34%，使用状态及输出位等；整模吞吐噪声不足以分辨。",
+          "note": "机制参照 · GDN prefill 使用 FlashInfer 0.7.4 的 checkpoint_state_indices，只生成会被读取的状态。 · 保留。先减少不必保存的状态，再比较本项压缩必须保存状态的额外成本。",
+          "decisive": true,
+          "relationId": "rel-gdn-69401"
+        },
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "kv-controller",
+      "kind": "context",
+      "axis": "当前轮结束后的下一轮缓存准备",
+      "reason": "py-kvcache 对已经排队的请求预读 NVMe，本项在下一轮请求出现前按程序/会话状态决定预热。触发时点和错误预测开销不同，插件登记数值缺原报告。",
+      "localSources": [
+        {
+          "label": "研究职责与历史效果登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        },
+        {
+          "label": "控制器职责和已验证后端能力",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/ride-control-plane-20261106/source/docs/architecture/CONTROLLER_ROADMAP.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "py-kvcache 原论文",
+          "url": "https://arxiv.org/abs/2609.11744",
+          "kind": "论文实验",
+          "condition": "arXiv:2609.11744，§7，用 Qwen3 等测 LongBench、SCBench、合成和 Bailian 回放，覆盖 RTX 4000 Ada 与 H100 配置。80k SSD-only 相对 LMCache 结果与 H100 实际 trace 无收益属于不同工况。",
+          "decisive": true
+        },
+        {
+          "label": "LMCache 原论文",
+          "url": "https://arxiv.org/abs/2510.09665",
+          "kind": "论文实验",
+          "condition": "arXiv:2510.09665，外置/多层 KV 池、批量复制、按层流水及 P/D 传输实验。原文的设备、块粒度及上游连接器版本属于 LMCache；PegaFlow 同 NPU 支持范围需对齐后才能比。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "hust-m01-correction",
+      "kind": "context",
+      "axis": "草稿接受后的状态校正",
+      "reason": "混合缓存与投机解码资料只界定宿主状态和回滚契约，未对应本项进度快照校正和当前请求所有权核查。",
+      "localSources": [
+        {
+          "label": "冻结实现职责、依赖与效果边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/m01-correction/README.md"
+        },
+        {
+          "label": "r6 compile-only 预热修复记录",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "hust-joint-packed",
+      "kind": "direct",
+      "axis": "锁页主机缓冲的组织单位",
+      "reason": "双方在 CPU 锁页/注册边界合并缓冲。粒度不同（对象和 dtype 对照每 rank），可比申请次数、注册、释放时点。4 GiB 组合登记不是单项节省。",
+      "localSources": [
+        {
+          "label": "合并规则、预算与组合证据",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/packed-host/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vllm-project/vllm#60130 · SimpleCPUOffload 按 rank 统一主机映射，并可选 HugeTLB 大页",
+          "url": "https://github.com/vllm-project/vllm/pull/60130",
+          "kind": "原 PR",
+          "version": "已合并 · PR head e5cccbd740 · 2026-11-07 合并",
+          "condition": "作者报告早期版本 TP2、每 rank 64 GiB 时初始化 20.2 s→19.0 s；其 128 GiB pinning 速度与普通页不同，传输约 42 GB/s。",
+          "note": "机制参照 · SimpleCPUOffload 每个 rank 分配一个映射，原 CPU KV 以 view 接入，注册分块且不切开 KV 块，可选 1 GB 或 2 MB HugeTLB。 · 保留。组内按对象归并，生命周期和粒度与整个 rank 的缓冲不同。",
+          "decisive": true,
+          "relationId": "rel-packed-60130"
+        },
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "state-page-copy",
+      "kind": "context",
+      "axis": "状态页布局与传输边界",
+      "reason": "文档给普通缓存页传输和状态组布局，没有明确等待前序访问并从快照按状态类型复制这一合同。16/16 是本地一致性。",
+      "localSources": [
+        {
+          "label": "具体复制协议与原生服务验证",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/state-page-copy/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ascend-adaptive-quantized-kv",
+      "kind": "no",
+      "axis": "自动选择精度和适用条件",
+      "reason": "公开项目只有安装检查，无法确认调节条件、选位宽或退回策略。AdaptCache 仅是可追查方向，不能建立机制对应。",
+      "localSources": [
+        {
+          "label": "当前唯一可核对的项目登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Quantized KV Cache 指南",
+          "url": "https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache/",
+          "kind": "官方文档",
+          "condition": "列量化缓存 dtype、scaling factor 和加载校准配置，支持项依版本和硬件。没有任何由该文档验证的昇腾自适应精度选择实验。",
+          "decisive": true
+        },
+        {
+          "label": "AdaptCache 原论文",
+          "url": "https://arxiv.org/abs/2509.00105",
+          "kind": "论文实验",
+          "condition": "arXiv:2509.00105，按缓存条目选压缩方式、速率和存放设备。论文用三类任务比较静态压缩基线，在相同质量或加载延迟量化折中，不能说明本地未知自适应算法。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "stateaxis-automatic-prefix-cache",
+      "kind": "direct",
+      "axis": "内容索引、匹配和保护正在使用的缓存",
+      "reason": "可以对照精确块索引、命中、引用保护与逐出；本项另有租约与碰撞校验。历史实验观察到 8 次插入、6 次淘汰、0 次命中，覆盖插入与淘汰的生命周期检查。命中后的复用路径和性能收益待验证。",
+      "localSources": [
+        {
+          "label": "内容寻址、租约机制及历史关闭结果",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/archive/mod-git-20261021/stateaxis-automatic-prefix-cache/snapshot/README.md#L13-L21"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 自动前缀缓存设计",
+          "url": "https://docs.vllm.ai/en/latest/design/prefix_caching/",
+          "kind": "官方文档",
+          "condition": "vLLM APC 设计的 Block Hashing、分配、命中与逐出示例，涉及父块哈希、块 token、额外身份和引用。示例解释行为，未给被核 MOD 的同配置服务复验。",
+          "decisive": true
+        },
+        {
+          "label": "SGLang · RadixAttention 原论文",
+          "url": "https://arxiv.org/abs/2312.07104",
+          "kind": "论文实验",
+          "condition": "SGLang 论文运行时的 RadixAttention 与评估，共享精确前缀，对 agent、JSON、多轮和多模态等任务按原论文基线报告吞吐。没有缓存近似复用或任务质量门控的独立实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "stateaxis-async-kv-transfer",
+      "kind": "context",
+      "axis": "异步传输的身份和完成提交",
+      "reason": "通用异步数据移动不能证明代际、租约和显式提交的组合。上游资料只能对比完成通知与清理，333.7 ms 属指定历史恢复诊断。",
+      "localSources": [
+        {
+          "label": "异步协调机制及R5真实NPU组件实验",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/archive/mod-git-20261021/stateaxis-async-kv-transfer/snapshot/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        },
+        {
+          "label": "LMCache 原论文",
+          "url": "https://arxiv.org/abs/2510.09665",
+          "kind": "论文实验",
+          "condition": "arXiv:2510.09665，外置/多层 KV 池、批量复制、按层流水及 P/D 传输实验。原文的设备、块粒度及上游连接器版本属于 LMCache；PegaFlow 同 NPU 支持范围需对齐后才能比。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ascend-mapped-kv-offload",
+      "kind": "context",
+      "axis": "映射主机内存和分块传输",
+      "reason": "现有 CPU offloading 基线以主机层搬运为主，不能确认同类设备直接访问固定映射内存。本站仅安装和能力检查。",
+      "localSources": [
+        {
+          "label": "预期设计、已提取内容与未实现边界",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-mapped-kv-offload-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "diffspec",
+      "kind": "context",
+      "axis": "草稿读哪些历史与何时能复用草稿块",
+      "reason": "#61589 解决草稿块身份与复用边界；DiffSpec 用目标查询筛选草稿读哪些历史。两者同处草稿 KV，决策与收益指标不同。",
+      "localSources": [
+        {
+          "label": "检索、缓存实现及当前兼容范围",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-hust-diffspec/blob/main/README.md"
+        },
+        {
+          "label": "专项回归与历史效果摘要",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vllm-project/vllm#61589 · 用前瞻 token 块哈希支持 EAGLE 前缀缓存",
+          "url": "https://github.com/vllm-project/vllm/pull/61589",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 9cc08bfe36 · 2026-10-26 合并",
+          "condition": "PR 在 GB200 节点运行相关测试，报告 1,256 项通过；作者同时说明不同混合状态每块可能为 544–1,600 token。",
+          "note": "边界参照 · 本地草稿 KV 的块哈希纳入块后的 lookahead token，避免命中时少复用一块；启用任意 KV connector 时暂保留旧哈希。 · 保留为投机缓存正确性的参照。DiffSpec 仍需独立验证历史块检索与回滚。",
+          "decisive": true,
+          "relationId": "rel-diffspec-61589"
+        },
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vspec",
+      "kind": "direct",
+      "axis": "复杂负载下动态决定草稿规模",
+      "reason": "在动态草稿预算这一轴上可以比较机制。EAGLE-2 按上下文置信度扩展候选树，vSpec 按运行记录切换长度和图。历史 GSM8K 使用 Target-only 基线，动态长度相对最佳固定长度的增量和新版 Qwen3.5 性能需要各自的对照。",
+      "localSources": [
+        {
+          "label": "0.15.3 算法路径及修订",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/blob/4f6dc9ce7236a2ef9d122382529fc7c2b6e26aaf/README.md"
+        },
+        {
+          "label": "状态适配、构建和冷启动边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/blob/4f6dc9ce7236a2ef9d122382529fc7c2b6e26aaf/docs/v0.15.1-reproduction.md"
+        },
+        {
+          "label": "历史 Qwen2.5 GSM8K：吞吐、耗时与正确数原表",
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/9b81690f767aca56524ec6651535a9b8d484a4c3/archive/mod-git-20261022/website-source-vllm-hust-vSpec/snapshot/docs/gsm8k_b128_recovery_and_arc_easy_20260913.md#L19-L31"
+        },
+        {
+          "label": "0.15.3 正确性修订及 Qwen3.5 单轮得分",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/pull/20"
+        }
+      ],
+      "sources": [
+        {
+          "label": "EAGLE-2 原论文",
+          "url": "https://arxiv.org/abs/2406.16858",
+          "kind": "论文实验",
+          "condition": "arXiv:2406.16858，论文报告三个模型系列及六项任务上的动态置信度草稿树，比较 EAGLE-1、无投机等基线。报告的 20%–40% 相对 EAGLE-1，不等同于 vSpec 的历史倍率。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "hybrid-spec",
+      "kind": "context",
+      "axis": "投机回滚后如何恢复混合状态",
+      "reason": "两份文档分别解释投机验证和混合缓存分组，未核到同一实现用同类候选槽归属合同处理双类状态回滚。18/18 仅为本地限定验证。",
+      "localSources": [
+        {
+          "label": "状态合同、实机结果与当前实现",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-hybrid-spec/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "cuda-mtp",
+      "kind": "provenance",
+      "axis": "模型提供 MTP 与引擎接线的边界",
+      "reason": "DeepSeek 报告和 vLLM 官方文档说明 MTP 方法及宿主入口。组内是 CUDA 接线/验证，不是同硬件对照；原两臂前缀缓存开关不同。",
+      "localSources": [
+        {
+          "label": "原生MTP carrier与资格边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-cuda-mtp/blob/main/README.md"
+        },
+        {
+          "label": "实机配置、吞吐、容量和输出差异",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-cuda-mtp/blob/main/experiments/a6000-pp4/RESULTS.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "DeepSeek-V3 技术报告 · MTP",
+          "url": "https://arxiv.org/abs/2412.19437",
+          "kind": "论文/技术报告",
+          "condition": "arXiv:2412.19437，§2.2 MTP 训练目标与推理时用法。训练/模型 benchmark 有自身计算栈，没有针对 CUDA MOD 的 PP4 开关消融。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ascend-quant-toolkit",
+      "kind": "direct",
+      "axis": "离线压缩工具的产物和宿主兼容",
+      "reason": "只有 LLM Compressor 可作为离线压缩配方、产物与 loader 契约的直接工程参照。SparseGPT 是权重剪枝背景，不能证明 W8A8 的正确性、兼容性或收益。",
+      "localSources": [
+        {
+          "label": "配方、验证器及分工",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quant-hust/blob/main/README.md"
+        },
+        {
+          "label": "真实产物与测量边界",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quant-hust/blob/main/docs/artifacts/qwen35-w4a8-gdnw8a8-tp1-20261023.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "LLM Compressor 官方仓库",
+          "url": "https://github.com/vllm-project/llm-compressor/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA f21b01225e",
+          "condition": "官方仓库的 recipes、oneshot 和 compressed-tensors 输出例子，提供压缩方案与 vLLM loader 之间的契约；没有该昇腾 BF16 保留、分片和服务性能的对照。",
+          "decisive": true
+        },
+        {
+          "label": "SparseGPT 原论文",
+          "url": "https://arxiv.org/abs/2301.00774",
+          "kind": "论文实验",
+          "condition": "arXiv:2301.00774，一次性剪枝 OPT-175B、BLOOM-176B 等模型，以困惑度和剪枝耗时衡量不同稀疏密度。验证权重稀疏与剪枝，不验证昇腾激活量化产物。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "slicegpt-migration",
+      "kind": "provenance",
+      "axis": "SliceGPT 论文与昇腾适配",
+      "reason": "PROVENANCE 指向同一上游方法，组内交付是校准、转换与昇腾宿主检查。离线 44 项检查和原论文 GPU 吞吐分属不同证据。",
+      "localSources": [
+        {
+          "label": "离线/Runtime 管线与边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/main/README.md"
+        },
+        {
+          "label": "上游来源、历史贡献和本次增量",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/main/PROVENANCE.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "SliceGPT 原论文",
+          "url": "https://arxiv.org/abs/2401.15024",
+          "kind": "论文实验",
+          "condition": "arXiv:2401.15024，论文表 2 用 OPT-66B 与 Llama-2-70B，batch 1、生成 128 token，分别在 A100 40 GB 和 Quadro RTX6000 24 GB 比 dense 与 25% 结构裁剪，两臂 GPU 数量不同。另报告零样本质量，本地转换检查适用另一宿主。",
+          "decisive": true
+        },
+        {
+          "label": "HUST 贡献说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/9b568cb6c925d244d55761f221d78053752cb3be/PROVENANCE.md",
+          "kind": "本项目溯源",
+          "version": "源码内容 SHA 460ae9edbd",
+          "condition": "冻结提交 9b568cb 的 PROVENANCE。识别上游来源和组内的产物、宿主适配，未提供新宿主整模吞吐或精度证明。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "adm",
+      "kind": "context",
+      "axis": "DP 各 rank 共识需要交换什么",
+      "reason": "DP 部署指南证明同步存在，但公开参照未给与该 MOD 相同的每步元数据字段压缩和集体调用合并。+0.80% 亦对比上一版 ADM。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/ascend-distributed-metadata/blob/main/README.md"
+        },
+        {
+          "label": "三组会话及CPU调用原始汇总",
+          "url": "https://github.com/vLLM-HUST/ascend-distributed-metadata/blob/main/qualifications/qwen3moe-dp4-int64-word-20260928.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Data Parallel Deployment 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/",
+          "kind": "官方文档",
+          "condition": "vLLM Data Parallel Deployment 的 DP worker、MoE 协作与服务布置。用于确认同步/拓扑要求，没有逐步元数据字打包 A/B。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "unified-communication-migration",
+      "kind": "direct",
+      "axis": "通信策略与进程组所有权",
+      "reason": "PyNCCL 可用作同一层次的宿主设备 communicator 基线，核初始化/复用进程组、collective 委派和销毁责任；本地 HCCL TP2 smoke 支持功能，不能推导跨设备性能。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-unified-comm/blob/main/README.md"
+        },
+        {
+          "label": "通信所有权与委派合同",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-unified-comm/blob/main/HOST_CONTRACT.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM PyNCCL Communicator 源码",
+          "url": "https://github.com/vllm-project/vllm/blob/main/vllm/distributed/device_communicators/pynccl.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 8361b9c9cd",
+          "condition": "PyNcclCommunicator 构造、rank/world size、通信标识同步及 all_reduce/all_gather 的处理。源码确定 CUDA 宿主 API，不能把 NCCL 返回行为或基准移到 HCCL。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Data Parallel Deployment 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/serving/data_parallel_deployment/",
+          "kind": "官方文档",
+          "condition": "vLLM Data Parallel Deployment 的 DP worker、MoE 协作与服务布置。用于确认同步/拓扑要求，没有逐步元数据字打包 A/B。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "split-batch-full-graph-migration",
+      "kind": "direct",
+      "axis": "分批次与全图并行的执行参照",
+      "reason": "两边都将一个批次拆开让计算与通信重叠。#63483 为纯 TP ROCm MRV2 真机，上游结论不能填本地尚缺的在线拆批证据。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/README.md"
+        },
+        {
+          "label": "当前入口与逐算子交付状态",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/docs/delivery-inventory.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "纯 TP 双批重叠 PR #63483",
+          "url": "https://github.com/vllm-project/vllm/pull/63483",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 80970dd99d · 2026-11-14 合并",
+          "condition": "已合并 #63483，纯 TP／MRV2；MI355X，TP4，M3 MXFP4 experts，多轮 Agent trace，3,600 s，每个并发点单次。并发 64 总 tok/s/GPU +10%，并发 32 总量下降；85 项目标测试，不能转用到昇腾。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Dual Batch Overlap 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/dbo/",
+          "kind": "官方文档",
+          "condition": "DBO 的运行选项、门槛、双微批、MoE all-to-all 和纯 TP all-reduce 两种 overlap 路径。有可运行配置示例，匹配的验证要看具体 PR 与硬件。",
+          "decisive": true
+        },
+        {
+          "label": "昇腾交付范围",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/docs/delivery-inventory.md",
+          "kind": "本项目交付",
+          "version": "源码内容 SHA 06fdc97233",
+          "condition": "落盘算子/规划器/入口清单与分层验收分别标记。可注册或可导入不能用作在线拆批或稳定服务结果。"
+        },
+        {
+          "label": "vLLM DBO 设计",
+          "url": "https://github.com/vllm-project/vllm/blob/main/docs/design/dbo.md",
+          "kind": "官方文档",
+          "version": "源码内容 SHA 7827b8ef5b",
+          "condition": "vLLM DBO 的批切分、通信流、开关和适用 DP/TP 阈值，文档作执行位置核查，实际配对以 PR 特定工况为准。"
+        }
+      ]
+    },
+    {
+      "modId": "layered-prefill-migration",
+      "kind": "context",
+      "axis": "按层分段与按阶段部署",
+      "reason": "训练层段流水和服务 P/D 跨实例只各覆盖一个边界，未找到暂停后原 worker 恢复预填充中间状态的匹配证据。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-layered-prefill-hust/blob/main/README.md"
+        },
+        {
+          "label": "分层执行与状态恢复提案",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-layered-prefill-hust/blob/main/HOST_CONTRACT.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "GPipe 原论文",
+          "url": "https://arxiv.org/abs/1811.06965",
+          "kind": "论文实验",
+          "condition": "arXiv:1811.06965，按层切分与微批流水的训练实验覆盖大模型和硬件扩展。没有 prefill worker 暂停/恢复的缓存所有权验证。",
+          "decisive": true
+        },
+        {
+          "label": "DistServe · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin",
+          "kind": "论文实验",
+          "condition": "OSDI 2024，Goodput/Evaluation。跨设备拆分预填充和解码的评测，联合设置 TTFT、TPOT 门槛和 GPU 资源；主要结果为同论文服务系统与同 SLO 的比较。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "pipeline-microbatch-migration",
+      "kind": "context",
+      "axis": "流水线怎样确定微批大小和顺序",
+      "reason": "Megatron 的交错微批针对训练，DBO 是同一模型步骤的通信/计算重叠。均未证明本项用推理阶段开销做微批准入有效。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-pipeline-microbatch/blob/main/README.md"
+        },
+        {
+          "label": "实际准入和稳定分组实现",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-pipeline-microbatch/blob/main/src/vllm_hust_pipeline_microbatch/policy.py"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Megatron-LM Pipeline Parallelism 原论文",
+          "url": "https://arxiv.org/abs/2104.04473",
+          "kind": "论文实验",
+          "condition": "arXiv:2104.04473，多 GPU 张量/流水/数据并行训练，interleaved 微批吞吐在训练场景评估。没有同推理调度、请求长度和首字时延实验。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Dual Batch Overlap 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/dbo/",
+          "kind": "官方文档",
+          "condition": "DBO 的运行选项、门槛、双微批、MoE all-to-all 和纯 TP all-reduce 两种 overlap 路径。有可运行配置示例，匹配的验证要看具体 PR 与硬件。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "muxpd",
+      "kind": "context",
+      "axis": "预填充如何让解码继续前进",
+      "reason": "一个按实例拆 P/D，一个按 token 切 chunk。MuxPD 在同设备按层暂停和插入解码，现有两篇论文是相邻设计点，不是同执行机制。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-MuxPD-hust/blob/main/README.md"
+        },
+        {
+          "label": "当前证据及贡献边界",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-MuxPD-hust/blob/main/docs/evidence-scope-20261114.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "DistServe · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin",
+          "kind": "论文实验",
+          "condition": "OSDI 2024，Goodput/Evaluation。跨设备拆分预填充和解码的评测，联合设置 TTFT、TPOT 门槛和 GPU 资源；主要结果为同论文服务系统与同 SLO 的比较。",
+          "decisive": true
+        },
+        {
+          "label": "Sarathi-Serve · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/agrawal",
+          "kind": "论文实验",
+          "condition": "OSDI 2024 论文方法/评测。Mistral-7B 单 A100、Yi-34B 双 A100 的在线服务例子与同篇 vLLM 基线比较，在延迟目标下增加可服务负载。没有单独的 1–256 token 尾段规则实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "prefill-microflow",
+      "kind": "context",
+      "axis": "预填充微段切分与状态交接",
+      "reason": "仅对切分粒度和图兼容有参照。两篇材料未覆盖同一 GDN/注意力状态交接合同，本地组件耗时与整模序列变化分列。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-microflow/blob/main/README.md"
+        },
+        {
+          "label": "执行叶子与BetterScale依赖边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-microflow/blob/main/docs/architecture.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Sarathi-Serve · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/agrawal",
+          "kind": "论文实验",
+          "condition": "OSDI 2024 论文方法/评测。Mistral-7B 单 A100、Yi-34B 双 A100 的在线服务例子与同篇 vLLM 基线比较，在延迟目标下增加可服务负载。没有单独的 1–256 token 尾段规则实验。",
+          "decisive": true
+        },
+        {
+          "label": "FlashInfer 原论文",
+          "url": "https://arxiv.org/abs/2501.01005",
+          "kind": "论文实验",
+          "condition": "arXiv:2501.01005 §4，A100 40GB/H100 80GB SXM，CUDA 12.4、PyTorch 2.4.0、FP16，SGLang 0.3.4，ShareGPT 和 512–2048 合成负载。对照 attention kernel/端到端，非昇腾 dispatch 或 GDN 系数单项证据。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "betterscale",
+      "kind": "context",
+      "axis": "计算图档位和常驻状态联合调度",
+      "reason": "两个上游文档分别解释图选择和混合 KV 管理，不构成执行席位、驻留状态和选图联动的直接对照。39.63% 限历史 DP8。",
+      "localSources": [
+        {
+          "label": "冻结R10组件及十题筛选",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e2481edfeb341e856ac11705336f8e872f423a23/website-publication/data/r10-parallel-components-20261124/summary.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM CUDA Graphs 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/cuda_graphs/",
+          "kind": "官方文档",
+          "condition": "CUDA Graphs 的运行模式、capture size、batch descriptor 与 replay/eager 回退。可证配置行为，文档未提供本地 ACLGraph 图尺寸配对结果。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "opfuse",
+      "kind": "context",
+      "axis": "融合专家输出归并",
+      "reason": "通用 epilogue 和 fused-softmax 给出少写中间张量的动机，但缺 MoE 专家归并合同与昇腾形状。在已测样本中 200/210 组变慢。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opfuse/blob/main/README.md"
+        },
+        {
+          "label": "登记所引效果或交付证据",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aee47f13128015b60eedff6781de9785b611359c/website-publication/data/r10-plugin-paired-mmlu10-20261125/summary.json#L11"
+        }
+      ],
+      "sources": [
+        {
+          "label": "NVIDIA CUTLASS 主仓库",
+          "url": "https://github.com/NVIDIA/cutlass/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 3c4758bca0",
+          "condition": "NVIDIA CUDA 矩阵运算模板及可组合 epilogue，关注目标 GPU、dtype、layout 和中间输出。仓库示例不测昇腾 MoE 归并或门控融合的整模收益。",
+          "decisive": true
+        },
+        {
+          "label": "Triton Fused Softmax 教程",
+          "url": "https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html",
+          "kind": "官方教程",
+          "condition": "Fused Softmax 对照读取次数、内核合并和 GPU bandwidth 范例，展示通用融合。算子、张量布局和设备与昇腾归并/Linear+SwiGLU 不同。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "activation-sparsity-migration",
+      "kind": "context",
+      "axis": "运行时激活稀疏与权重稀疏",
+      "reason": "DejaVu 是在线预测子网络，SparseGPT 是离线权重剪枝。本地是配置/编译边界检查，来源 PR 未合并且插件已退役。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-activation-sparsity/blob/main/README.md"
+        },
+        {
+          "label": "稀疏执行接入提案",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-activation-sparsity/blob/main/HOST_CONTRACT.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Deja Vu 原论文",
+          "url": "https://arxiv.org/abs/2310.17157",
+          "kind": "论文实验",
+          "condition": "arXiv:2310.17157，预测上下文相关 attention head/MLP 子集，论文用相同模型的 dense 推理比较开销和质量。未覆盖组内该配置迁移。",
+          "decisive": true
+        },
+        {
+          "label": "SparseGPT 原论文",
+          "url": "https://arxiv.org/abs/2301.00774",
+          "kind": "论文实验",
+          "condition": "arXiv:2301.00774，一次性剪枝 OPT-175B、BLOOM-176B 等模型，以困惑度和剪枝耗时衡量不同稀疏密度。验证权重稀疏与剪枝，不验证昇腾激活量化产物。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ascend-attention-boundary",
+      "kind": "direct",
+      "axis": "预填充与解码分界怎么算",
+      "reason": "在同一 Ascend attention metadata builder 比较 prefill/decode 统计的原生实现和单次分界方案。原生源码支持机制基线，尚无双方同配置的正式服务验收。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/xmdhb/vllm-hust-ascend-attention-boundary/blob/main/README.md"
+        },
+        {
+          "label": "searchsorted边界实现",
+          "url": "https://github.com/xmdhb/vllm-hust-ascend-attention-boundary/blob/main/src/vllm_hust_ascend_attention_boundary/boundary.py"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Ascend 注意力后端源码",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/attention/attention_v1.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 3a20f08b72",
+          "condition": "查看 AscendAttentionMetadataBuilder 的查询长度、设备/主机元数据及阶段判断的调用点。有实际原生控制路径，无同版设备性能实验。#21191 是否相同函数的截取/复用另见 PR。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-opset",
+      "kind": "context",
+      "axis": "中间写回和融合开销",
+      "reason": "通用融合资料无法同时对上跳过可覆盖清零和门控投影加激活的昇腾实现。保持作访存原理说明，性能由本地三轮配对支持。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opset/blob/main/README.md"
+        },
+        {
+          "label": "融合机制与失效条件",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opset/blob/main/docs/optimizations/linear-swiglu-graph.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "NVIDIA CUTLASS 主仓库",
+          "url": "https://github.com/NVIDIA/cutlass/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 3c4758bca0",
+          "condition": "NVIDIA CUDA 矩阵运算模板及可组合 epilogue，关注目标 GPU、dtype、layout 和中间输出。仓库示例不测昇腾 MoE 归并或门控融合的整模收益。",
+          "decisive": true
+        },
+        {
+          "label": "Triton Fused Softmax 教程",
+          "url": "https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html",
+          "kind": "官方教程",
+          "condition": "Fused Softmax 对照读取次数、内核合并和 GPU bandwidth 范例，展示通用融合。算子、张量布局和设备与昇腾归并/Linear+SwiGLU 不同。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "core-attention-boundary",
+      "kind": "direct",
+      "axis": "阶段边界计算与设备边界复用",
+      "reason": "直接对照成立只针对原生元数据 builder 的切分/计数组装。#21191 是复用 device query_start_loc、避免 H2D，不能证明本项 CPU 侧计数收益。 冻结十题诊断的输出量和整批用时均增加，正式窗口中双 rank 目标分支生效待证，暂无归因结论。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/xmdhb/vllm-hust-core-attention-boundary/blob/b5bc92a513a4ad043e39c7e2e3d6c4f4351114ff/README.md"
+        },
+        {
+          "label": "decode/extend/prefill边界源码",
+          "url": "https://github.com/xmdhb/vllm-hust-core-attention-boundary/blob/b5bc92a513a4ad043e39c7e2e3d6c4f4351114ff/src/vllm_hust_core_attention_boundary/boundary.py"
+        },
+        {
+          "label": "十题诊断原始计数、用时、得分与分支检查",
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/47bf093e51616353a39fb0fd45567f1b8da4d200/website-publication/data/r10-attention-boundaries-20261124/summary.json#L31-L82"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Ascend 注意力后端源码",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/attention/attention_v1.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 3a20f08b72",
+          "condition": "查看 AscendAttentionMetadataBuilder 的查询长度、设备/主机元数据及阶段判断的调用点。有实际原生控制路径，无同版设备性能实验。#21191 是否相同函数的截取/复用另见 PR。",
+          "decisive": true
+        },
+        {
+          "label": "vllm-project/vllm-ascend#21191 · 复用设备端 query 边界，移除冗余 H2D 拷贝",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/21191",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 4d6f123f80 · 2026-11-12 合并",
+          "condition": "PR 区分问题单旧测速与本次提交。原文记录静态检查和共享缓冲正确性核查；其目标不是修复混长数值差异。",
+          "note": "边界参照 · vLLM Ascend #21191 让 FIA、FA3 等 builder 复用 runner 维护的 device query_start_loc，删除一次潜在进图的 H2D；切分查询长度和 CPU 计数逻辑不变。 · 保留为同一元数据链路的侧面参照。它不能验证本项的单次分界计算。",
+          "decisive": true,
+          "relationId": "rel-core-boundary-21191"
+        }
+      ]
+    },
+    {
+      "modId": "gdn-optimizations",
+      "kind": "context",
+      "axis": "GDN 读取固定量与少写检查点",
+      "reason": "GDN 解码预计算衰减项与预填充少写检查点不是同一机制。补 #69401 为边界参照，不能解释本项近零整模差异。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-gdn-optimizations/blob/main/README.md"
+        },
+        {
+          "label": "缓存建立、消费与生命周期实现",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-gdn-optimizations/blob/main/src/vllm_hust_gdn_optimizations/static_decay.py"
+        }
+      ],
+      "sources": [
+        {
+          "label": "FlashInfer 原论文",
+          "url": "https://arxiv.org/abs/2501.01005",
+          "kind": "论文实验",
+          "condition": "arXiv:2501.01005 §4，A100 40GB/H100 80GB SXM，CUDA 12.4、PyTorch 2.4.0、FP16，SGLang 0.3.4，ShareGPT 和 512–2048 合成负载。对照 attention kernel/端到端，非昇腾 dispatch 或 GDN 系数单项证据。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM #69401 · GDN 仅写实际使用的预填充检查点",
+          "url": "https://github.com/vllm-project/vllm/pull/69401",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 7ba4f32c58 · 2026-11-24 合并",
+          "condition": "Qwen3.8-Flash-Next-FP8，1×B300、TP1，混合 16k 预填充，FlashInfer 0.7.4。原 PR 报 GDN kernel 下降至少 34%，所用检查点和输出位等；全服务吞吐差异落在波动内。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "runtime-micro-optimizations",
+      "kind": "context",
+      "axis": "已知常量与不会改变的元数据如何复用",
+      "reason": "三处小优化缺逐条匹配的上游变更，官方源码/编译文档仅提供调用边界，不足以把整模 0.043% 作单项归因。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-runtime-micro-optimizations/blob/main/README.md"
+        },
+        {
+          "label": "空padding守卫与query位置复用变换",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-runtime-micro-optimizations/blob/main/src/vllm_hust_runtime_micro_optimizations/rewrites.py"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Ascend 注意力后端源码",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/attention/attention_v1.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 3a20f08b72",
+          "condition": "查看 AscendAttentionMetadataBuilder 的查询长度、设备/主机元数据及阶段判断的调用点。有实际原生控制路径，无同版设备性能实验。#21191 是否相同函数的截取/复用另见 PR。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM torch.compile 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/torch_compile/",
+          "kind": "官方文档",
+          "condition": "torch.compile 的编译、分段与缓存。适用于该文档所述宿主后端与配置，未报告冻结发布组合的上线后禁止 JIT 或性能结果。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ascend-attention-optimizations",
+      "kind": "context",
+      "axis": "按后端版本筛选仍生效的优化",
+      "reason": "上游目录可验证迁移接点与后端归属。项目没有获准运行的候选，不能把筛选和退役记录写成优化效果。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-attention-optimizations/blob/main/README.md"
+        },
+        {
+          "label": "登记所引效果或交付证据",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/tree/5c6f3496cc970f9cd85bef91ca59d40c7f06b8ac/reports/reorganized-mod-current-host-port-20261107"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Ascend 注意力后端源码",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/vllm_ascend/attention/attention_v1.py",
+          "kind": "官方源码",
+          "version": "源码内容 SHA 3a20f08b72",
+          "condition": "查看 AscendAttentionMetadataBuilder 的查询长度、设备/主机元数据及阶段判断的调用点。有实际原生控制路径，无同版设备性能实验。#21191 是否相同函数的截取/复用另见 PR。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Ascend 上游",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 8e4128ab20",
+          "condition": "vLLM Ascend 的支持器件、版本、安装方式和后端能力说明。可核固有能力和上游依赖，不能证明 HUST 分支在每个组合上已通过。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "graph-coverage",
+      "kind": "direct",
+      "axis": "捕获哪些输入形状和超出范围如何回退",
+      "reason": "公式上的对照是图捕获规格选择、运行时 dispatch 和未覆盖回退。#67489 改的是范围外 MLA split-KV 缓冲，不调整捕获范围，应显式排除。",
+      "localSources": [
+        {
+          "label": "配置机制、对照与资源代价",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-graph-coverage/blob/main/README.md"
+        },
+        {
+          "label": "R10 诊断及质量边界",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM CUDA Graphs 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/cuda_graphs/",
+          "kind": "官方文档",
+          "condition": "CUDA Graphs 的运行模式、capture size、batch descriptor 与 replay/eager 回退。可证配置行为，文档未提供本地 ACLGraph 图尺寸配对结果。",
+          "decisive": true
+        },
+        {
+          "label": "vllm-project/vllm#67489 · 避免图捕获范围外 MLA 解码批次分配未使用的 split-KV 缓冲",
+          "url": "https://github.com/vllm-project/vllm/pull/67489",
+          "kind": "原 PR",
+          "version": "已合并 · PR head a8671b0822 · 2026-11-17 合并",
+          "condition": "作者用 1×H100、DeepSeek-V2-Lite 和 prefetch offload 重现 OOM，并加有回归测试。",
+          "note": "排除直接对应 · 批次超过最大捕获形状时将 FA3 MLA 的 num_splits 置为 1，以避免分配未使用的 split-KV 缓冲；没有改变捕获范围与 KV 容量。 · 原排除判断成立。它解释越界路径的内存故障，不能当作计算图覆盖优化的收益。",
+          "decisive": true,
+          "relationId": "rel-graph-67489"
+        }
+      ]
+    },
+    {
+      "modId": "sglang-prepared-dispatch",
+      "kind": "context",
+      "axis": "把注意力 dispatch 的固定准备移到图外",
+      "reason": "FlashInfer plan/run 与通用图复用是相邻接口。现有材料缺与该预封装相同的每图固定参数约束、动态 KV 更新和 Python 调用开销的独立实现。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/sglang-hust-prepared-dispatch/blob/main/README.md"
+        },
+        {
+          "label": "登记所引效果或交付证据",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aee47f13128015b60eedff6781de9785b611359c/website-publication/data/r10-plugin-paired-mmlu10-20261125/summary.json#L48"
+        }
+      ],
+      "sources": [
+        {
+          "label": "SGLang 官方实现",
+          "url": "https://github.com/sgl-project/sglang/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 81cbca3fe2",
+          "condition": "README 的原生运行时、结构化输出和可选择后端。功能入口可核；没有 HUST 固定参数预封装或其独立 branch 的验证。",
+          "decisive": true
+        },
+        {
+          "label": "FlashInfer 原论文",
+          "url": "https://arxiv.org/abs/2501.01005",
+          "kind": "论文实验",
+          "condition": "arXiv:2501.01005 §4，A100 40GB/H100 80GB SXM，CUDA 12.4、PyTorch 2.4.0、FP16，SGLang 0.3.4，ShareGPT 和 512–2048 合成负载。对照 attention kernel/端到端，非昇腾 dispatch 或 GDN 系数单项证据。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "sealed-serving-warmup",
+      "kind": "context",
+      "axis": "预热怎样防止上线后意外编译",
+      "reason": "#19976 能对照上线前登记和预编译，但未证明本项接流后遇未登记形状会封锁编译。当前只能保留预热侧局部参照。",
+      "localSources": [
+        {
+          "label": "组合说明、组件角色和制作者",
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vllm-project/vllm-ascend#19976 · 将 Triton 预热迁移到声明式 JIT 预热框架",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/19976",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 3543608c54 · 2026-10-29 合并",
+          "condition": "作者报告 42 个键时 59.8 s 串行到 9.4 s（8 线程），并给出注册窗口。",
+          "note": "机制参照 · 昇腾 Triton 改用声明式 JIT warmup registry，将 key 枚举靠近各 kernel，在 ACL graph capture 前并行编译。 · 保留。本站还需验证接流后遇到未登记形状的封锁行为，不能用启动数据替代。",
+          "decisive": true,
+          "relationId": "rel-warmup-19976"
+        },
+        {
+          "label": "vLLM torch.compile 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/torch_compile/",
+          "kind": "官方文档",
+          "condition": "torch.compile 的编译、分段与缓存。适用于该文档所述宿主后端与配置，未报告冻结发布组合的上线后禁止 JIT 或性能结果。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM CUDA Graphs 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/cuda_graphs/",
+          "kind": "官方文档",
+          "condition": "CUDA Graphs 的运行模式、capture size、batch descriptor 与 replay/eager 回退。可证配置行为，文档未提供本地 ACLGraph 图尺寸配对结果。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "guarded-progress-async",
+      "kind": "direct",
+      "axis": "异步 H2D 前源缓冲要活多久",
+      "reason": "共同的实际故障是异步 H2D 完成前源 pinned buffer 被随后步骤覆写。架构不同处是上游逐步独占 staging，本地靠校验源生命周期和归属。",
+      "localSources": [
+        {
+          "label": "组件职责与组合验证登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        },
+        {
+          "label": "登记所引效果或交付证据",
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vllm-project/vllm#66052 · 每步使用独立主机内存暂存 ShardQ 索引",
+          "url": "https://github.com/vllm-project/vllm/pull/66052",
+          "kind": "原 PR",
+          "version": "已合并 · PR head 6fdccc780e · 2026-11-24 合并",
+          "condition": "PR 在 MI355X TP4、长到 1M token 的请求复现卡死，通过单测暂停流并连续构建两步检验源不变；提案当时没有 CUDA 实机复现。",
+          "note": "机制参照 · ShardQ 索引器每步用独立锁页缓冲上传元数据，避免异步调度下后一步覆写前一步源。 · 保留。项目用所有权检查允许安全复用，PR 选择独占缓冲，二者可对照生命周期与主机占用。",
+          "decisive": true,
+          "relationId": "rel-guarded-66052"
+        },
+        {
+          "label": "vLLM KV Offloading 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/kv_offloading_usage/",
+          "kind": "官方文档",
+          "condition": "分别核 CPU-only 和 TieringOffloadingSpec 多层配置、次级层管理接口。文档可证配置和 data plane 合同，没有此处若干 HUST 组件的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "intern-s2",
+      "kind": "context",
+      "axis": "定制模型 worker 和真实任务质量",
+      "reason": "官方接入规约只能用于验证 loader/runner 边界，缺同模型原生任务和负载配对。162/200 与压力测试是两项不同证据。",
+      "localSources": [
+        {
+          "label": "原生模型集成结果与比较范围",
+          "url": "https://vllm-hust.sage.org.ai/data/r9-intern-native-20261120/summary.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM 新模型接入指南",
+          "url": "https://docs.vllm.ai/en/latest/contributing/model/",
+          "kind": "官方文档",
+          "condition": "官方新模型接入的接口、注册、模型权重加载等。指导性说明中没有 Intern-S2 200 题 MMLU-Pro 或 NPU 并发压力跑分。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Ascend 上游",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 8e4128ab20",
+          "condition": "vLLM Ascend 的支持器件、版本、安装方式和后端能力说明。可核固有能力和上游依赖，不能证明 HUST 分支在每个组合上已通过。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "greedy-bf16-native",
+      "kind": "context",
+      "axis": "BF16 argmax 与通用验证采样",
+      "reason": "原文覆盖投机验证与解码，未确认 BF16 全词表 argmax、tie-break 和内核 dtype 合同。本站答对数退化应保留。",
+      "localSources": [
+        {
+          "label": "采样机制、v2对照和部署边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-greedy-bf16-native/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Speculative Decoding · 采样与验证",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "官方投机解码路径中的目标验证及采样配置，不给此处 BF16 greedy 原型用的完整词表 argmax/tie-break 实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "accepted-state-fusion",
+      "kind": "context",
+      "axis": "候选接受之后的状态发布",
+      "reason": "上游文档没有把这三种写回在同一个 kernel 融合。本地组件变快与 R10 十题整模吞吐回退应一起读。",
+      "localSources": [
+        {
+          "label": "项目定位、当前状态与责任说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-accepted-state-fusion/blob/main/README.md"
+        },
+        {
+          "label": "登记所引效果或交付证据",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/249cd6b44d0d63fcd3afe8d868ed542ac5969667/website-publication/data/accepted-state-fusion-20261124/summary.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Speculative Decoding 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/features/spec_decode/",
+          "kind": "官方文档",
+          "condition": "核 vLLM 支持的提案模型、MTP 选项与启用配置。配置示例可证明支持方式；每个模型、后端和 batch 的接受率、回滚与吞吐需以专项结果为准。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Hybrid KV Cache Manager 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/hybrid_kv_cache_manager/",
+          "kind": "官方文档",
+          "condition": "设计文档中的统一页大小、不同状态组、块分配与同时命中限制。可作宿主边界依据，未在文档构成指定 MOD 的混合状态回滚或全量服务测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "latchmoe",
+      "kind": "context",
+      "axis": "专家到底留在哪个设备执行",
+      "reason": "相同瓶颈是 MoE 专家权重占用显存，但本地原件仅为插件登记，未公开专家选择、预取、何端执行及原始测量。Fiddler 是 CPU/GPU 卸载的局部参照，现有材料不足以判定直接机制对应。",
+      "localSources": [
+        {
+          "label": "专家权重卸载及有限验证范围",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Fiddler · CPU/GPU MoE 卸载原论文",
+          "url": "https://arxiv.org/abs/2402.07033",
+          "kind": "论文实验",
+          "condition": "arXiv:2402.07033 §4.1，16-bit Mixtral-8×7B、ShareGPT 随机子集，两套 RTX 6000（24 GB）/RTX 6000 Ada（约 48 GB）和不同 Xeon/PCIe 档位，小并发场景。单批、长 prefill 与 beam search 分别验；两个 GPU 均放不下整套专家权重。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "stateaxis-pipelined-weight-loading",
+      "kind": "no",
+      "axis": "启动阶段中哪些权重加载步骤可重叠",
+      "reason": "只找到启动诊断和本地候选未运行，缺各阶段时间与并发策略。外部加载工具存在不足以判内部是否重叠盘读、反序列化、拷贝。",
+      "localSources": [
+        {
+          "label": "历史诊断与准入边界",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "fastsafetensors 官方实现",
+          "url": "https://github.com/foundation-model-stack/fastsafetensors/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 47c214c0d3",
+          "condition": "仓库说明 Safetensors 载入及主机/设备数据移动，用版本和底层可用 I/O 条件限定。无法确认 StateAxis 的分段时间线和执行重叠。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM `bench serve` 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/cli/bench/serve/",
+          "kind": "官方文档",
+          "condition": "vLLM bench serve 命令的负载分布、并发、请求数、token 吞吐和时延指标。参数规范不证明版本冻结、配对表或本地真实数据。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-production-stack",
+      "kind": "provenance",
+      "axis": "Production Stack HUST 与上游服务栈",
+      "reason": "已有上游项目到 HUST 分支的来源闭环。arm64 发布、镜像拉取与恢复是下游功能证据，不能写成更优调度。",
+      "localSources": [
+        {
+          "label": "服务栈结构与上游来源",
+          "url": "https://github.com/vLLM-HUST/production-stack-hust/blob/main/README.md"
+        },
+        {
+          "label": "HUST 发布与恢复登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "上游服务栈",
+          "url": "https://github.com/vllm-project/production-stack",
+          "kind": "官方项目文档",
+          "condition": "上游 Production Stack 以 Kubernetes/Helm 部署模型服务、路由与指标；属于可追溯祖先仓库，未在此材料给下游 arm64 同条件比较。",
+          "decisive": true
+        },
+        {
+          "label": "HUST 分支",
+          "url": "https://github.com/vLLM-HUST/production-stack-hust/tree/84d999532cfedd6caa9d0b95404bfecc9dc92550",
+          "kind": "本项目源码",
+          "condition": "冻结提交 84d9995 的 HUST 分支，用于核依赖、部署方法和 arm64 交付范围。功能验证与 qps/延迟基准分开。",
+          "decisive": true
+        },
+        {
+          "label": "HUST 组件登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "kind": "本项目登记",
+          "condition": "插件发布清单，只证明组件身份及登记的验证描述；有保护的原始回执需用部署记录另证。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ride-control-plane",
+      "kind": "direct",
+      "axis": "RIDE 与 Ray Serve 的缩容边界",
+      "reason": "可以就就绪、停止与缩容排空时机直接比较。Ray Serve graceful shutdown 与 RIDE 请求/KV 双排空的生命周期动作可定位，历史实机与新版软件报告不可合并。",
+      "localSources": [
+        {
+          "label": "控制面现状与运行分工",
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/README.md"
+        },
+        {
+          "label": "控制协议、状态所有权与验收",
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/docs/architecture/INDEPENDENT_CONTROLLERS.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Ray Serve 副本调度",
+          "url": "https://docs.ray.io/en/latest/serve/advanced-guides/replica-scheduling.html",
+          "kind": "官方文档",
+          "condition": "Ray Serve 副本资源调度和 placement 规则，覆盖资源指定等适用条件；原文不提供 RIDE 同负载缩容比较。",
+          "decisive": true
+        },
+        {
+          "label": "Ray Serve LLM 退出配置",
+          "url": "https://docs.ray.io/en/latest/serve/llm/user-guides/configuration.html",
+          "kind": "官方文档",
+          "condition": "Ray Serve LLM 配置中的退出与部署设定，关心 grace/timeout。没有把 RIDE 的 KV 传输回执计入的双排空验证。",
+          "decisive": true
+        },
+        {
+          "label": "RIDE 独立控制器协议",
+          "url": "https://github.com/vLLM-HUST/ride/blob/e4fb25ec6920624c29f1ad2f261a6e8a4e55755b/docs/architecture/INDEPENDENT_CONTROLLERS.md",
+          "kind": "本项目协议",
+          "version": "源码内容 SHA 03bfa8b98c",
+          "condition": "冻结提交 e4fb25e。区分 Controller 策略、Ray 作业身份及请求/KV 双排空；工程协议与历史实机、当前软件检查的验证条件分别列示。"
+        }
+      ]
+    },
+    {
+      "modId": "instance-controller",
+      "kind": "direct",
+      "axis": "何时算新实例就绪和旧实例排空",
+      "reason": "就绪接流、摘流等待与终止有实际控制动作对应。Kubernetes 仅解释 Pod 生命周期，Ray Serve 更贴近副本控制；四副本原始回执待核。",
+      "localSources": [
+        {
+          "label": "扩缩协议与真实动作现状",
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/docs/architecture/INDEPENDENT_CONTROLLERS.md"
+        },
+        {
+          "label": "四副本功能登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Ray Serve LLM 退出配置",
+          "url": "https://docs.ray.io/en/latest/serve/llm/user-guides/configuration.html",
+          "kind": "官方文档",
+          "condition": "Ray Serve LLM 配置中的退出与部署设定，关心 grace/timeout。没有把 RIDE 的 KV 传输回执计入的双排空验证。",
+          "decisive": true
+        },
+        {
+          "label": "Ray Serve 自动扩缩文档",
+          "url": "https://docs.ray.io/en/latest/serve/autoscaling-guide.html",
+          "kind": "官方文档",
+          "condition": "Ray Serve autoscaling 的队列/运行请求量、延迟和副本上下限，控制器的行为与选项。仅证明官方通用状态机，未给 RIDE KV 双排空实验。",
+          "decisive": true
+        },
+        {
+          "label": "Kubernetes Pod 生命周期文档",
+          "url": "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/",
+          "kind": "官方文档",
+          "condition": "Pod readiness、终止宽限、preStop、端点状态等条件。只能对照服务摘流与停止边界，不提供在途 KV 的整体验收。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "tricard-clm-lifecycle",
+      "kind": "context",
+      "axis": "切换解码角色时怎样保留历史与服务",
+      "reason": "材料覆盖 P/D 间 KV 交接，与后台压缩并变更解码所有权不同。57→133 ms 是本地代价，不能借异构 P/D 数据说明切换收益。",
+      "localSources": [
+        {
+          "label": "研究主体与作者报告结果",
+          "url": "https://github.com/vLLM-HUST/Tricard/blob/main/README.md"
+        },
+        {
+          "label": "输入构造及角色切换实现",
+          "url": "https://github.com/vLLM-HUST/Tricard/blob/main/tricard_ascend/scheduler_2pc.py"
+        }
+      ],
+      "sources": [
+        {
+          "label": "DistServe · OSDI 2024",
+          "url": "https://www.usenix.org/conference/osdi24/presentation/zhong-yinmin",
+          "kind": "论文实验",
+          "condition": "OSDI 2024，Goodput/Evaluation。跨设备拆分预填充和解码的评测，联合设置 TTFT、TPOT 门槛和 GPU 资源；主要结果为同论文服务系统与同 SLO 的比较。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-extension-manager",
+      "kind": "direct",
+      "axis": "ECPA 与 vLLM 插件机制",
+      "reason": "同一插件启用边界上可比入点发现、依赖/资源核验与进程回执。插件规范证明上游合同，不能给 ECPA 独立恢复和性能背书。",
+      "localSources": [
+        {
+          "label": "项目研究定位与责任说明",
+          "url": "https://github.com/vLLM-HUST/extension-manager/blob/main/README.md"
+        },
+        {
+          "label": "权威图、合同编译与当前实现",
+          "url": "https://github.com/vLLM-HUST/extension-manager/blob/main/docs/design/ecpa-architecture.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Plugin System 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/plugin_system/",
+          "kind": "官方文档",
+          "condition": "entry point、插件组和加载过程。没有 ECPA 编译依赖、跨 rank 回执或失败恢复的性能实验。",
+          "decisive": true
+        },
+        {
+          "label": "ECPA 架构",
+          "url": "https://github.com/vLLM-HUST/extension-manager/blob/b544e54aa3a684d043d9d4216a1bdf10cbde4087/docs/design/ecpa-architecture.md",
+          "kind": "本项目设计",
+          "version": "源码内容 SHA 03b29e36a0",
+          "condition": "冻结提交 b544e54 的架构。计划编译、冲突策略及进程激活证据的定义与受控测试；生产恢复与开销待研究。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-local-control-host",
+      "kind": "context",
+      "axis": "引擎管理动作落在哪个进程",
+      "reason": "公开 API 和加载插件只给宿主边界。没有对应的本地固定动作、代际与幂等回执功能对照。",
+      "localSources": [
+        {
+          "label": "当前实现、动作/回执合同与测试边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/d1fe53ccdd8418e300e19b29d860d278e87535b9/architecture/control-plane-and-runtime-bridge.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM OpenAI API Server 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/serving/openai_compatible_server/",
+          "kind": "官方文档",
+          "condition": "OpenAI 兼容服务 API、模型及在线调用配置示例。服务对外接口不构成固定动作授权/回执或 sidecar 的互操作测试。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Plugin System 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/plugin_system/",
+          "kind": "官方文档",
+          "condition": "entry point、插件组和加载过程。没有 ECPA 编译依赖、跨 rank 回执或失败恢复的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "ride-runtime-bridge",
+      "kind": "context",
+      "axis": "远程请求与本地授权各由谁处理",
+      "reason": "gRPC mTLS 是传输认证参考，vLLM API 是服务接口。二者不覆盖远端边车验证、本地宿主授权及持久化回执全合同。",
+      "localSources": [
+        {
+          "label": "sidecar 实现、职责和部署边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/d1fe53ccdd8418e300e19b29d860d278e87535b9/architecture/control-plane-and-runtime-bridge.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "gRPC TLS 官方文档",
+          "url": "https://grpc.io/docs/guides/auth/",
+          "kind": "官方文档",
+          "condition": "gRPC Authentication 的 TLS 与双向认证模式，证书配置示例。没有 HUST sidecar 的签名转发以及宿主授权/回执验证。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM OpenAI API Server 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/serving/openai_compatible_server/",
+          "kind": "官方文档",
+          "condition": "OpenAI 兼容服务 API、模型及在线调用配置示例。服务对外接口不构成固定动作授权/回执或 sidecar 的互操作测试。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "kv-transfer-observability-migration",
+      "kind": "context",
+      "axis": "跨实例保存、回载与调度事件怎样关联",
+      "reason": "传输身份与 span 关联可比，但文档没有同时覆盖代际、保存/回载、准入及首次计算的完整协议。组内两次闭合只支持函数验证。",
+      "localSources": [
+        {
+          "label": "恢复链关联机制",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-transfer-observability/blob/main/docs/normalization.md"
+        },
+        {
+          "label": "事件模型与有界写出",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-transfer-observability/blob/main/docs/observation_core.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM MooncakeConnector 使用指南",
+          "url": "https://docs.vllm.ai/en/latest/features/mooncake_connector_usage/",
+          "kind": "官方文档",
+          "condition": "看 MooncakeConnector P/D 的 prefill/decoder 通信、注册以及中止/释放超时。文档给拓扑与参数示例，未报本地 PegaFlow/StateAxis 的传输损失或恢复正确性。",
+          "decisive": true
+        },
+        {
+          "label": "OpenTelemetry Trace 概念",
+          "url": "https://opentelemetry.io/docs/concepts/signals/traces/",
+          "kind": "官方文档",
+          "condition": "OpenTelemetry 的 span、trace context 和跨进程关系。框架定义关联数据，未证明所列 MOD 的因果配对或物理回收事件可靠。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "request-lifecycle-profiler",
+      "kind": "context",
+      "axis": "事件时间线与配对归因",
+      "reason": "采集工具和 trace context 不能充当配对干预归因方法。十组本地配对未达到预设复现门槛，应与采集功能分开。",
+      "localSources": [
+        {
+          "label": "研究问题与方法",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-request-lifecycle-profiler/blob/main/docs/research_logic.md"
+        },
+        {
+          "label": "负向机制实验与结论",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-request-lifecycle-profiler/blob/main/docs/issue19_public_evidence.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Profiling 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/contributing/profiling/",
+          "kind": "官方文档",
+          "condition": "vLLM profiler 的 PyTorch/Nsight 使用方法、适用后端和输出入口。可以核采集能力；不代表工具重建图重放成员或归因精度。",
+          "decisive": true
+        },
+        {
+          "label": "OpenTelemetry Trace 概念",
+          "url": "https://opentelemetry.io/docs/concepts/signals/traces/",
+          "kind": "官方文档",
+          "condition": "OpenTelemetry 的 span、trace context 和跨进程关系。框架定义关联数据，未证明所列 MOD 的因果配对或物理回收事件可靠。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "llm-serving-cost-pricing-model",
+      "kind": "context",
+      "axis": "运行性能如何转换为单位服务成本",
+      "reason": "两套工具只提供延迟和吞吐等成本公式输入，其结果不足以验证利用率、运营成本或定价。",
+      "localSources": [
+        {
+          "label": "成本公式、假设和CLI范围",
+          "url": "https://github.com/vLLM-HUST/llm-serving-cost-pricing-model/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM `bench serve` 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/cli/bench/serve/",
+          "kind": "官方文档",
+          "condition": "vLLM bench serve 命令的负载分布、并发、请求数、token 吞吐和时延指标。参数规范不证明版本冻结、配对表或本地真实数据。",
+          "decisive": true
+        },
+        {
+          "label": "NVIDIA GenAI-Perf 官方工具",
+          "url": "https://github.com/triton-inference-server/perf_analyzer/blob/main/genai-perf/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 4eeec7e956",
+          "condition": "GenAI-Perf 的服务端协议、并发/到达率、数据和吞吐/时延测量。跑通基准命令不验证项目成本模型的假设，也不证明组内台账与回执一致。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "clm-lifecycle",
+      "kind": "context",
+      "axis": "API 完成和物理状态回收是否同一事件",
+      "reason": "聚合指标和单请求 span 都不等于区分 API 完成、物理释放并按会话汇总的事件协议。当前只确认事件上报。",
+      "localSources": [
+        {
+          "label": "回收语义与异步报告机制",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-clm-lifecycle/blob/main/README.md"
+        },
+        {
+          "label": "人员与功能边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-clm-lifecycle/blob/main/MOD_METADATA.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Metrics 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/design/metrics/",
+          "kind": "官方文档",
+          "condition": "vLLM metrics 的 TTFT、运行请求、KV 使用等聚合指标及字段，不包含本地 CLM 的物理释放与请求完成逐条成对验证。",
+          "decisive": true
+        },
+        {
+          "label": "OpenTelemetry Trace 概念",
+          "url": "https://opentelemetry.io/docs/concepts/signals/traces/",
+          "kind": "官方文档",
+          "condition": "OpenTelemetry 的 span、trace context 和跨进程关系。框架定义关联数据，未证明所列 MOD 的因果配对或物理回收事件可靠。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "traceloom",
+      "kind": "context",
+      "axis": "TraceLoom 与原生性能采集",
+      "reason": "Profiler 是观测数据来源，TraceLoom 是调度步骤/图成员恢复；无同输出语义的上游算法或本项对上游的同条件归因实验。",
+      "localSources": [
+        {
+          "label": "论文摘要与引言",
+          "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex"
+        },
+        {
+          "label": "论文 RQ5：同题答案、CPU 分析耗时与适配代码量",
+          "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex#L821-L863"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Profiling 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/contributing/profiling/",
+          "kind": "官方文档",
+          "condition": "vLLM profiler 的 PyTorch/Nsight 使用方法、适用后端和输出入口。可以核采集能力；不代表工具重建图重放成员或归因精度。",
+          "decisive": true
+        },
+        {
+          "label": "TraceLoom 论文源稿",
+          "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex",
+          "kind": "本项目论文源稿",
+          "version": "源码内容 SHA 62697623c9",
+          "condition": "冻结提交 94f15d7 的研究稿。12 份性能轨迹及调度步骤/设备成员关系是本项验证对象，源稿性质以该版本为准。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "memory-tracker",
+      "kind": "context",
+      "axis": "图捕获时的显存时间线和归因",
+      "reason": "PyTorch 跟踪 CUDA allocator，Perfetto 只给展示。两者可比较事件语义，但不能代表昇腾图捕获时的信息覆盖或归因准确性。",
+      "localSources": [
+        {
+          "label": "功能及硬件范围登记",
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+        }
+      ],
+      "sources": [
+        {
+          "label": "PyTorch CUDA 显存快照文档",
+          "url": "https://docs.pytorch.org/docs/stable/torch_cuda_memory.html",
+          "kind": "官方文档",
+          "condition": "PyTorch CUDA allocator memory history 和 snapshot，文档明示只能看到经 PyTorch allocator 管理的分配。不能推导昇腾图捕获跨分配器覆盖。",
+          "decisive": true
+        },
+        {
+          "label": "Perfetto Track Events 官方文档",
+          "url": "https://perfetto.dev/docs/instrumentation/track-events",
+          "kind": "官方文档",
+          "condition": "Track Events 的时间线、轨道、slice、counter 和事件关联。证明轨迹格式，未验证任何实际运行的归因精度。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-runtime",
+      "kind": "provenance",
+      "axis": "上游执行核心和扩展归属",
+      "reason": "PagedAttention、连续批处理等来自 vLLM 基座。HUST 的可声明贡献要定位扩展点或下游提交，整体继承不算独立性能对照。",
+      "localSources": [
+        {
+          "label": "运行时设计与上游来源",
+          "url": "https://github.com/vLLM-HUST/vllm-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM PagedAttention 原论文",
+          "url": "https://arxiv.org/abs/2309.06180",
+          "kind": "论文实验",
+          "condition": "SOSP 2023 PagedAttention §5–6。Google Cloud A2 的 A100，OPT-13B/66B/175B 与 LLaMA-13B，覆盖不同卡数和请求序列分布，对比同篇既有服务系统的吞吐与延迟。组合收益不能拆给目录中的单项 MOD。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Plugin System 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/plugin_system/",
+          "kind": "官方文档",
+          "condition": "entry point、插件组和加载过程。没有 ECPA 编译依赖、跨 rank 回执或失败恢复的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-ascend-hust",
+      "kind": "provenance",
+      "axis": "昇腾上游后端与下游发行分支",
+      "reason": "同一官方昇腾后端的下游发行，按版本、硬件矩阵及增量 MOD 追溯即可。上游硬件支持不等于下游版本通过相同矩阵。",
+      "localSources": [
+        {
+          "label": "平台设计及兼容入口",
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Ascend 上游",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 8e4128ab20",
+          "condition": "vLLM Ascend 的支持器件、版本、安装方式和后端能力说明。可核固有能力和上游依赖，不能证明 HUST 分支在每个组合上已通过。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-metal-hust",
+      "kind": "provenance",
+      "axis": "同架构的 Metal 下游实验分支",
+      "reason": "Metal/MLX 设备适配为上游能力。下游实验分支的实际支持矩阵和吞吐需另证。",
+      "localSources": [
+        {
+          "label": "MLX、vLLM 与 Metal 的职责划分",
+          "url": "https://github.com/vLLM-HUST/vllm-metal-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM Metal 上游",
+          "url": "https://github.com/vllm-project/vllm-metal/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA a152cb27e4",
+          "condition": "vLLM Metal README 的 MLX/Metal 平台支持、安装和模型说明。仅可追溯上游接口和范围，未验证本地实验分支。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "triton-ascend-hust",
+      "kind": "provenance",
+      "axis": "编译器后端与算子验证工具链",
+      "reason": "编译器和硬件映射来自 Ascend 上游，教学 kernel 与 HUST 的算子验收底座只属工具链背景。",
+      "localSources": [
+        {
+          "label": "编译器能力与发行范围",
+          "url": "https://github.com/vLLM-HUST/triton-ascend-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "Ascend Triton 上游",
+          "url": "https://github.com/Ascend/triton-ascend/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 20a8ccfd73",
+          "condition": "Ascend Triton 的设备、CANN 与 OS 版本兼容矩阵。上游工具链的支持和组内算子性能测试是不同证据。",
+          "decisive": true
+        },
+        {
+          "label": "Triton Fused Softmax 教程",
+          "url": "https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html",
+          "kind": "官方教程",
+          "condition": "Fused Softmax 对照读取次数、内核合并和 GPU bandwidth 范例，展示通用融合。算子、张量布局和设备与昇腾归并/Linear+SwiGLU 不同。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "sglang-hust",
+      "kind": "provenance",
+      "axis": "SGLang 下游的执行器改动",
+      "reason": "上游运行时及 GPU kernel 是来源，HUST 运行时孵化证据要与注意力调用预封装单项评测分开。",
+      "localSources": [
+        {
+          "label": "独立运行时职责",
+          "url": "https://github.com/vLLM-HUST/sglang-hust/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "SGLang 官方实现",
+          "url": "https://github.com/sgl-project/sglang/blob/main/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 81cbca3fe2",
+          "condition": "README 的原生运行时、结构化输出和可选择后端。功能入口可核；没有 HUST 固定参数预封装或其独立 branch 的验证。",
+          "decisive": true
+        },
+        {
+          "label": "FlashInfer 原论文",
+          "url": "https://arxiv.org/abs/2501.01005",
+          "kind": "论文实验",
+          "condition": "arXiv:2501.01005 §4，A100 40GB/H100 80GB SXM，CUDA 12.4、PyTorch 2.4.0、FP16，SGLang 0.3.4，ShareGPT 和 512–2048 合成负载。对照 attention kernel/端到端，非昇腾 dispatch 或 GDN 系数单项证据。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-benchmark",
+      "kind": "context",
+      "axis": "评测账本如何连回原始运行",
+      "reason": "三个工具都可发请求、收指标，但重点分别在工具输入或运行配置/原始回执。验证质量需要统一请求、采样与报告口径。",
+      "localSources": [
+        {
+          "label": "项目说明",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM `bench serve` 官方文档",
+          "url": "https://docs.vllm.ai/en/latest/cli/bench/serve/",
+          "kind": "官方文档",
+          "condition": "vLLM bench serve 命令的负载分布、并发、请求数、token 吞吐和时延指标。参数规范不证明版本冻结、配对表或本地真实数据。",
+          "decisive": true
+        },
+        {
+          "label": "NVIDIA GenAI-Perf 官方工具",
+          "url": "https://github.com/triton-inference-server/perf_analyzer/blob/main/genai-perf/README.md",
+          "kind": "官方项目文档",
+          "version": "源码内容 SHA 4eeec7e956",
+          "condition": "GenAI-Perf 的服务端协议、并发/到达率、数据和吞吐/时延测量。跑通基准命令不验证项目成本模型的假设，也不证明组内台账与回执一致。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-docs",
+      "kind": "context",
+      "axis": "文档怎样记录软件兼容和迁移",
+      "reason": "导航架构和插件接入文档是写法参照，没有可检验的推理机制或运行对照；可按覆盖范围、版本和链接完整性验收。",
+      "localSources": [
+        {
+          "label": "规范职责与文档结构",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "MkDocs 官方用户指南",
+          "url": "https://www.mkdocs.org/user-guide/",
+          "kind": "官方文档",
+          "condition": "MkDocs 的配置、导航与文档生成入口，属工程工具说明。无推理验证条件。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Plugin System 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/plugin_system/",
+          "kind": "官方文档",
+          "condition": "entry point、插件组和加载过程。没有 ECPA 编译依赖、跨 rank 回执或失败恢复的性能实验。",
+          "decisive": true
+        }
+      ]
+    },
+    {
+      "modId": "vllm-hust-website",
+      "kind": "context",
+      "axis": "插件目录发布记录怎样回到产物",
+      "reason": "制造产物的证明链与组件目录展示可局部对照，仓库和 workflow 的证明并不覆盖团队归属和评测断言。",
+      "localSources": [
+        {
+          "label": "产品职责和数据展示合同",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-website/blob/main/README.md"
+        }
+      ],
+      "sources": [
+        {
+          "label": "GitHub Artifact Attestations 文档",
+          "url": "https://docs.github.com/en/actions/concepts/security/artifact-attestations",
+          "kind": "官方文档",
+          "condition": "GitHub artifact attestation 关联 artifact 和构建证明的仓库/工作流。不能验证站点展示的团队归属、贡献或性能原始事实。",
+          "decisive": true
+        },
+        {
+          "label": "vLLM Plugin System 设计",
+          "url": "https://docs.vllm.ai/en/latest/design/plugin_system/",
+          "kind": "官方文档",
+          "condition": "entry point、插件组和加载过程。没有 ECPA 编译依赖、跨 rank 回执或失败恢复的性能实验。",
+          "decisive": true
+        }
+      ]
+    }
+  ]
+}

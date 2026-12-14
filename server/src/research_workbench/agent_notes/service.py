@@ -51,6 +51,7 @@ from ..agent_storage.user_kb_store import (
     _source_ancestors,
 )
 from ..auth.security import check_csrf, check_local_origin, cookie
+from ..interactive_writes import fenced
 from ..public_content_source import SourceResolutionError, is_public_selection
 from .hmac_auth import normalize_clock
 from .rate_limit import BoundedRateLimiter, NotesSecurityLimits
@@ -980,6 +981,11 @@ class NotesService:
             (self.clock() - 86400,),
         )
 
+    @fenced(
+        lambda store, integration, payload, *args, **kwargs: store.resolve_identity(
+            integration, payload["identity"]
+        )["user_id"]
+    )
     def ingest_batch(self, integration, payload, raw_body):
         member = self.resolve_identity(integration, payload["identity"])
         owner, events = member["user_id"], payload["events"]
@@ -1049,6 +1055,7 @@ class NotesService:
         )
         return saved
 
+    @fenced(lambda store, member, *args, **kwargs: member["user_id"])
     def write_item(
         self, member, source, external, key, raw_body, path, *, event=None, version=None
     ):
@@ -1222,6 +1229,7 @@ class NotesService:
             deleted += result["status"] == "deleted"
         return deleted
 
+    @fenced(lambda store, integration, owner_user_id, *args, **kwargs: owner_user_id)
     def apply_pull_page(self, integration, owner_user_id, page, *, since_cursor=None, now=None):
         """Durable, content-free intent, then atomic events/receipt/checkpoint.
 
@@ -1388,9 +1396,13 @@ class NotesService:
                 finally:
                     db.rollback()
                     db.execute("PRAGMA query_only=OFF")
-            with self.kb.transaction(owner) as db:
-                if self._pending_repairs(db, owner):
-                    self._reconcile_cold_archived_notes(db, owner)
+            self._repair_archived_notes(owner)
+
+    @fenced(lambda store, owner: owner)
+    def _repair_archived_notes(self, owner):
+        with self.kb.transaction(owner) as db:
+            if self._pending_repairs(db, owner):
+                self._reconcile_cold_archived_notes(db, owner)
 
     def _repair_candidates(self, db, owner, *, now):
         """Visit only dirty identities, new catalog revisions and unreconciled due work."""
@@ -1966,6 +1978,7 @@ class NotesService:
         self.current_member(member)
         return {"token": token, **self._token_metadata(row)}
 
+    @fenced(lambda store, member, *args, **kwargs: member["user_id"])
     def revoke_token(self, member, token_id):
         self.current_member(member)
         if not self.control.revoke_notes_pat(member["user_id"], token_id):

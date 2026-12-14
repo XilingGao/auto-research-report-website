@@ -3,6 +3,7 @@
 import asyncio
 import gzip
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
+from PIL import Image
 from starlette.responses import Response
 
 from research_workbench import app as app_module
@@ -228,6 +230,46 @@ def snapshot_build(reports, *, payload=b"A" * 160000, mutate=None, encodings_man
 def activate(reports, snapshot_id):
     write(reports, "NEXT", (snapshot_id + "\n").encode())
     os.replace(reports / "NEXT", reports / "ACTIVE")
+
+
+def feedback_data(*, text="Published text", pixels=None):
+    if pixels is None:
+        image = io.BytesIO()
+        Image.new("RGB", (2, 2), "blue").save(image, format="PNG")
+        pixels = image.getvalue()
+    media = digest(pixels)
+    data = {f"feedback-pages/media/{media}.png": pixels}
+    index = {}
+    for route in (f"/reports/{DAY}", f"/reports/{DAY}?version={VERSION}"):
+        document = {
+            "page": f"reports-{DAY}",
+            "route": route,
+            "title": "Daily",
+            "blocks": [
+                {"text": text, "context": "Daily"},
+                {"text": "Figure", "context": "Daily", "media": media, "fingerprint": "figure"},
+            ],
+        }
+        raw = json_bytes(document)
+        sha = digest(raw)
+        data[f"feedback-pages/documents/{sha}.json"] = raw
+        index[route] = sha
+    index["/reports/latest"] = index[f"/reports/{DAY}"]
+    data["feedback-pages/index.json"] = json_bytes(index)
+    data["feedback-pages/release.json"] = json_bytes(
+        {"inputs": "c" * 64, "index": digest(data["feedback-pages/index.json"])}
+    )
+    return data
+
+
+def v2_snapshot_build(reports, *, text="Published text", mutate=None):
+    def configure(data, manifest):
+        data.update(feedback_data(text=text))
+        manifest["format"] = releases.REPORTS_V2
+        if mutate:
+            mutate(data, manifest)
+
+    return snapshot_build(reports, mutate=configure, encodings_manifest=True)
 
 
 def security_headers(response):
@@ -986,10 +1028,21 @@ def exclusive_available(root):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-def test_stream_holds_snapshot_during_reload_and_releases(tmp_path, cancel):
+@pytest.mark.parametrize("generation", ["v1", "v2"])
+def test_stream_holds_snapshot_during_reload_and_releases(tmp_path, cancel, generation):
     reports, web = tmp_path / "reports", tmp_path / "web"
     first, old_root = snapshot_build(reports)
     second, new_root = snapshot_build(reports, payload=b"B" * 160000)
+    name, new_name = "word-reports/live.json", "word-reports/live.json"
+    expected, updated = b"A" * 160000, b"B" * 160000
+    if generation == "v2":
+        first, old_root = v2_snapshot_build(reports, text="A" * 160000)
+        second, new_root = v2_snapshot_build(reports, text="B" * 160000)
+        old_index = json.loads((old_root / "feedback-pages/index.json").read_bytes())
+        new_index = json.loads((new_root / "feedback-pages/index.json").read_bytes())
+        name = f"feedback-pages/documents/{old_index['/reports/latest']}.json"
+        new_name = f"feedback-pages/documents/{new_index['/reports/latest']}.json"
+        expected, updated = (old_root / name).read_bytes(), (new_root / new_name).read_bytes()
     web_build(web)
     manager = LiveReportsManager(reports)
     activate(reports, first)
@@ -1003,7 +1056,7 @@ def test_stream_holds_snapshot_during_reload_and_releases(tmp_path, cancel):
             "type": "http",
             "asgi": {"spec_version": "2.4"},
             "method": "GET",
-            "path": "/word-reports/live.json",
+            "path": "/" + name,
             "headers": [(b"accept-encoding", b"identity")],
         }
 
@@ -1033,12 +1086,12 @@ def test_stream_holds_snapshot_during_reload_and_releases(tmp_path, cancel):
         else:
             resume.set()
             await asyncio.wait_for(task, 5)
-            assert body == b"A" * 160000
+            assert body == expected
         if os.name == "posix":
             assert exclusive_available(old_root)
             assert not exclusive_available(new_root)
         client = static_client(web, manager=manager)
-        assert client.get("/word-reports/live.json").content == b"B" * 160000
+        assert client.get("/" + new_name).content == updated
 
     try:
         asyncio.run(run())
@@ -1544,3 +1597,427 @@ def test_app_lifespan_poll_health_and_shutdown(tmp_path, monkeypatch):
         assert not any(isinstance(v, StaticCacheToken) for v in app.state._state.values())
     if os.name == "posix":
         assert exclusive_available(root)
+
+
+@pytest.mark.parametrize("case", ["wrong_topic", "missing_canonical", "same_path_alias"])
+def test_v2_topic_mapping_contract_matches_search(tmp_path, case):
+    from types import SimpleNamespace
+
+    from research_workbench.public_content_search import search_publications
+    from research_workbench.public_content_source import PublicSourceResolver, SourceResolutionError
+
+    def topics(data, _manifest):
+        index = json.loads(data["feedback-pages/index.json"])
+        versions = {}
+        for topic, text in (("a", "needlealpha"), ("b", "needlebeta")):
+            canonical = f"/topics/{topic}"
+            if topic == "a" and case != "wrong_topic":
+                canonical += "?view=canonical"
+            document = {
+                "page": f"topics-{topic}",
+                "route": canonical,
+                "title": topic,
+                "blocks": [{"text": text, "context": topic}],
+            }
+            raw = json_bytes(document)
+            version = digest(raw)
+            data[f"feedback-pages/documents/{version}.json"] = raw
+            index[f"/topics/{topic}"] = version
+            versions[topic] = version
+        if case == "wrong_topic":
+            index["/topics/a"] = versions["b"]
+        if case == "same_path_alias":
+            index["/topics/a?view=canonical"] = versions["a"]
+            index["/topics/a?card=detail"] = versions["a"]
+        data["feedback-pages/index.json"] = json_bytes(index)
+        data["feedback-pages/release.json"] = json_bytes(
+            {"inputs": "c" * 64, "index": digest(data["feedback-pages/index.json"])}
+        )
+
+    reports = tmp_path / "reports"
+    first, _ = v2_snapshot_build(reports)
+    sid, root = v2_snapshot_build(reports, mutate=topics)
+    manager = LiveReportsManager(reports)
+    activate(reports, first)
+    manager.reload_if_changed()
+    try:
+        if case == "same_path_alias":
+            snapshot = validate_snapshot(root, sid)
+            snapshot.release()
+            activate(reports, sid)
+            manager.reload_if_changed()
+            assert manager.summary()["activeSnapshotId"] == sid
+            results = search_publications(
+                PublicSourceResolver(live_manager=lambda: manager), "needlealpha"
+            )
+            assert len(results["results"]) == 1
+            assert results["results"][0]["text"] == "needlealpha"
+        else:
+            with pytest.raises(ReleaseValidationError, match="feedback_topic_mapping"):
+                validate_snapshot(root, sid)
+            activate(reports, sid)
+            manager.reload_if_changed()
+            assert manager.summary()["activeSnapshotId"] == first
+            assert manager.summary()["degraded"]
+            # Legacy web reads enforce the very same mapping rule as activation.
+            manifest = json.loads((root / releases.REPORTS_MANIFEST).read_bytes())
+            resolver = PublicSourceResolver(
+                SimpleNamespace(directory=root, files=manifest["files"])
+            )
+            with pytest.raises(SourceResolutionError, match="version_mismatch"):
+                search_publications(resolver, "needlealpha")
+    finally:
+        manager.close()
+
+
+def test_snapshot_gzip_io_fault_is_not_misclassified_as_invalid_content(tmp_path, monkeypatch):
+    import errno
+
+    sid, root = v2_snapshot_build(tmp_path)
+
+    def io_fault(*_args, **_kwargs):
+        raise OSError(errno.EIO, "simulated gzip input failure")
+
+    monkeypatch.setattr(releases.gzip.GzipFile, "read", io_fault)
+    with pytest.raises(OSError) as error:
+        validate_snapshot(root, sid)
+    assert error.value.errno == errno.EIO
+    assert exclusive_available(root)
+
+
+def test_v2_http_pair_cache_exclusive_and_last_good(tmp_path):
+    reports, web = tmp_path / "reports", tmp_path / "web"
+    first, _ = v2_snapshot_build(reports)
+    web_build(web, {"feedback-pages/old.json": b"old", "analysis-text/example.json": b"app"})
+    manager = LiveReportsManager(reports)
+    activate(reports, first)
+    manager.reload_if_changed()
+    try:
+        client = static_client(web, manager=manager)
+        for name in (
+            "feedback-pages/index.json",
+            "feedback-pages/release.json",
+            "word-reports/catalog.json",
+            "word-reports/flow-index.json",
+            "word-reports/topics.json",
+        ):
+            response = client.get("/" + name)
+            assert response.status_code == 200
+            assert response.headers["x-reports-snapshot-id"] == first
+            assert response.headers["cache-control"] == "no-store"
+            security_headers(response)
+            for result in (
+                client.head("/" + name),
+                client.get("/" + name, headers={"If-None-Match": response.headers["etag"]}),
+            ):
+                assert result.headers["cache-control"] == "no-store"
+                assert not result.content
+                security_headers(result)
+        index = client.get("/feedback-pages/index.json").json()
+        path = f"/feedback-pages/documents/{index['/reports/latest']}.json"
+        identity = client.get(path, headers={"Accept-Encoding": "identity"})
+        assert "immutable" in identity.headers["cache-control"]
+        assert (
+            client.get(path, headers={"Range": "bytes=0-9", "Accept-Encoding": "identity"}).content
+            == identity.content[:10]
+        )
+        assert client.get("/feedback-pages/old.json").status_code == 404
+        assert client.get("/analysis-text/example.json").content == b"app"
+        for prefix in ("", "feedback-pages/", "word-reports/"):
+            for name in (
+                "LEASE",
+                "ACTIVE",
+                "word-reports-release.json",
+                "static-encodings.json",
+                "encoded/private.gz",
+            ):
+                assert client.get("/" + prefix + name).status_code == 404
+        bad, root = v2_snapshot_build(reports, text="new")
+        (root / "feedback-pages/index.json").write_bytes(b"{}")
+        activate(reports, bad)
+        manager.reload_if_changed()
+        assert manager.summary()["degraded"]
+        assert client.get(path).content == identity.content
+        assert client.get(path).headers["x-reports-snapshot-id"] == first
+        legacy, _ = snapshot_build(reports)
+        activate(reports, legacy)
+        manager.reload_if_changed()
+        assert client.get("/feedback-pages/old.json").content == b"old"
+        assert (
+            client.get("/word-reports/catalog.json").headers["cache-control"]
+            == CacheTier.INDEX_SHORT.value.decode()
+        )
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "index_pair",
+        "index_value",
+        "missing_document",
+        "document_hash",
+        "document_schema",
+        "missing_media",
+        "media_hash",
+        "fake_png",
+        "wrong_date",
+        "missing_current",
+        "latest",
+        "extra",
+        "duplicate",
+        "nonfinite",
+        "deep",
+    ],
+)
+def test_v2_bad_feedback_candidates(tmp_path, kind):
+    def corrupt(data, manifest):
+        index = json.loads(data["feedback-pages/index.json"])
+        if kind in {"index_value", "missing_document", "missing_current", "latest"}:
+            if kind == "index_value":
+                index["/"] = "A" * 64
+            if kind == "missing_document":
+                index["/"] = "0" * 64
+            if kind == "missing_current":
+                del index[f"/reports/{DAY}?version={VERSION}"]
+            if kind == "latest":
+                index["/reports/latest"] = index[f"/reports/{DAY}?version={VERSION}"]
+            data["feedback-pages/index.json"] = json_bytes(index)
+        if kind in {
+            "document_hash",
+            "document_schema",
+            "wrong_date",
+            "duplicate",
+            "nonfinite",
+            "deep",
+        }:
+            sha = index[f"/reports/{DAY}"]
+            name = f"feedback-pages/documents/{sha}.json"
+            doc = json.loads(data[name])
+            if kind == "document_hash":
+                data[name] += b" "
+            else:
+                if kind == "document_schema":
+                    doc["blocks"][0]["text"] = 12
+                if kind == "wrong_date":
+                    doc["page"] = "reports-2026-11-30"
+                raw = json_bytes(doc)
+                if kind == "duplicate":
+                    raw = b'{"page":"home",' + raw[1:]
+                if kind == "nonfinite":
+                    raw = raw.replace(b'"Published text"', b"NaN")
+                if kind == "deep":
+                    raw = b'{"x":' + b"[" * 66 + b"0" + b"]" * 66 + b"}"
+                new = digest(raw)
+                del data[name]
+                data[f"feedback-pages/documents/{new}.json"] = raw
+                index = {key: new if value == sha else value for key, value in index.items()}
+                data["feedback-pages/index.json"] = json_bytes(index)
+        media_path = next(name for name in data if name.startswith("feedback-pages/media/"))
+        if kind == "missing_media":
+            del data[media_path]
+        if kind == "media_hash":
+            data[media_path] += b"changed"
+        if kind == "fake_png":
+            data.update(feedback_data(pixels=b"\x89PNG\r\n\x1a\nnot a real image"))
+        if kind == "extra":
+            data["feedback-pages/evil.js"] = b"alert(1)"
+        receipt = json.loads(data["feedback-pages/release.json"])
+        receipt["index"] = (
+            "0" * 64 if kind == "index_pair" else digest(data["feedback-pages/index.json"])
+        )
+        data["feedback-pages/release.json"] = json_bytes(receipt)
+
+    sid, root = v2_snapshot_build(tmp_path, mutate=corrupt)
+    with pytest.raises(ReleaseValidationError):
+        validate_snapshot(root, sid)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "word-reports-release.json",
+        "LEASE",
+        "static-encodings.json",
+        "encoded/word-reports/catalog.json.gz",
+        "feedback-pages/index.json",
+    ],
+)
+def test_snapshot_hardlinks_rejected_including_internal_files(tmp_path, name):
+    sid, root = v2_snapshot_build(tmp_path / "reports")
+    path = root / name
+    os.link(path, tmp_path / "shared")
+    with pytest.raises(ReleaseValidationError, match="hardlink"):
+        validate_snapshot(root, sid)
+    # The extra policy is explicitly snapshot-only.
+    with SafeDirectory(root) as safe:
+        assert name in safe.inventory()
+
+
+def test_v2_history_orphans_retention_and_old_validator_rejection(tmp_path):
+    def history(data, manifest):
+        for name, raw in feedback_data(text="Historical orphan").items():
+            if releases.is_immutable_report_path(name):
+                data[name] = raw
+
+    sid, root = v2_snapshot_build(tmp_path, mutate=history)
+    snapshot = validate_snapshot(root, sid)
+    try:
+        files = dict(snapshot.files)
+        assert len([name for name in files if name.startswith("feedback-pages/documents/")]) == 4
+        for name in files:
+            if name.startswith(("feedback-pages/documents/", "feedback-pages/media/")):
+                with pytest.raises(ReleaseValidationError, match="retention"):
+                    validate_snapshot_retention(
+                        files, {key: val for key, val in files.items() if key != name}
+                    )
+        with pytest.raises(ReleaseValidationError, match="schema"):
+            releases.validate_schema(
+                json.loads((root / "word-reports-release.json").read_bytes()),
+                releases.REPORTS_MANIFEST_SCHEMA,
+            )
+    finally:
+        snapshot.release()
+
+
+def test_real_repository_v2_complete_feedback_package(tmp_path):
+    from test_live_reports_sync import sync
+
+    source = Path(__file__).resolve().parents[2] / "public"
+    source_feedback = {
+        path.relative_to(source).as_posix(): sync.digest(path.read_bytes())
+        for path in (source / "feedback-pages").rglob("*")
+        if path.is_file()
+    }
+    root = tmp_path / "candidate"
+    for folder in ("word-reports", "feedback-pages"):
+        shutil.copytree(source / folder, root / folder)
+    # Windows-mounted checkout modes are not Git modes. Model the 100644
+    # extraction performed by the publisher, not DrvFS's synthetic 0777.
+    for path in root.rglob("*"):
+        if path.is_file():
+            path.chmod(0o644)
+    feedback = [path for path in (root / "feedback-pages").rglob("*") if path.is_file()]
+    assert len(feedback) == len(source_feedback)
+    assert sum(path.stat().st_size for path in feedback) == sum(
+        metadata["size"] for metadata in source_feedback.values()
+    )
+    files = {
+        path.relative_to(root).as_posix(): sync.digest(path.read_bytes())
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    publisher = sync.Publisher(
+        sync.parse_args(
+            [
+                "--once",
+                "--no-privilege-drop",
+                "--reports-dir",
+                str(tmp_path / "reports"),
+                "--state-dir",
+                str(tmp_path / "state"),
+            ]
+        )
+    )
+    sid = publisher.build_manifest(root, files, "a" * 40)
+    snapshot = validate_snapshot(root, sid)
+    try:
+        assert snapshot.release_format == releases.REPORTS_V2
+        assert {
+            name: dict(metadata)
+            for name, metadata in snapshot.files.items()
+            if name.startswith("feedback-pages/")
+        } == source_feedback
+        index = json.loads(snapshot.root.read("feedback-pages/index.json"))
+        catalog = json.loads(snapshot.root.read("word-reports/catalog.json"))
+        day = max(catalog["days"])
+        assert index["/reports/latest"] == index[f"/reports/{day}"]
+        assert (
+            len(
+                {
+                    catalog["days"][day]["current"],
+                    index[f"/reports/{day}"],
+                    index[f"/reports/{day}?version={catalog['days'][day]['current']}"],
+                }
+            )
+            == 3
+        )
+    finally:
+        snapshot.release()
+    reports = tmp_path / "reports"
+    (reports / "snapshots").mkdir(parents=True)
+    root.rename(reports / "snapshots" / sid)
+    activate(reports, sid)
+    web = tmp_path / "web"
+    web_build(web)
+    manager = LiveReportsManager(reports)
+    manager.reload_if_changed()
+    try:
+        client = static_client(web, manager=manager)
+        response = client.get("/feedback-pages/index.json")
+        assert response.status_code == 200
+        assert response.headers["x-reports-snapshot-id"] == sid
+        identity = client.get("/feedback-pages/index.json", headers={"Accept-Encoding": "identity"})
+        compressed = client.get("/feedback-pages/index.json", headers={"Accept-Encoding": "gzip"})
+        assert compressed.content == identity.content
+        assert compressed.headers["content-encoding"] == "gzip"
+        assert compressed.headers["etag"] != identity.headers["etag"]
+        assert compressed.headers["cache-control"] == "no-store"
+        sha = response.json()["/reports/latest"]
+        assert digest(client.get(f"/feedback-pages/documents/{sha}.json").content) == sha
+        assert client.get("/word-reports/catalog.json").headers["x-reports-snapshot-id"] == sid
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "feedback-pages/documents/" + "A" * 64 + ".json",
+        "feedback-pages/documents/" + "a" * 64 + ".html",
+        "feedback-pages/media/" + "a" * 64 + ".svg",
+        "feedback-pages/media/nested/" + "a" * 64 + ".png",
+        "feedback-pages/private.json",
+        "feedback-pages-evil/index.json",
+    ],
+)
+def test_v2_exact_feedback_whitelist(tmp_path, name):
+    sid, root = v2_snapshot_build(
+        tmp_path, mutate=lambda data, manifest: data.update({name: b"invalid"})
+    )
+    with pytest.raises(ReleaseValidationError, match="file_type"):
+        validate_snapshot(root, sid)
+
+
+@pytest.mark.parametrize("kind", ["document", "media", "reference"])
+def test_v2_orphan_archives_are_also_validated(tmp_path, kind):
+    def corrupt(data, manifest):
+        if kind == "document":
+            raw = b'{"page":"invalid"}'
+            data[f"feedback-pages/documents/{digest(raw)}.json"] = raw
+        elif kind == "media":
+            raw = b"fake PNG orphan"
+            data[f"feedback-pages/media/{digest(raw)}.png"] = raw
+        else:
+            raw = json_bytes(
+                {
+                    "page": "history",
+                    "route": "/old",
+                    "title": "Old",
+                    "blocks": [{"text": "old", "context": "", "media": "0" * 64}],
+                }
+            )
+            data[f"feedback-pages/documents/{digest(raw)}.json"] = raw
+
+    sid, root = v2_snapshot_build(tmp_path, mutate=corrupt)
+    with pytest.raises(ReleaseValidationError):
+        validate_snapshot(root, sid)
+
+
+@POSIX
+def test_v2_executable_feedback_is_rejected(tmp_path):
+    sid, root = v2_snapshot_build(tmp_path)
+    (root / "feedback-pages/index.json").chmod(0o755)
+    with pytest.raises(ReleaseValidationError, match="file_mode"):
+        validate_snapshot(root, sid)

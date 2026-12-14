@@ -1,0 +1,3490 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-04",
+  "categories": [
+    {
+      "id": "请求路由与调度",
+      "name": "请求路由与调度",
+      "english": "Request Routing and Scheduling",
+      "description": "跨实例选路、请求准入、优先级与抢占策略"
+    },
+    {
+      "id": "KV 缓存与推理状态管理",
+      "name": "KV 缓存与推理状态管理",
+      "english": "KV Cache and Inference State Management",
+      "description": "缓存选择与压缩、状态存储传输、复用与重算"
+    },
+    {
+      "id": "投机解码",
+      "name": "投机解码",
+      "english": "Speculative Decoding",
+      "description": "草稿生成与验证、草稿上下文及混合状态处理"
+    },
+    {
+      "id": "模型压缩与量化",
+      "name": "模型压缩与量化",
+      "english": "Model Compression and Quantization",
+      "description": "模型压缩、低精度配方与产物检查"
+    },
+    {
+      "id": "分布式推理与并行执行",
+      "name": "分布式推理与并行执行",
+      "english": "Distributed Inference and Parallel Execution",
+      "description": "多卡通信、流水执行、预填充与解码协同"
+    },
+    {
+      "id": "算子与运行时优化",
+      "name": "算子与运行时优化",
+      "english": "Kernel and Runtime Optimization",
+      "description": "算子融合、运行时元数据、计算图与采样路径"
+    },
+    {
+      "id": "服务编排与资源管理",
+      "name": "服务编排与资源管理",
+      "english": "Serving Orchestration and Resource Management",
+      "description": "实例部署、扩缩、服务协同和会话生命周期"
+    },
+    {
+      "id": "可扩展系统架构",
+      "name": "可扩展系统架构",
+      "english": "Extensible Systems Architecture",
+      "description": "扩展合同、组合准入、生效验证与回退"
+    },
+    {
+      "id": "性能分析与评测",
+      "name": "性能分析与评测",
+      "english": "Profiling, Performance Analysis and Evaluation",
+      "description": "执行关系、请求归因、恢复核验、显存与成本分析"
+    },
+    {
+      "id": "基础平台与工程支撑",
+      "name": "基础平台与工程支撑",
+      "english": "Platforms and Engineering Infrastructure",
+      "description": "运行时、设备后端、编译器以及证据与资料平台"
+    }
+  ],
+  "mods": [
+    {
+      "id": "vllm-hust-runtime",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "推理运行时",
+      "background": "在线大模型服务需要把持续到达的请求组织成批次，并协调模型执行、KV 分配与不同设备后端。",
+      "problem": "请求长度和执行阶段不同，静态批次与分散的执行接口会限制资源利用，并增加扩展调度、状态管理和观测机制的集成成本。",
+      "idea": "以同步上游的 vLLM 运行时承载连续批处理、分页 KV、计算图和并行执行，由宿主持有请求与资源生命周期，并开放受控的扩展与观测接口。",
+      "effect": "已登记为受支持的推理发行底座。vLLM 原生能力来自上游社区；HUST 分支自身增量和组合性能应引用对应发布与配对实验。",
+      "scope": "完整运行时发行分支",
+      "caveats": "上游功能列表只说明底座能力，不能累计为本组 MOD 原创成果。",
+      "team": "ours",
+      "displayName": "vLLM-HUST Runtime",
+      "englishName": "vLLM-HUST Runtime",
+      "contribution": "上游 vLLM 社区基础，HUST 维护与扩展。具体新增研究贡献按独立工作署名。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README 与组件登记",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust/blob/main/README.md",
+          "role": "运行时设计与上游来源",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长短请求持续到达时，固定批次容易让算力空等，新策略也难以接入。",
+        "idea": "由 vLLM 统一调度请求和分页缓存，再开放接口供扩展参与执行。",
+        "result": "运行时底座",
+        "interpretation": "已登记为受支持的推理发行版。",
+        "conditions": "连续批处理等能力沿用上游 vLLM。"
+      }
+    },
+    {
+      "id": "vllm-hust-extension-manager",
+      "classification": "可扩展系统架构",
+      "subcategory": "证据驱动的扩展契约与生命周期",
+      "background": "推理引擎的扩展分布在多个进程、执行角色和外部服务中，配置启用之后还要经历依赖解析、宿主加载、实际调用及停止回退。",
+      "problem": "软件包可发现和配置可解析，仍不足以确定所有相关进程都执行了正确扩展；版本漂移、资源冲突与部分启动会使配置意图和运行事实不一致。",
+      "idea": "用版本化合同描述能力、依赖、进程义务和资源所有权，将启用意图编译成确定性计划，再由宿主提供真实加载与调用证据。管理器、Provider、宿主及外部服务各自只能证明自己拥有的事实，并通过回执和恢复状态追踪生命周期。",
+      "effect": "ECPA 0.3.0 已有安装包、兼容冲突和受管生命周期验收。研究架构进一步要求形式模型、独立合同验证、真实进程/服务故障及同条件开销测量，当前源码中的纯模型与合同编译器属于已实现基础。",
+      "scope": "当前参考实现为 vLLM-HUST Extension Manager；各 MOD 与 Provider 的模型、设备和性能资格单独记录。",
+      "caveats": "管理器发布资格与每个扩展的性能资格分别核实。",
+      "team": "ours",
+      "displayName": "扩展发现与启用管理",
+      "englishName": "Extension Manager",
+      "contribution": "README 明确张书豪为项目负责人、当前执行者和责任所有者，ECPA 是其 PI-led 研究线。",
+      "people": "维护 张书豪",
+      "reviewDepth": "仓库 README 与架构设计已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "已形成发布与生命周期验收，研究架构仍需形式化、故障及开销闭环。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/extension-manager/blob/main/README.md",
+          "role": "项目研究定位与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/extension-manager/blob/main/docs/design/ecpa-architecture.md",
+          "role": "权威图、合同编译与当前实现",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "多个插件同时启用时，版本或资源冲突可能让实际运行偏离配置。",
+        "idea": "先把依赖和资源要求编成加载计划，再由各进程报告实际启用情况。",
+        "result": "ECPA 0.3.0",
+        "interpretation": "完成安装、冲突检测与生命周期验收。",
+        "conditions": "故障恢复与独立运行开销仍待验证。"
+      }
+    },
+    {
+      "id": "vllm-production-stack",
+      "classification": "服务编排与资源管理",
+      "subcategory": "Kubernetes 服务部署",
+      "background": "从一个模型实例扩展到集群服务时，需要统一管理部署、路由、指标和扩缩操作。",
+      "problem": "单实例启动接口没有覆盖集群级模型部署和请求分发，跨硬件发布与故障恢复还需要匹配的控制面载体。",
+      "idea": "沿用官方 Production Stack 的 Kubernetes 与 Helm 组织方式，HUST 薄分支补充 arm64 发布载体和必要集成，使控制面与模型运行进程分别管理自己的生命周期。",
+      "effect": "登记材料记录了控制器调谐、指标扩容和真实 Router 故障恢复，以及 arm64 镜像拉取与入口验收。当前核查支持功能与发布接入，性能量级需对应独立实验。",
+      "scope": "上游控制面参考栈的 HUST 薄分支",
+      "caveats": "此条的服务栈功能与 RIDE 控制器的研究贡献分别记录。",
+      "team": "ours",
+      "displayName": "vLLM Production Stack HUST",
+      "englishName": "vLLM Production Stack HUST",
+      "contribution": "上游 Production Stack 为基础，HUST 贡献集中于平台载体和必要集成。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README 与登记功能证据",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/production-stack-hust/blob/main/README.md",
+          "role": "服务栈结构与上游来源",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "HUST 发布与恢复登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "模型部署到集群后，单实例启动脚本难以处理扩容、分流和故障恢复。",
+        "idea": "沿用 Kubernetes 和 Helm 管理部署，并为 arm64 补齐发布与集成支持。",
+        "result": "arm64 接入",
+        "interpretation": "已记录镜像拉取、指标扩容和路由故障恢复。",
+        "conditions": "证据覆盖部署与功能验证。"
+      }
+    },
+    {
+      "id": "vllm-ascend-hust",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "昇腾平台后端",
+      "background": "通用推理引擎在昇腾 NPU 上运行时，需要适配设备运行器、注意力算子、通信、量化与模型加载。",
+      "problem": "面向其他加速器的执行与内存接口无法直接满足昇腾设备栈，模型和执行模式的兼容性需要按组合验证。",
+      "idea": "以同步官方 vLLM Ascend 的平台发行分支提供设备后端，复用 vLLM 服务与调度接口，并承接经过限定的 HUST 扩展。",
+      "effect": "具备昇腾硬件功能登记。各 MOD 的模型、精度、图模式和多卡兼容范围由单独验证决定。",
+      "scope": "平台发行分支",
+      "caveats": "平台适配覆盖范围不等于每个扩展均已通过该范围验收。",
+      "team": "ours",
+      "displayName": "vLLM Ascend HUST",
+      "englishName": "vLLM Ascend HUST",
+      "contribution": "上游 vLLM Ascend 社区基础，HUST 同步和集成。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README 与组件登记",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-hust/blob/main/README.md",
+          "role": "平台设计及兼容入口",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "推理引擎要在昇腾上运行，模型执行和显存管理都需适配设备接口。",
+        "idea": "基于官方昇腾后端维护发行分支，复用 vLLM 调度并接入组内扩展。",
+        "result": "昇腾后端",
+        "interpretation": "已有硬件功能登记。",
+        "conditions": "模型精度、计算图和多卡支持按配置验证。"
+      }
+    },
+    {
+      "id": "vllm-metal-hust",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "Apple Silicon 平台后端",
+      "background": "Apple Silicon 使用统一内存与 Metal 执行栈，本地推理需要将 vLLM 的请求管理与本机计算后端连接。",
+      "problem": "API 服务、分页状态和请求调度需要与 MLX 模型层及 Metal 注意力执行保持一致，完整平台集成超出单一函数替换。",
+      "idea": "沿用 vLLM 的 API、调度和分页管理，以 MLX 作为主要计算后端，并由 Metal 平台提供请求感知的注意力和执行路径。",
+      "effect": "上游 README 提供平台架构和多项上游性能结果，HUST 登记为实验性集成。本次概述将上游结果保留为平台背景。",
+      "scope": "Apple Silicon 完整平台分支",
+      "caveats": "上游不同版本与硬件上的倍率不能作为 HUST 增量。",
+      "team": "ours",
+      "displayName": "vLLM Metal HUST",
+      "englishName": "vLLM Metal HUST",
+      "contribution": "上游 Metal 社区基础，HUST 平台集成。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README 架构段",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "experimental",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-metal-hust/blob/main/README.md",
+          "role": "MLX、vLLM 与 Metal 的职责划分",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "苹果设备上的推理需要把 vLLM 请求调度与本地计算后端衔接起来。",
+        "idea": "保留 vLLM 的服务和分页管理，用 MLX 和 Metal 执行模型与注意力计算。",
+        "result": "实验性集成",
+        "interpretation": "HUST 分支已登记。",
+        "conditions": "公开性能数字来自上游平台。"
+      }
+    },
+    {
+      "id": "triton-ascend-hust",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "算子编译与运行环境",
+      "background": "研究者希望用 Triton 编写算子，并在昇腾设备上编译执行和验证。",
+      "problem": "Triton 的语言操作、内存访问和计算原语需要映射到昇腾架构，编译器及设备依赖变化会影响算子可执行性。",
+      "idea": "复用 Triton-Ascend 编译与运行后端，把 Triton 程序降低到昇腾设备执行，并提供相应 API 支持和运行环境。",
+      "effect": "上游提供发行版本与支持范围，HUST 登记为算子验证底座。本条支撑算子研究，独立加速结果归各算子项目。",
+      "scope": "编译器与算子运行时",
+      "caveats": "编译器支持列表与具体模型算子性能分别验收。",
+      "team": "ours",
+      "displayName": "Triton Ascend HUST",
+      "englishName": "Triton Ascend HUST",
+      "contribution": "上游 Triton-Ascend 为基础，HUST 维护分支。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "incubating",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/triton-ascend-hust/blob/main/README.md",
+          "role": "编译器能力与发行范围",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "用 Triton 编写的算子需要编译成昇腾设备能执行的指令。",
+        "idea": "复用 Triton-Ascend 编译器与运行环境，将算子映射到昇腾设备。",
+        "result": "算子验证底座",
+        "interpretation": "HUST 已登记该编译后端。",
+        "conditions": "性能按各算子的设备实验核对。"
+      }
+    },
+    {
+      "id": "sglang-hust",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "同级推理运行时",
+      "background": "大模型和多模态服务存在多种推理运行时，SGLang 提供独立的服务、状态复用和设备执行体系。",
+      "problem": "运行时特有的请求、状态和计算图结构会改变优化接入方式，vLLM 上的实现无法直接证明 SGLang 路径生效。",
+      "idea": "以 SGLang 独立运行时为基础维护 HUST 分支，并将 Prepared Dispatch 等具体改动按该宿主的图更新和算子接口接入。",
+      "effect": "登记为孵化中的同级运行时。上游支持的模型、设备和服务能力作为背景，HUST 改动的收益由独立条目记录。",
+      "scope": "完整推理运行时",
+      "caveats": "跨运行时的结果需要匹配模型、负载和执行设置。",
+      "team": "ours",
+      "displayName": "SGLang HUST",
+      "englishName": "SGLang HUST",
+      "contribution": "上游 SGLang 社区基础，HUST 分支维护。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库 README 与组件登记",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "incubating",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/sglang-hust/blob/main/README.md",
+          "role": "独立运行时职责",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "SGLang 的计算图和状态更新方式会改变优化的接入位置。",
+        "idea": "在独立分支按 SGLang 的执行接口接入注意力调用预封装等改动。",
+        "result": "运行时孵化",
+        "interpretation": "已登记独立的 SGLang 分支。",
+        "conditions": "各项优化分别记录实验结果。"
+      }
+    },
+    {
+      "id": "mooncake",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "分离式 KV 存储与传输",
+      "background": "长上下文在线服务需要在首字延迟约束内完成大量预填充，集群中又存在可利用的 CPU 内存、SSD 和网络资源。",
+      "problem": "KV 状态局限于单个推理实例时，重复上下文会重复计算，预填充与解码也难以按各自的资源需求独立配置。",
+      "idea": "建立以 KV 为中心的分离式架构，将预填充、解码及全局 KV 缓存解耦，结合缓存位置和延迟目标安排计算与传输，用存储复用减少预填充。",
+      "effect": "FAST 2025 原论文报告真实轨迹中满足 SLO 的请求容量较其基线提高 59%–498%。这是 Moonshot AI／清华原系统的论文结果。本次 HUST 登记的薄 fork 证据为 non-CUDA TCP/Store 和 Ascend transport 验证。",
+      "scope": "原论文系统与 HUST 薄 fork 分别注明。",
+      "caveats": "当前读取了会议摘要和仓库概览，原论文全部实验尚未逐表复核。",
+      "team": "ours",
+      "displayName": "Mooncake HUST",
+      "englishName": "Mooncake HUST",
+      "contribution": "Mooncake 原系统属于 Moonshot AI／清华。HUST 条目是上游优先的集成分支。",
+      "people": "组织登记组件",
+      "reviewDepth": "原论文会议摘要＋仓库 README；HUST 设备状态依据登记",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "external",
+      "effectHighlight": "上游已证明分离式 KV 架构的容量价值，HUST 当前条目体现接入与传输验证。",
+      "sources": [
+        {
+          "url": "https://www.usenix.org/conference/fast25/presentation/qin",
+          "role": "原论文背景、思想及摘要结果",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/mooncake-hust/blob/main/README.md",
+          "role": "系统概览与上游来源",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "HUST 集成状态",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "不同实例遇到相同上下文时，本地缓存难以共享，预填充会重复计算。",
+        "idea": "将 KV 缓存与计算实例分离，根据缓存位置安排计算和传输。",
+        "result": "传输接入验证",
+        "interpretation": "HUST 分支验证了非 CUDA 的 TCP、Store 和昇腾传输路径。",
+        "conditions": "容量实验来自 Mooncake 上游原论文。"
+      }
+    },
+    {
+      "id": "mooncake-vllm-connectors",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "KV 存储与传输连接器",
+      "background": "vLLM 需要通过连接器把本地 KV 状态交给外部 Mooncake 服务保存和恢复。",
+      "problem": "外部存储的可用性、传输完成与引擎的缓存生命周期必须一致，保存或加载失败后的恢复行为直接影响后续请求。",
+      "idea": "由连接器适配 scheduler 与 worker 的 KV 保存、加载及完成信号，由外部 Mooncake 服务持有存储；Host Provider 负责配置和前置健康检查。",
+      "effect": "插件页记录官方 MooncakeStoreConnector 在 Ascend 完成 9-key 保存／加载与故障恢复功能验证。另一条 AscendStoreConnector＋Mooncake 的五并发点吞吐低 1.02%–2.66%，应归到那条独立路径。",
+      "scope": "Ascend 官方 Store 连接器功能路径，与另一种连接器的性能路径分别记录。",
+      "caveats": "当前官方连接器源码路径读取未成功，功能结果仍是组织登记所引证据层级。",
+      "team": "ours",
+      "displayName": "Mooncake KV 存储与传输",
+      "englishName": "Mooncake KV Storage and Transfer",
+      "contribution": "使用上游 vLLM 官方连接器，HUST 工作应按 Ascend 接入与验证说明。",
+      "people": "组织登记组件",
+      "reviewDepth": "官方架构说明＋组件登记，设备原始收据待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "保存、加载和故障恢复已有功能记录，性能应按实际连接器路径分别判断。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "连接器功能与性能路径边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://docs.vllm.ai/en/latest/features/disagg_prefill/",
+          "role": "vLLM 官方连接器与分离式预填充说明",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "vLLM 把缓存交给外部存储后，需要知道何时写完、何时可读。",
+        "idea": "用连接器对接调度器和工作进程，把保存、加载和完成信号传给 Mooncake。",
+        "result": "9 个键",
+        "interpretation": "昇腾登记记录了保存、加载及故障恢复验证。",
+        "conditions": "适用于官方 MooncakeStoreConnector 路径。"
+      }
+    },
+    {
+      "id": "pegaflow",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "外部 KV 存储与共享",
+      "background": "多实例推理中，KV 生命周期可能长于单个引擎进程，远端读取、主机缓存和设备传输又共享带宽。",
+      "problem": "缓存随实例重启丢失会增加重复预填充，远端回载争用也可能扩大请求尾延迟，存储服务需要独立管理状态并控制传输占用。",
+      "idea": "PegaFlow 用独立 Rust 存储服务持有 KV，通过主机内存／SSD 和传输接口提供共享。当前 TailGuard 研究另在远端按需读取前检查字节额度及在途预算，拒绝可选回载后保留本地命中并允许重算。",
+      "effect": "HUST 仓库已有单节点 Ascend 评测路径。原 README 的 H800 冷／热 TTFT 结果属于上游 CUDA。新增 TailGuard 远端读取准入尚无正式性能复跑。",
+      "scope": "PegaFlow 软件、HUST Ascend 适配、TailGuard 当前研究课题分别说明。",
+      "caveats": "当前 TailGuard 钩子尚不能区分可选历史回载和必要 P→D 交接，文档明确限制其部署位置。",
+      "team": "ours",
+      "displayName": "PegaFlow",
+      "englishName": "PegaFlow",
+      "contribution": "PegaFlow 原软件来自派欧云。HUST 增加昇腾传输、IPC 和 vLLM 集成，TailGuard 当前课题负责人为陈彦博。",
+      "people": "导师 张书豪 · 维护 陈彦博、张盛翔",
+      "reviewDepth": "仓库 README＋TailGuard 设计文档",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "external",
+      "effectHighlight": "软件提供独立 KV 存储，当前 TailGuard 远端准入机制仍待正式在线验证。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/README.md",
+          "role": "系统架构、上游归属与实验层级",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/docs/tailguard.md",
+          "role": "当前研究机制与限制",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "实例重启会丢失本地缓存，而大量远端回读又会挤占传输带宽。",
+        "idea": "用独立服务保存 KV，并研究按在途字节预算决定是否回读。",
+        "result": "独立 KV 存储",
+        "interpretation": "已有单节点昇腾评测入口。",
+        "conditions": "TailGuard 远端准入仍待正式在线复测。"
+      }
+    },
+    {
+      "id": "pegaflow-vllm-connectors",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "KV 存储与传输连接器",
+      "background": "vLLM 在设备上生成 KV，外部 PegaFlow 服务在独立进程中持有可复用缓存。",
+      "problem": "两边的数据布局、保存加载时点、设备拷贝和服务健康状态需要匹配，否则引擎无法安全使用外部缓存。",
+      "idea": "连接器把 vLLM 的保存／加载动作接到 PegaFlow，NPU runtime 提供设备传输和 IPC；Bundle 与 Provider 描述依赖、生成配置并检查服务，服务生命周期继续由运维者管理。",
+      "effect": "登记的 Qwen3.5-35B BF16 固定配置相对统一 Native 五点输出吞吐几何平均变化为 +6.34%，C1 回退、C2–C16 提升。本轮读取了实现职责说明，五点原始结果尚未复算。",
+      "scope": "Ascend 910B2、Qwen3.5-35B-A3B BF16 的固定配置。",
+      "caveats": "与 PegaFlow 服务是同一工作链中的不同组件，汇报成果数量应避免重复计算。",
+      "team": "ours",
+      "displayName": "PegaFlow KV 传输",
+      "englishName": "PegaFlow KV Transfer",
+      "contribution": "本团队贡献重点是 Ascend/NPU 传输、IPC 和 vLLM 接入。",
+      "people": "导师 张书豪 · 维护 陈彦博、张盛翔",
+      "reviewDepth": "仓库实现概览＋效果登记，原测量未复算",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "固定 Qwen3.5 五点观察总体为正，低并发存在回退。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/pegaflow-hust/blob/main/README.md",
+          "role": "服务与连接器职责",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "固定五点效果登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "引擎与外部缓存的数据布局或传输时点不一致时，缓存难以复用。",
+        "idea": "将 vLLM 的保存和加载接到 PegaFlow，由 NPU 运行时负责设备传输。",
+        "result": "+6.34%",
+        "interpretation": "五个并发点的输出吞吐几何平均变化。",
+        "conditions": "Qwen3.5-35B BF16，相对 Native，单并发回退。"
+      }
+    },
+    {
+      "id": "adm",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "调度元数据通信",
+      "background": "数据并行推理的各 rank 在每步执行前，需要同步本地 token 数量和图模式等调度元数据。",
+      "problem": "这些信息体积小但每步都要交换，逐项或较宽格式的同步会增加 CPU 集合通信及主机等待成本，同时必须保持各 rank 得到的调度结果一致。",
+      "idea": "把多个 rank 的 token 数和图模式编码进紧凑字。DP2 用一个 int32、DP4 用一个 int64 做 all-reduce，再还原原生 token 向量、最大 token 数和最小图模式；其他组使用每 rank 一个 int32 的 all-gather。超出可编码范围时全组回到原路径。",
+      "effect": "Qwen3-30B-A3B-W8A8、TP1/DP4、同一64请求轨迹的三组服务会话，相对先前已发布 ADM 分别提升0.38%、0.71%、1.32%，总均值463.376→467.099 token/s（+0.80%）。CPU/Gloo直接元数据调用降时30.5%–36.2%，其测量范围小于整模服务。",
+      "scope": "固定 Core/Ascend 源码及 DP2/DP4 资格配置。服务对照双方均启用 ADM。",
+      "caveats": "0.80%是相对上一版MOD的小幅观测，单轮存在波动；编码溢出、图模式及各rank回退一致性是适用条件。",
+      "team": "ours",
+      "displayName": "昇腾分布式元数据",
+      "englishName": "Ascend Distributed Metadata",
+      "contribution": "插件登记导师张书豪、维护者匡明轩。",
+      "people": "导师 张书豪 · 维护 匡明轩",
+      "reviewDepth": "README 与固定版本资格 JSON 已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/ascend-distributed-metadata/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/ascend-distributed-metadata/blob/main/qualifications/qwen3moe-dp4-int64-word-20260928.json",
+          "role": "三组会话及CPU调用原始汇总",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e759add873a1f0a3d2f54b004c2eb650fc811245/archive/mod-git-20261022/website-source-ascend-distributed-metadata/snapshot/qualifications/qwen3moe-dp4-int64-word-20260928.json",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "多卡推理每一步都要交换少量调度信息，频繁同步会让主机等待。",
+        "idea": "把各卡的 token 数和图模式压入紧凑整数，合并交换后还原。",
+        "result": "+0.80%",
+        "interpretation": "三组服务吞吐均值相对已发布 ADM 的变化。",
+        "conditions": "Qwen3-30B-A3B W8A8，TP1/DP4，同一 64 请求轨迹。"
+      }
+    },
+    {
+      "id": "superload",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "KV 回载调度与 I/O 流水",
+      "background": "外部前缀 KV 在请求生成前需要经过存储读取和主机到设备拷贝，不同会话的回载数据量相差较大。",
+      "problem": "按完整请求 FIFO 推进回载时，低回载量请求会等待高回载量请求占用的通路，使 KV 就绪时间和首 token 尾延迟增加。",
+      "idea": "把读取和设备拷贝组织为两个有界阶段，在两阶段分别优先推进已到达的低回载量请求，并调整传输块大小，在小请求等待与大块传输效率之间取舍。",
+      "effect": "单张 910B2、Qwen2.5-3B BF16、ShareGPT 续接、相同 378 MiB 主机缓冲预算下，四个配置各运行六轮。固定 2 页时，从 FIFO 改为两阶段优先级，低回载量 TTFT P95 从 1,678.01 降到 563.46 ms，生成吞吐从 44.43 增至 47.23 token/s。保留优先级改用固定 8 页时，低／高回载量 P95 为 585.20／1,379.53 ms，吞吐为 52.07 token/s。相对固定 8 页，变块 2／8／28 页将低回载量 P95 再降 10.6% 至 523.45 ms，高回载量 P95 增 16.6%，生成吞吐降 4.8%。192 个计时请求的输出词元与完整预填充一致。",
+      "scope": "单卡、标准连续 K/V、同请求计划与 378 MiB 主机缓冲预算。",
+      "caveats": "收益对象是低回载量请求，块大小选择存在吞吐和高回载量请求延迟代价。",
+      "team": "ours",
+      "displayName": "SuperLoad KV 前缀回载",
+      "englishName": "SuperLoad KV Prefix Reload",
+      "contribution": "仓库维护者黄振业、张睿诚，指导老师张书豪。",
+      "people": "导师 张书豪 · 维护 黄振业、张睿诚",
+      "reviewDepth": "机制文档＋四配置实验报告",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "低回载量请求尾延迟显著下降，变块与大块方案之间存在吞吐取舍。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/library.md",
+          "role": "两阶段优先级及变块机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/evidence.md",
+          "role": "四配置同预算对照结果",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "多轮会话恢复缓存时，小请求排在大请求后面，也要等很久才出首字。",
+        "idea": "把回载分成存储读取和设备拷贝两段，两段都优先处理回载量小的请求。",
+        "result": "523.45 ms",
+        "interpretation": "低回载量请求的首字时延 P95，基线为 1678.01 ms。",
+        "conditions": "单卡 910B2、Qwen2.5-3B BF16、ShareGPT 续接，每配置六轮。固定 2 页的调度与变块的额外收益在详情分别列出。"
+      }
+    },
+    {
+      "id": "bidkv",
+      "classification": "请求路由与调度",
+      "subcategory": "KV 压力下的抢占对象选择",
+      "background": "KV 缓存接近容量上限时，服务引擎需要暂停部分请求并回收空间；随后恢复请求通常需要重算。",
+      "problem": "只按固定请求顺序或占用大小选择抢占对象，难以同时权衡释放空间和被打断请求的扰动代价，可能引发反复抢占及重算。",
+      "idea": "BidKV 的论文成果以效用引导 KV 压力下的抢占。所核维护版 vLLM-HUST 选择器用已计算词元数估计可释放量，用请求完成度和历史抢占次数构造扰动分数，优先选择单位扰动可释放更多缓存的请求。分数使用运行状态代理抢占扰动，实际重算耗时需要另测。宿主执行抢占与回滚，选择器失败或弃权时回到宿主策略。",
+      "effect": "插件登记的 Qwen3.5 TP4、C12、每 NPU 512 MiB KV 单元，两轮吞吐变化为 +17.11% 和 +10.65%，各执行 10、7 次选择且零策略失败。README 另保留 Qwen3.8 交互 C8 的 -25.31% 负向结果及未触发单元。",
+      "scope": "SC 2026 论文与后续维护实验分别记录。具体打分规则对应所引用的 vLLM-HUST 选择器。",
+      "caveats": "相同输出量的两轮配对中，抢占分别从 850 次降至 786 与 711 次。几何平均增幅按两轮吞吐比计算，原报告也列出了算术平均增幅。结果适用于这一高缓存压力工况。",
+      "team": "ours",
+      "displayName": "BidKV 缓存抢占策略",
+      "englishName": "BidKV Cache Preemption",
+      "contribution": "README 列陈彦博、王明琪为学术负责人，张书豪为行政托管人。原 SC 2026 工作为独立成果，后续维护结果保留原范围。",
+      "people": "导师 张书豪 · 维护 王明琪、陈彦博",
+      "reviewDepth": "仓库机制与维护证据说明已读，最新数值原件待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "已登记TP4压力单元两轮吞吐+17.11%/+10.65%，其他工况有负向或未触发。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/README.md",
+          "role": "效用、抢占接口与负向边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/e759add873a1f0a3d2f54b004c2eb650fc811245/archive/mod-git-20261022/website-source-vllm-hust-bidkv/snapshot/results/qwen35-evoscientist-20260929/README.md#L123-L150",
+          "role": "Qwen3.5 TP4 压力回放：两轮吞吐、抢占和策略调用",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/src/bidkv/adapters/vllm_hust/selector.py#L720-L765",
+          "role": "维护版 vLLM-HUST 选择器：释放量估计与扰动分数",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-bidkv/blob/a55d5a8b3733fa59e2980b726f7b2230d6d2f63e/paper/bidkv.pdf",
+          "role": "SC 2026 BidKV 原论文",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "KV 缓存紧张时，选错要暂停的请求会造成反复抢占和重算。",
+        "idea": "维护版按已计算词元估计可释放量，结合完成度和历史抢占次数给扰动打分，再选暂停对象。",
+        "result": "+13.83%",
+        "interpretation": "两轮输出吞吐相对基线的几何平均增幅。",
+        "conditions": "Qwen3.5，TP4，并发 12，每卡 KV 512 MiB，两轮分别 +17.11% 和 +10.65%。"
+      }
+    },
+    {
+      "id": "diffspec",
+      "classification": "投机解码",
+      "subcategory": "长序列草稿上下文检索",
+      "background": "长输入和长输出下，草稿模型也要反复处理不断增长的历史上下文，投机解码的草稿成本随之增加。",
+      "problem": "让草稿模型每轮访问完整历史，会消耗额外注意力和缓存访问；压缩工作集时又需要保持已提交位置、跨 rank 选择和验证边界的一致性。",
+      "idea": "利用目标模型已提交 query 对历史块评分，跨 TP 聚合后选取相关历史并保留最近窗口，构造紧凑草稿工作缓存。KV gather、局部 RoPE 和写回融合执行，并排除被拒绝后缀与图 padding，目标模型继续进行原生验证。",
+      "effect": "48b1828 的专项回归包含两条各 256 token 请求，跨 rank 的选块与 token 摘要在 24/24 周期一致。页面所引旧冻结实现的 32K 输入实验记录 1.37×、1.48× 吞吐，但当前提交的完整质量、HTTP serving 和性能尚待核验。",
+      "scope": "当前 README 支持固定 Qwen3.5-35B-A3B / Specforge Eagle3、TP4、BF16、PIECEWISE、K4，APC 与异步调度关闭。",
+      "caveats": "完整原始KV仍被分配，紧凑工作缓存本身不能证明总显存下降。旧冻结实现的完整性能报告待核。",
+      "team": "other",
+      "displayName": "DiffSpec 投机解码",
+      "englishName": "DiffSpec Speculative Decoding",
+      "contribution": "仓库明确原 DiffSpec 方法来自外部研究，本仓贡献是兼容修复、昇腾实现及单独评测。导师登记为黄禹。",
+      "people": "导师 黄禹 · 维护 杜忠承",
+      "reviewDepth": "当前仓库运行设计全文已读，历史性能原件待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "当前提交通过专项功能回归，旧实现长序列吞吐记录1.37×/1.48×。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-hust-diffspec/blob/main/README.md",
+          "role": "检索、缓存实现及当前兼容范围",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "专项回归与历史效果摘要",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "长上下文中，草稿模型每轮读取全部历史会增加推测成本。",
+        "idea": "用目标模型的查询给历史块评分，让草稿只读相关块和近期上下文。",
+        "result": "24 / 24",
+        "interpretation": "专项回归中，各卡选块和 token 摘要一致。",
+        "conditions": "当前提交，两条各 256 token 的请求，整模性能待验。"
+      }
+    },
+    {
+      "id": "vspec",
+      "classification": "投机解码",
+      "subcategory": "草稿长度自适应与多路径适配",
+      "background": "投机解码每轮先生成若干草稿 token，再由目标模型验证；草稿长度影响接受收益、验证成本以及循环状态保存。",
+      "problem": "固定草稿长度难以适应不同接受率和执行开销，而动态切换还可能破坏 GDN 历史、补位及图规格之间的对应关系。",
+      "idea": "在 Draft、EAGLE、MTP 等路径中提供动态 gamma 控制，结合在线/离线 profile 选择草稿长度，并为每次深度切换配套状态衔接、图和后端适配。0.15.3 对无 draft 步的 GDN 历史和固定深度 prefix bridge 等行为进行了修订。",
+      "effect": "历史 Qwen2.5-14B／0.5B BF16、GSM8K 200 题、B128 离线对照中，Draft Adaptive（长度 1–4）相对仅用目标模型（Target-only），输出词元吞吐为 1.518×，生成阶段耗时为 38.54 → 25.71 秒（基线／候选为 1.499×），答对数为 188/200 → 182/200。两组实际输出量不同。v0.15.3 对 Qwen3.5 的状态与补位机制做了正确性修订，其单轮得分另见验证记录。",
+      "scope": "实验 Qwen3.5 组件需要匹配双 910B2、CANN 9.1、后端补丁和本机构建算子。",
+      "caveats": "这组历史对照以 Target-only 为基线。动态长度相对最佳固定长度的增量、200 题正确数差异的统计意义，以及 0.15.3／Qwen3.5 的性能，需要各自的对照。稳态吞吐与首次编译、图捕获分别计量。",
+      "team": "other",
+      "displayName": "vSpec 投机解码",
+      "englishName": "vSpec",
+      "contribution": "导师登记王庆刚、维护者任天宇，具体原方法与实现增量按项目成果说明继续核对。",
+      "people": "导师 王庆刚 · 维护 任天宇",
+      "reviewDepth": "当前 README 与复现设计已读，历史性能原件待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "历史 Qwen2.5 对 Target-only 输出吞吐 1.518×，答对 188/200 → 182/200。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/blob/4f6dc9ce7236a2ef9d122382529fc7c2b6e26aaf/README.md",
+          "role": "0.15.3 算法路径及修订",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/blob/4f6dc9ce7236a2ef9d122382529fc7c2b6e26aaf/docs/v0.15.1-reproduction.md",
+          "role": "状态适配、构建和冷启动边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "历史恢复验证摘要",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/9b81690f767aca56524ec6651535a9b8d484a4c3/archive/mod-git-20261022/website-source-vllm-hust-vSpec/snapshot/docs/gsm8k_b128_recovery_and_arc_easy_20260913.md#L19-L31",
+          "role": "历史 Qwen2.5 GSM8K：吞吐、耗时与正确数原表",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-vSpec/pull/20",
+          "role": "0.15.3 正确性修订及 Qwen3.5 单轮得分",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "投机解码的接受率会变化，固定草稿长度容易多算或少算。",
+        "idea": "根据运行记录选择每轮草稿长度，并同步切换对应的历史状态与计算图。",
+        "result": "1.518×",
+        "interpretation": "历史 Draft Adaptive 对 Target-only 的输出词元吞吐，生成耗时比 1.499×，答对 188/200 → 182/200。",
+        "conditions": "Qwen2.5，GSM8K 200 题，B128 离线对照。"
+      }
+    },
+    {
+      "id": "opfuse",
+      "classification": "算子与运行时优化",
+      "subcategory": "算子融合研究与补丁载体",
+      "background": "MoE 及其他推理执行路径包含多个小算子，分次调度和中间数据写回会形成可研究的执行开销。",
+      "problem": "融合的启动开销节省可能被额外索引、资源占用或不合适形状抵消，单个融合原型需要证明实际计算等价及可见收益。",
+      "idea": "当前主仓提供单机制运行时补丁模板，包含精确源码守卫、差分检查和进程内生效记录。另有独立 MoE 路由专家输出归并原型，用 gather 式归并尝试减少原序列的分步处理；该原型按组件单独评估。",
+      "effect": "R10 独立路由归并试验覆盖15个动态图工况、210组配对，输出逐位一致，但200组变慢，各档中位耗时增加0.035–1.713 μs，停在组件级。",
+      "scope": "模板能力与具体融合原型分开记录。组件试验使用冻结R10/910B2，实际模型路由频率未观测。",
+      "caveats": "主仓 README 仍为模板。组件负向结果只评价该原型，不足以概括全部算子融合方法。",
+      "team": "ours",
+      "displayName": "OpFuse 算子融合",
+      "englishName": "OpFuse Operator Fusion",
+      "contribution": "插件登记导师张书豪、维护者张睿诚；需按实际原型标明贡献。",
+      "people": "导师 张书豪 · 维护 张睿诚",
+      "reviewDepth": "README 与冻结R10组件结果 JSON 已读",
+      "sourceDifference": "区分补丁模板、组件原型与已经接入的算子优化。",
+      "primaryMaterial": true,
+      "registryStatus": "research",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opfuse/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aee47f13128015b60eedff6781de9785b611359c/website-publication/data/r10-plugin-paired-mmlu10-20261125/summary.json#L11",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "合并算子可以省去启动，但额外索引也可能抵消收益。",
+        "idea": "对 MoE 专家输出试用集中归并，逐组比较与原实现的数值和耗时。",
+        "result": "200 / 210",
+        "interpretation": "配对测试中变慢的组数，所有输出逐位一致。",
+        "conditions": "R10 路由归并原型，15 个动态图工况。"
+      }
+    },
+    {
+      "id": "ascend-quant-toolkit",
+      "classification": "模型压缩与量化",
+      "subcategory": "混合精度量化配方与产物合同",
+      "background": "昇腾推理需要在模型容量、精度和可加载性之间选择量化方案，混合模型中不同投影和专家可以采用不同精度。",
+      "problem": "量化工具成功生成 checkpoint 后，实际张量类型、融合投影配对或应保留浮点的范围仍可能与服务要求冲突，导致错误加载或不可复现结果。",
+      "idea": "把量化配方与模型范围固定，调用外部 msModelSlim 生成产物，再逐张量检查精度、融合 sibling、浮点范围和 shard 身份。Qwen3.5 配方对 MoE 专家采用 W4A8，对 GDN/注意力部分采用 W8A8，并保留指定浮点部分。",
+      "effect": "0.5.0 的产物记录核验了 6 个权重分片、约 24.05 GB 的混合精度 checkpoint。现有单卡 910B3 曲线作为容量与精度工作点，C1 差异在一次 900 秒观测波动内，C16 同时改变 KV 预算，作者未作量化配方的独立加速结论。",
+      "scope": "量化计算由 msModelSlim 执行，工具包负责配方、检查与复现；混合产物与单 scheme 运行合同分开。",
+      "caveats": "精度/PPL原始结果位于benchmark；当前可核对材料包含产物身份、配方与适用范围。",
+      "team": "other",
+      "displayName": "昇腾模型量化工具",
+      "englishName": "Ascend Model Quantization Toolkit",
+      "contribution": "导师登记项翔、维护者王鸿坤；概述应突出配方、产物验证与昇腾适配，量化器来源为 msModelSlim。",
+      "people": "导师 项翔 · 维护 王鸿坤",
+      "reviewDepth": "仓库机制与真实产物记录已读",
+      "sourceDifference": "补充当前仓库的真实混合精度产物身份与容量工作点。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "核验约24.05GB混合精度产物，容量与精度工作点已有记录。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quant-hust/blob/main/README.md",
+          "role": "配方、验证器及分工",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quant-hust/blob/main/docs/artifacts/qwen35-w4a8-gdnw8a8-tp1-20261023.md",
+          "role": "真实产物与测量边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "模型量化后，权重精度或分片不符合约定会导致加载失败。",
+        "idea": "按层选择量化精度，并逐张量核验输出分片、融合关系和浮点保留范围。",
+        "result": "24.05 GB",
+        "interpretation": "混合精度权重产物，已核验 6 个分片。",
+        "conditions": "工具 0.5.0，独立服务加速仍待对照。"
+      }
+    },
+    {
+      "id": "kvcompress-ascend",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "重要性选择与 KV 压缩运行时",
+      "background": "长推理保留越来越多全注意力 KV，混合模型还包含采用不同状态合同的 GDN 层。",
+      "problem": "全量保留增加缓存占用和注意力读取量，删除历史 token 又需控制重要信息损失，并保持 RoPE 语义位置、物理槽位和多卡选择一致。",
+      "idea": "适配 TriAttention 的校准打分和 V3 位置策略，保护开头与近期窗口、给中间各段分配保留预算；scheduler 与 worker 以事务提交压缩结果，缩短物理 KV 长度并保持语义位置。GDN 状态由宿主继续管理。",
+      "effect": "v0.10 的 Qwen3.5 BF16 TP2、SWE C4／900秒单对照记录每卡输出吞吐 +1.33%、decode P90 改善 1.62%，TTFT P95 恶化 8.65%。此前 v0.9 和组织五点观察另有负向吞吐结果，均按各自版本读取。",
+      "scope": "严格版本绑定的 Ascend 全注意力 KV 路径，混合模型仅压缩其中全注意力层。",
+      "caveats": "该单次对照未验证重复性和任务质量。仓库默认分支为 master，实测结果对应 v0.10 发布载体。",
+      "team": "other",
+      "displayName": "昇腾 KV 缓存压缩",
+      "englishName": "Ascend KV Cache Compression",
+      "contribution": "原打分方法来自外部 TriAttention。HUST／CGCL 万瑶组完成 Ascend 分页 KV 运行时重写和适配，负责人刘思辰。",
+      "people": "导师 万瑶 · 维护 张家万、韦若皓、刘思辰",
+      "reviewDepth": "仓库 README＋方法设计，测量原件未复算",
+      "sourceDifference": "核到 master 分支的方法材料，补充 TriAttention 来源及当前版本结果。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "TriAttention 昇腾单对照呈现解码收益与首字延迟代价。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-kvcompress-hust/blob/d6de5765fd992b5a130519d2086d12c4afca7885/README.md",
+          "role": "TriAttention 来源、团队及单对照结果",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-kvcompress-hust/blob/d6de5765fd992b5a130519d2086d12c4afca7885/docs/design/methods.md",
+          "role": "选择、事务和混合状态机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aa041953616fa170014a0c7f43fb06bf1c59b846/archive/mod-targeted-20261023/compress-history/snapshot/docs/results/evidence/kvcompress-qwen35-20261017-v010-swe-pair.json",
+          "role": "TP2 SWE C4 固定结果：每卡输出吞吐与首词元时延",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "长上下文占用大量 KV 显存，删除错误的位置又会损失重要历史。",
+        "idea": "保护开头和最近的词元，按重要性保留中段缓存并同步更新物理位置。",
+        "result": "+1.33%",
+        "interpretation": "TP2 部署的每卡输出吞吐变化，首字时延 P95 同时增加 8.65%。",
+        "conditions": "v0.10，Qwen3.5 BF16，TP2，SWE 并发 4，单次对照。"
+      }
+    },
+    {
+      "id": "prefix-router-migration",
+      "classification": "请求路由与调度",
+      "subcategory": "缓存局部性感知跨实例路由",
+      "background": "多副本服务中，各实例驻留的前缀 KV 和活跃请求不同，相同提示词发到不同实例的重新计算量也不同。",
+      "problem": "简单分发可能把可复用请求送到缺少缓存的实例；只追逐缓存命中又会忽略负载和连接排队，陈旧缓存事件还会使路由依据失真。",
+      "idea": "外部 Router 维护前缀索引和去重的活跃块/请求记账，按最长前缀命中或 Lifecycle 负载分数选路。每个 backend 使用独立连接池，并通过带身份和世代的 KV 事件、重放与快照恢复索引可信状态。",
+      "effect": "插件页保留的双 910B2、双 TP1 历史匹配实验，命中率 24.44%→47.88%，P95 TTFT 223.80→174.80 ms，吞吐接近持平。当前独立插件 README 仍把 Qwen3.5 TP2/NPU 验收列为待完成，新增 decode/queue 权重仅有行为测试。",
+      "scope": "按实例后端选路，TP ranks 共用一个实例身份；当前权重属于工作负载启发式，未校准为时延预测。",
+      "caveats": "历史结果、独立新包与R10合成事件诊断对应不同制品；历史配对报告原件待核。",
+      "team": "ours",
+      "displayName": "Prefix Router 前缀感知路由",
+      "englishName": "Prefix-Aware Request Router",
+      "contribution": "导师登记刘海坤、张书豪。仓库保存原贡献者主导的抽取历史，合作内容依各方贡献记录表述。",
+      "people": "导师 刘海坤、张书豪 · 维护 郑凌峰、王杰、郑榆锦",
+      "reviewDepth": "README、评分机制及贡献历史已读，历史效果原件待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "历史双副本P95首字223.80→174.80ms，独立新包TP2资格另验。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefix-router/blob/main/README.md",
+          "role": "外部路由架构与可信恢复",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefix-router/blob/main/docs/lifecycle-load-signals.md",
+          "role": "负载评分与观测边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefix-router/blob/main/PROVENANCE.md",
+          "role": "原贡献与迁移历史",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "历史匹配效果摘要",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "相同前缀送错副本会重复计算，只追求缓存命中又容易造成排队。",
+        "idea": "路由器持续更新前缀索引，并根据前缀命中或副本负载选择去向。",
+        "result": "174.80 ms",
+        "interpretation": "历史双副本首字时延 P95，基线 223.80 ms。",
+        "conditions": "两张 910B2、双 TP1，吞吐近似持平，新包 TP2 待验。"
+      }
+    },
+    {
+      "id": "kv-tiering-migration",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "多级前缀与状态缓存",
+      "background": "Agent 多轮任务可在后续请求复用前缀及循环状态，设备 HBM、CPU 内存和文件系统容量与访问代价不同。",
+      "problem": "无差别把冷状态写入下一级会占用容量和 I/O，过早回收仍在传输中的状态还会破坏恢复，缓存准入和生命周期需要联合控制。",
+      "idea": "用 HBM 高低水位和有界任务控制设备到主机保存，以工作集线索抑制挤掉热缓存的冷写入；CPU 压力触发已完成落盘的冷状态回收，恢复经过 CPU，并用拥有权、fence 和 TTL 管理生命周期。",
+      "effect": "现有公开索引区分三层功能检查和两层 SWE 回放，原始大附件归档仍待发布。插件登记的统一五点单次观察吞吐低 2.33%–5.23%，且只写出未回读。",
+      "scope": "前缀／状态缓存，支持 HBM↔CPU↔可选文件系统；当前活跃注意力工作集仍由宿主管理。",
+      "caveats": "工作集和回访提示是启发式。写出成功或较低缓存占用尚不足以支持在线复用收益。",
+      "team": "other",
+      "displayName": "KV 缓存分层管理",
+      "englishName": "KV Cache Tiering",
+      "contribution": "维护与交付负责人杨杰，导师登记赵进；原始实现及后续维护贡献分别保留。",
+      "people": "导师 赵进 · 维护 杨杰",
+      "reviewDepth": "架构文档＋评测索引＋效果登记",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "三层缓存与生命周期机制已成形，收益取决于真实恢复和复用是否发生。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-tiering/blob/main/docs/architecture.md",
+          "role": "准入、放置及生命周期设计",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-tiering/blob/main/docs/evaluation-index.zh-CN.md",
+          "role": "两层／三层评测与归档状态",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "统一观察登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "显存紧张时，把所有冷缓存写到下一层会耗尽带宽并挤走热数据。",
+        "idea": "按显存水位和工作集选择卸载对象，通过主机内存协调落盘与恢复。",
+        "result": "−2.33% 至 −5.23%",
+        "interpretation": "五个并发点单次观察的吞吐变化。",
+        "conditions": "仅观察到写出，复用回读收益待验证。"
+      }
+    },
+    {
+      "id": "knorm-migration",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "基于 Key 范数的 KV 选择",
+      "background": "长序列解码需要保留历史 KV，保留全部块会持续占用缓存容量。",
+      "problem": "压缩策略需要以低代价挑出较少被注意力利用的块，同时确保删除后的 scheduler 和 worker 块表一致。",
+      "idea": "采用外部 KNorm 方法，以 Key 的 L2 范数作为淘汰信号并保留受保护前缀；每次淘汰后把完整多组块表传给 worker，替换旧行后再继续原生更新。",
+      "effect": "历史 910B2 单卡 eager、Qwen2.5-14B 记录中，6640-token 长上下文触发淘汰并完成请求。当前修复载体仍为 inspect-only，matched 吞吐、graph、多卡及当前宿主重验待完成。",
+      "scope": "特定历史 eager 资格与当前待重验载体分开。",
+      "caveats": "与前缀缓存有资源所有权冲突，历史功能成功没有给出当前包加速或质量分数。",
+      "team": "ours",
+      "displayName": "KNorm KV 压缩",
+      "englishName": "KNorm KV Compression",
+      "contribution": "KNorm 原方法来自 Devoto 等外部研究，导师登记万瑶与张书豪，当前条目是迁移与宿主适配。",
+      "people": "导师 万瑶、张书豪 · 维护 韦若皓、程月甲",
+      "reviewDepth": "仓库 README 的机制及逐项验证表",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "历史单卡淘汰路径跑通，当前载体仍等待宿主重验。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-knorm/blob/main/README.md",
+          "role": "KNorm 思想、块表修复、历史环境与当前状态",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长上下文需要释放 KV 空间，淘汰之后各进程还要访问同一组块。",
+        "idea": "用 Key 的 L2 范数选择淘汰块，保留受保护前缀并同步更新块表。",
+        "result": "单卡淘汰验证",
+        "interpretation": "6640-token 请求触发淘汰后正常完成。",
+        "conditions": "历史 Qwen2.5-14B、910B2 eager，当前宿主待重验。"
+      }
+    },
+    {
+      "id": "pyramidkv-ascend-migration",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "分层 KV 预算与查询感知选择",
+      "background": "Transformer 各层对历史上下文的注意力分布不同，统一保留所有层的完整 KV 会消耗大量缓存。",
+      "problem": "逐层压缩需在有限预算下保留重要历史，并在分页缓存、APC、异步调度和 MTP 中维持语义位置与物理地址的一致性。",
+      "idea": "采用 PyramidKV 的逐层非均匀预算，利用末端查询窗口给历史 KV 打分；独立适配器为保留结果分配私有目标块，以双 worker 确认的事务切换物理长度与槽位，保护共享 APC 源块。",
+      "effect": "独立 0.4.0rc1 的 1834 请求评测中，LongBench 300 题回归选择的留出平均 F1 下降 0.2555 点。8 GiB KV 预算的各服务单元均变慢；2 GiB、24K／C4 预注册压力单元吞吐 +7.93%，每个 OFF 进程 33 次抢占降为零，其他 2 GiB 单元变慢。采样 HBM 峰值增加。",
+      "scope": "Qwen3.5-35B-A3B BF16 TP2、0.4.0rc1 固定 wheel，APC／MTP2／异步／混合图。",
+      "caveats": "每臂每预算仅两个进程重复。有收益的 2 GiB／24K／C4 工况中，关闭压缩组发生抢占，开启后降至零。其余 2 GiB 工况和全部 8 GiB 工况的吞吐下降，采样 HBM 峰值也更高。结果提示需要同时评估抢占压力与压缩开销。rc1 实测只适用于该测试 wheel，0.4 独立适配器的原理见宿主合同。",
+      "team": "other",
+      "displayName": "PyramidKV 缓存压缩",
+      "englishName": "PyramidKV Cache Compression",
+      "contribution": "PyramidKV 是外部原方法，HUST 昇腾迁移与独立适配由毛瀚云维护，导师罗瑞坤。",
+      "people": "导师 罗瑞坤 · 维护 毛瀚云",
+      "reviewDepth": "运行合同文档＋完整 rc1 实验报告",
+      "sourceDifference": "采用独立 0.4 适配器的合同及 rc1 完整实验，替换旧共享适配器解释。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "受限 KV 预算的长上下文压力单元获益，宽松预算下服务吞吐回退。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-pyramidkv-hust/blob/ea713133e92e8507b86c97212a18bdd9c8c917ed/docs/host-contract.md",
+          "role": "独立适配器及事务机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/pyramidkv-standalone-effects-20261103/README.md",
+          "role": "rc1 质量、服务及容量完整报告",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "各层对历史信息的需求不同，统一分配有限 KV 空间容易挤掉关键内容。",
+        "idea": "按层分配缓存预算，用近期查询给历史打分，并安全切换保留块。",
+        "result": "+7.93%",
+        "interpretation": "限定压力下的吞吐增幅，该工况抢占降至零。",
+        "conditions": "2 GiB KV，24K 输入，并发 4，其他测试工况变慢。"
+      }
+    },
+    {
+      "id": "slicegpt-migration",
+      "classification": "模型压缩与量化",
+      "subcategory": "结构化模型裁剪与运行适配",
+      "background": "大模型的隐藏维度和权重矩阵决定了存储与矩阵计算规模，离线结构化压缩产物还需要被推理框架正确加载。",
+      "problem": "裁剪后张量形状、归一化和模型实现会随之变化，直接沿用普通模型格式或旧运行代码容易出现加载及数值契约不一致。",
+      "idea": "基于上游 SliceGPT 的校准、旋转和裁剪流程生成更小模型，再转换成版本化 safetensors 产物。工具链和 serving Runtime 分环境，加载前检查模型身份、裁剪格式和固定宿主，并按需注册模型实现。",
+      "effect": "已完成离线转换、产物和包生命周期检查，插件登记记录 44 项测试。当前宿主的 CUDA/NPU serving、精度、显存和性能验收仍待完成，旧模型指标保留为历史证据。",
+      "scope": "当前 Runtime 限 TP1、PP1、eager、未量化权重，模型实现覆盖 Llama、Qwen2/Qwen2.5。",
+      "caveats": "当前贡献包含格式、原子转换、加载与迁移修正，不能沿用旧版大模型结果作为修改后工具链的成绩。",
+      "team": "other",
+      "displayName": "SliceGPT 模型剪枝",
+      "englishName": "SliceGPT Model Pruning",
+      "contribution": "上游方法来自 Microsoft TransformerCompression，原 runtime/toolkit 贡献者 @qingfengyuhuoda；导师登记万瑶。",
+      "people": "导师 万瑶 · 维护 王晨",
+      "reviewDepth": "README 与贡献/实现迁移材料已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "转换与包检查完成，当前宿主硬件服务和质量性能待验。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/main/README.md",
+          "role": "离线/Runtime 管线与边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/main/PROVENANCE.md",
+          "role": "上游来源、历史贡献和本次增量",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "模型剪枝会改变张量形状，沿用原模型加载方式容易出错。",
+        "idea": "在离线环境校准、旋转并裁剪权重，加载前核对剪枝格式和宿主版本。",
+        "result": "离线转换完成",
+        "interpretation": "已检查产物和包生命周期，插件页记录 44 项测试。",
+        "conditions": "当前宿主的服务性能与精度仍待验。"
+      }
+    },
+    {
+      "id": "ride-control-plane",
+      "classification": "服务编排与资源管理",
+      "subcategory": "独立控制器与模型生命周期管理",
+      "background": "推理服务可同时具有请求限流、副本扩缩和 KV 策略等控制器，每类策略需要独立运行并共同管理模型实例。",
+      "problem": "把策略、进程管理和资源执行耦合在一起，会使扩展控制器和恢复操作难以核清责任；错误的作业身份或重复动作也可能影响在途请求和缓存。",
+      "idea": "控制器保留自己的策略与状态，统一通过轻量 SDK 和有版本 API 协作。RIDE 托管精确的 Controller/model Job 身份及生命周期，Ray 执行进程，缩容通过请求和 KV 双排空后停止模型。",
+      "effect": "README 与设计材料记录了独立包接入真实 Ray、模型生成、多轮继承、有限扩缩和恢复验证。当前 KV 后端只读、真实 KV 复制未完成；最新 0.3.3 集成的软件检查与旧实机结果分开。",
+      "scope": "管理 API 在请求数据路径之外；各 Controller 的收益另行验证。",
+      "caveats": "跨服务一致快照、部分 UNKNOWN 动作核销和多副本高可用仍为开放边界。",
+      "team": "ours",
+      "displayName": "RIDE 跨实例服务控制面",
+      "englishName": "RIDE Cross-Instance Control Plane",
+      "contribution": "毛言粲负责，张书豪组。毛言粲负责；插件登记维护者毛言粲；研发与控制器策略的具体成果分别核实。",
+      "people": "维护 毛言粲",
+      "reviewDepth": "README 与统一设计全文已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "external",
+      "effectHighlight": "已有真实多轮生成及有限生命周期验证，控制策略收益单独验收。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/README.md",
+          "role": "控制面现状与运行分工",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/docs/architecture/INDEPENDENT_CONTROLLERS.md",
+          "role": "控制协议、状态所有权与验收",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "多实例服务扩缩容时，停错进程可能中断请求或丢失在途缓存。",
+        "idea": "用独立控制器管理策略，按作业身份调度 Ray 进程，缩容前排空请求和 KV。",
+        "result": "实机接入",
+        "interpretation": "独立包已验证模型生成、多轮接续和有限扩缩容。",
+        "conditions": "真实 KV 复制待完成，新版软件检查与历史实机结果分列。"
+      }
+    },
+    {
+      "id": "vllm-local-control-host",
+      "classification": "可扩展系统架构",
+      "subcategory": "带认证回执的本地运行控制接口",
+      "background": "外部控制器需要观察引擎健康并取得执行回执，本地引擎进程拥有真实状态和操作权限。",
+      "problem": "远端意图、消息送达和引擎操作完成是不同状态，重复请求、陈旧世代及不受限插件代码会扩大控制错误影响。",
+      "idea": "核心提供默认关闭的固定只读健康动作，逐层验证同 UID、HMAC、目标/世代、scope 与状态前提，用持久化幂等账本保存唯一终态回执，并由隔离子进程执行固定操作。",
+      "effect": "设计门记录了 schema、认证、持久化重放、同 UID socket、隔离 executor 和本机集成测试。当前动作限 runtime.health_probe，属于有边界功能证据。",
+      "scope": "Linux Unix socket，同 UID，固定只读健康检查。",
+      "caveats": "生产证书、审计和可变更操作仍需独立资格；进程隔离不等于 OS 沙箱。",
+      "team": "ours",
+      "displayName": "vLLM 本地控制接口",
+      "englishName": "vLLM Local Control Host",
+      "contribution": "组件随 Core 交付，登记张书豪维护；独立学术贡献待依据项目成果说明。",
+      "people": "维护 张书豪",
+      "reviewDepth": "规范设计及实现状态全文已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "固定只读健康动作已获本地集成测试，生产操作范围仍有限。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/codex/ecosystem-architecture-reorganization/architecture/control-plane-and-runtime-bridge.md",
+          "role": "当前实现、动作/回执合同与测试边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "远程指令可能重复到达或指向旧实例，宿主需要确认执行对象和结果。",
+        "idea": "核验调用身份与实例代际，隔离执行固定动作，并保存可重放的回执。",
+        "result": "本机验证",
+        "interpretation": "固定只读健康检查通过集成测试。",
+        "conditions": "验证覆盖本地通信、身份核验和重复请求处理。"
+      }
+    },
+    {
+      "id": "ride-runtime-bridge",
+      "classification": "可扩展系统架构",
+      "subcategory": "远端认证与运行控制传输桥",
+      "background": "外部控制器和本地引擎位于不同进程或机器，控制消息需要经过网络到达拥有操作权限的本地宿主。",
+      "problem": "只完成网络连接无法证明调用者身份、消息授权或动作执行，传输层与宿主权限混用会产生难以审计的控制路径。",
+      "idea": "独立 sidecar 终止 TLS1.3 双向认证，核对客户端证书指纹，将有界原始签名帧转发到同 UID Unix socket；宿主继续承担 HMAC、授权、幂等和执行回执检查。",
+      "effect": "当前具备临时 CA 的真实 mTLS→UDS 集成测试，可运行固定只读健康路径。证书发布/吊销、审计及高可用等部署门槛仍开放。",
+      "scope": "默认关闭，固定健康动作，sidecar 不拥有策略或宿主操作授权。",
+      "caveats": "网络回执只证明相应传输状态，实际操作以宿主终态回执为准。",
+      "team": "ours",
+      "displayName": "RIDE 远程运行时边车",
+      "englishName": "RIDE Remote Runtime Sidecar",
+      "contribution": "随 Core 仓库独立构建，登记张书豪维护。",
+      "people": "维护 张书豪",
+      "reviewDepth": "规范设计及实现状态全文已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "真实mTLS到本地socket测试通过，当前限只读健康路径。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/codex/ecosystem-architecture-reorganization/architecture/control-plane-and-runtime-bridge.md",
+          "role": "sidecar 实现、职责和部署边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "跨主机控制服务时，网络连接和本地引擎各有自己的身份边界。",
+        "idea": "边车验证远端证书后转发签名消息，由本地宿主完成授权并记录执行结果。",
+        "result": "双向认证",
+        "interpretation": "已验证远端 TLS 到本地套接字的只读健康检查。",
+        "conditions": "临时证书环境，部署与高可用仍待验。"
+      }
+    },
+    {
+      "id": "quantized-kv-cache-migration",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "KV 数值量化",
+      "background": "KV 缓存随着序列增长占据设备内存，模型权重保持既定精度时仍可单独选择缓存数值表示。",
+      "problem": "低位宽缓存需支付 scale、残差及反量化开销，还须让缓存分配、分页注意力和宿主 dtype 入口使用相同布局。",
+      "idea": "INT8 按通道计算动态 scale 并在注意力中反量化；KIVI INT4 将历史区分组量化、近期窗口保留全精度，通过字节缓冲视图组织数据、scale 和最小值，并用分页读取还原注意力输入。",
+      "effect": "仓库已有 INT8 单卡 serve／graph 功能与 INT4 设备及 serve 记录。INT4 默认几何含元数据的历史区约为 FP16 的 3.6 倍容量，而实际 HBM、稳定并发、吞吐和模型级质量仍按各版本证据单独验收。插件摘要仍称 KIVI 为后续范围，存在版本落差。",
+      "scope": "Ascend 专用 INT8 与 KIVI INT4 实现，INT4 依赖特定宿主接合；不外推其他硬件。",
+      "caveats": "理论布局压缩率与实际HBM峰值、整模速度和任务质量分别记录，设备报告原始数据尚待独立复算。",
+      "team": "ours",
+      "displayName": "KV 缓存量化",
+      "englishName": "Quantized KV Cache",
+      "contribution": "原始动态 INT8 和当前宿主适配为 hustcui，Paul Cheng 参与激活架构及 INT4/Qwen3.5 集成。导师登记姚鹏程、张书豪，具体工作按 CONTRIBUTIONS 署名。",
+      "people": "导师 姚鹏程、张书豪 · 维护 崔钰嘉、程月甲",
+      "reviewDepth": "仓库方法说明＋运行时适配＋贡献记录",
+      "sourceDifference": "按当前仓库补充 INT4/KIVI 路径，保留原始作者及适配贡献。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "INT8 与 INT4 已有功能路径，容量布局收益与在线速度、任务质量仍需分别验证。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/README.md",
+          "role": "两方案机制与功能表",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/int8-host-integration.md",
+          "role": "当前 INT8 接入边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/CONTRIBUTIONS.md",
+          "role": "代码、集成和实验贡献",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "KV 缓存精度降低后，容量节省还要抵扣缩放信息和反量化成本。",
+        "idea": "按通道量化为 INT8，或把历史分组压成 INT4 并保留近期全精度窗口。",
+        "result": "INT8 / INT4",
+        "interpretation": "已有设备和服务功能记录。",
+        "conditions": "实际显存、吞吐及任务质量需按版本核验。"
+      }
+    },
+    {
+      "id": "simllm-migration",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "相似任务状态复用",
+      "background": "多轮或重复任务的提示可能高度相似，完整预填充会重复处理大量共同内容。",
+      "problem": "匹配、恢复状态和重新计算尾段都有成本，而语义相似或词频接近也可能掩盖数字、否定或指令变化，跳过这些变化会改变答案。",
+      "idea": "用任务 embedding、SimHash 或 token-count cosine 找缓存来源，再恢复 Attention KV 与 GDN 循环快照以跳过预填充。exact 路径要求完整匹配前缀；近似 tail_anchor 仅重算尾部，较早内容的变化可能被遗漏。",
+      "effect": "单卡 910B3、Qwen3.5 W8A8 的构造 16K／12请求诊断中，8192-token 准入门槛方案对8个目标的 TTFT 中位数降低45.9%，整批吞吐 +12.6%；对照答对12/12，近似复用5/12，7个编辑请求返回了旧答案。短提示无稳定增益。",
+      "scope": "构造的长上下文近重复诊断，原生 APC 关闭，单卡且基线先运行。",
+      "caveats": "两轮16K观察没有反向顺序试验。延迟收益与事实准确率代价必须同时呈现。",
+      "team": "other",
+      "displayName": "SimLLM 近似前缀复用",
+      "englishName": "SimLLM Approximate Prefix Reuse",
+      "contribution": "谷昌伟维护，导师罗瑞坤，当前贡献包含旧 SimLLM 实现迁移及混合状态恢复。",
+      "people": "导师 罗瑞坤 · 维护 谷昌伟",
+      "reviewDepth": "仓库实现说明＋完整 TTFT/质量诊断报告",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "近似复用降低长提示首字延迟，同时在编辑事实诊断中产生明显答案损失。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-simllm-hust/blob/main/README.md",
+          "role": "匹配与混合状态机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/simllm-issue3-ttft-admission-20261102/README.md",
+          "role": "准入、TTFT 与答案质量诊断",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "相似提示往往只改了数字或否定词，复用旧缓存可能给出旧答案。",
+        "idea": "匹配相似前缀并恢复注意力和循环状态，在近似模式下只重算尾段。",
+        "result": "−45.9%",
+        "interpretation": "8 个目标的首字时延中位数变化，答对数从 12/12 降至 5/12。",
+        "conditions": "单卡 910B3，构造的 16K 提示编辑实验。"
+      }
+    },
+    {
+      "id": "unified-communication-migration",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "通信抽象与后端适配",
+      "background": "多卡推理要调用 all-reduce、all-gather 等集合通信，设备平台拥有不同后端和通信资源生命周期。",
+      "problem": "通信策略与宿主和设备后端耦合，会增加切换策略和跨平台集成成本；额外建立第二套进程组还会引入生命周期与错误处理问题。",
+      "idea": "把设备中立的策略和注册层放在独立库，通过窄 Host Provider 委派每次集合通信。复用宿主已有 communicator 和 HCCL process group，未实现的操作显式交回原生路径，异常保持可见，销毁顺序由宿主管理。",
+      "effect": "宿主委派与HCCL适配已合并。后续两设备Qwen3-0.6B、TP2服务 smoke 在两个worker记录Provider，Chat和Completions均返回HTTP200及生成token。尚未形成匹配吞吐或延迟结论。",
+      "scope": "已记录服务矩阵为vLLM0.23.0、Ascend0.23.0.post1、Python3.12、CANN9.1、910B2。",
+      "caveats": "功能接入和服务smoke已有证据，拓扑策略、CUDA/NCCL及生产性能资格仍分别验证。",
+      "team": "other",
+      "displayName": "统一通信",
+      "englishName": "Unified Communication",
+      "contribution": "马川湖负责、王雄指导。README明确张书豪提供集成协助，该协助不改变项目所有权与导师关系。",
+      "people": "导师 王雄 · 维护 马川湖",
+      "reviewDepth": "README 与宿主接口文档已读，服务JSON仅由README定位",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-unified-comm/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-unified-comm/blob/main/HOST_CONTRACT.md",
+          "role": "通信所有权与委派合同",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-unified-comm/blob/main/evidence/model-serving-smoke-20261107.json",
+          "role": "README所引双设备服务记录",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust/pull/74",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "多卡通信策略与设备后端绑在一起，切换策略往往要改动引擎。",
+        "idea": "把策略放进独立库，复用宿主的通信组来执行集合通信。",
+        "result": "TP2 接入",
+        "interpretation": "两个工作进程均记录了通信提供方并完成生成。",
+        "conditions": "双设备 Qwen3-0.6B，匹配吞吐和时延待测。"
+      }
+    },
+    {
+      "id": "split-batch-full-graph-migration",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "批次拆分与图执行协同",
+      "background": "推理服务需要在批次调度、图回放和设备执行之间协调工作，仓库研究把batch拆分后安排多流执行。",
+      "problem": "只有拆分规划而缺少可消费的宿主执行接口时，双流和full-graph计划无法转化为真实服务执行；部分算子还依赖宿主内联逻辑及权重加载阶段。",
+      "idea": "设计上由Core/Ascend拥有图和模型生命周期，扩展负责拆分策略、算子及门控。当前root planner保留纯规划能力；已交付算子与下沉宿主提案分别登记，例如门控Cast外提、GDN预处理融合，按各自入口独立验收。",
+      "effect": "root split-batch planner当前仍为import_only。交付清单中的gate-fp32有局部40次Cast从1823→33 μs的记录，但对应服务配对在噪声范围内。其他子算子也各有局部及服务结论。",
+      "scope": "应分别引用root planner、独立算子和宿主提案。MTP2/MRoPE冻结组合曾触发准入拒绝。",
+      "caveats": "整仓拥有多个组件，发布载体数、可激活数和服务获益数需要分别计数。当前root能力不授予双流服务加速结论。",
+      "team": "other",
+      "displayName": "分批次与全图并行",
+      "englishName": "Split-Batch and Full-Graph Parallelism",
+      "contribution": "README明确技术负责人Raing5Days、ilnnfover；插件登记导师郑龙。",
+      "people": "导师 郑龙 · 维护 吴天宇、李上上",
+      "reviewDepth": "README 与交付清单已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/docs/delivery-inventory.md",
+          "role": "当前入口与逐算子交付状态",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "把批次拆开后，需要宿主真正执行拆分计划，局部算子省时才可能影响服务。",
+        "idea": "由扩展规划拆分和门控，让宿主管理计算图、模型执行和状态。",
+        "result": "规划器可导入",
+        "interpretation": "个别子算子有局部降时，服务配对差异落在波动内。",
+        "conditions": "拆批规划器的在线接入仍待完成。"
+      }
+    },
+    {
+      "id": "kv-transfer-observability-migration",
+      "classification": "性能分析与评测",
+      "subcategory": "KV 传输与恢复关联",
+      "background": "KV 卸载与恢复跨越调度器、Worker 和设备拷贝，请求可能在恢复后重新排队并进入计算。",
+      "problem": "传输完成、请求获准执行和首次计算由不同进程记录，仅凭相近时间或复用的任务号难以证明它们属于同一次恢复，影响故障分析和恢复核验。",
+      "idea": "用请求、Worker 代际、rank、恢复轮次及传输回执建立显式身份，将保存、恢复、重新入队、准入与首次计算关联成可校验链。记录经过有界异步队列写出，缺失或重复身份使对应证据失效。",
+      "effect": "当前宿主文档记录单张 910B2 的压力恢复诊断，30 条事件、2 次完整恢复和5份描述清单通过验证，输出摘要一致。ABBA 计时差约 −0.46%，文档将其解释为样本波动。",
+      "scope": "单卡 V1 runner 的本地配对及已合入宿主协议；Ascend 调用点仍含本地修改",
+      "caveats": "多 rank、V2 runner、HTTP 长稳和正式设备发布资格仍需补齐。",
+      "team": "ours",
+      "displayName": "KV 传输追踪",
+      "englishName": "KV Transfer Tracing",
+      "contribution": "登记维护者谢汉龙、刘世峰，导师张书豪。",
+      "people": "导师 张书豪 · 维护 谢汉龙、刘世峰",
+      "reviewDepth": "README、事件模型、关联机制与当前宿主诊断报告",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-transfer-observability/blob/main/docs/normalization.md",
+          "role": "恢复链关联机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-transfer-observability/blob/main/docs/observation_core.md",
+          "role": "事件模型与有界写出",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-transfer-observability/blob/main/docs/current_host_compatibility.md",
+          "role": "真实设备诊断与适用边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "缓存恢复涉及多个进程，仅凭相近的时间戳很难认出同一次恢复。",
+        "idea": "用请求、进程代际和传输回执串起保存、回载、入队与首次计算。",
+        "result": "2 次完整恢复",
+        "interpretation": "30 条事件通过核对，输出摘要一致。",
+        "conditions": "单卡 910B2 压力恢复诊断。"
+      }
+    },
+    {
+      "id": "layered-prefill-migration",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "分层预填充",
+      "background": "长输入的预填充需要执行多层模型，分层执行研究希望在模型层范围之间保存中间状态并继续运行。",
+      "problem": "普通完整forward无法直接暂停后从指定层恢复；若调度元数据、中间张量和MoE游标缺少一致的生命周期，取消或失败可能留下无效状态。",
+      "idea": "将prompt执行划为连续decoder层段，传递阶段元数据并保存可恢复中间张量；由worker负责保留、释放及取消清理，MoE执行前设置经校验的游标。",
+      "effect": "阶段划分、请求元数据、模型适配声明和MoE游标逻辑已可安装并测试。当前宿主挂接仍待实现，插件分类记录为退役，缺少HUST集成专属服务性能结果。",
+      "scope": "原负责人迁移载体，当前为import_only，方法说明含宿主接口提案。",
+      "caveats": "背景与机制来自README及接口提案。运行效果尚待真实宿主实现，原MIT上游贡献需保留。",
+      "team": "other",
+      "displayName": "分层预填充",
+      "englishName": "Layered Prefill",
+      "contribution": "郁硕负责，导师登记王雄；上游MIT来源与HUST接入贡献分别署名。",
+      "people": "导师 王雄 · 维护 郁硕",
+      "reviewDepth": "README 与宿主接口提案已读",
+      "sourceDifference": "登记状态为退役，技术方向按原研究问题保留。",
+      "primaryMaterial": true,
+      "registryStatus": "retired",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-layered-prefill-hust/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-layered-prefill-hust/blob/main/HOST_CONTRACT.md",
+          "role": "分层执行与状态恢复提案",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-layered-prefill-hust",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长提示按层拆开执行时，引擎必须能在暂停后找回中间状态。",
+        "idea": "把解码器切成连续层段，让工作进程保存、恢复并清理段间张量。",
+        "result": "阶段逻辑可测",
+        "interpretation": "已实现层段划分、元数据和 MoE 游标检查。",
+        "conditions": "宿主挂接待实现，插件已登记退役。"
+      }
+    },
+    {
+      "id": "activation-sparsity-migration",
+      "classification": "算子与运行时优化",
+      "subcategory": "激活稀疏执行",
+      "background": "大模型线性投影在推理时消耗计算和访存，TEAL与LaRoSA利用激活结构探索稀疏执行。",
+      "problem": "稀疏配置、权重变换与设备算子必须一致地接入模型及编译缓存，否则可能选择不受支持的执行路径或改变结果。",
+      "idea": "迁移载体把稀疏配置及校验独立出来，拟通过投影变换接口、加载期旋转及稀疏linear设备能力查询接入；配置哈希进入编译身份，未知组合回退或拒绝。",
+      "effect": "当前完成配置与兼容性校验，模型及kernel挂接待实现；来源PR未合并，分类记录为退役。现有材料未给出本迁移载体的服务性能与质量结论。",
+      "scope": "TEAL/LaRoSA迁移研究载体，接口提案阶段。",
+      "caveats": "原方法论文的优势不能直接计作本载体已实现的能力，当前稀疏kernel及设备支持仍未建立。",
+      "team": "other",
+      "displayName": "激活稀疏推理",
+      "englishName": "Activation Sparsity",
+      "contribution": "雷翔麟负责、导师登记万瑶；TEAL和LaRoSA原作者贡献需保留。",
+      "people": "导师 万瑶 · 维护 雷翔麟",
+      "reviewDepth": "README 与宿主接口提案已读",
+      "sourceDifference": "登记状态为退役，技术方向按原研究问题保留。",
+      "primaryMaterial": true,
+      "registryStatus": "retired",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-activation-sparsity/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-activation-sparsity/blob/main/HOST_CONTRACT.md",
+          "role": "稀疏执行接入提案",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-activation-sparsity",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "稀疏模型若用错权重变换或设备算子，可能执行失败或改变输出。",
+        "idea": "将稀疏配置纳入编译标识，加载时检查权重变换和设备能力。",
+        "result": "配置校验完成",
+        "interpretation": "模型与设备算子接入待实现。",
+        "conditions": "来源 PR 未合并，迁移载体已登记退役。"
+      }
+    },
+    {
+      "id": "pipeline-microbatch-migration",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "流水并行微批调度",
+      "background": "流水并行把模型分配到不同stage，多批请求需要在这些stage上交错执行，每个批次的请求长度和上下文成本可能不同。",
+      "problem": "仅按请求数分组可能使某些stage或长请求成为尾部负担，旧模型和拓扑的耗时系数也无法直接用于新的流水配置。",
+      "idea": "利用宿主batch-admission接口，把请求稳定分配到多个microbatch，并按rank本地成本模型估算最重stage的负担；在空闲batch槽位轮转准入。校准与测量分开，配置绑定模型和PP/TP拓扑。",
+      "effect": "Qwen3.5 BF16、PP2×TP2匹配Native：C4输出吞吐每卡18.970→19.659 token/s（+3.63%），C16为24.799→24.563（−0.95%），各单次观察。另一Qwen3.8 PP2×TP2 balanced配置C4/C8吞吐分别−9.05%/−4.37%，混合C8为−26.33%、P95+80.16%。",
+      "scope": "需要PP>1；TP4/PP1单元没有流水microbatch优化对象。不同模型、校准系数和策略模式分别报告。",
+      "caveats": "功能可用与场景推荐分开。Qwen3.5和Qwen3.8结果属于不同配置，不能池化成统一加速率。",
+      "team": "other",
+      "displayName": "流水线微批处理",
+      "englishName": "Pipeline Microbatch",
+      "contribution": "徐晨曦负责，登记导师Chen Xinyu。共享宿主正确性修复与MOD策略增量分开归属。",
+      "people": "导师 Chen Xinyu · 维护 徐晨曦",
+      "reviewDepth": "README、准入策略源码、两组固定服务报告已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-pipeline-microbatch/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-pipeline-microbatch/blob/main/src/vllm_hust_pipeline_microbatch/policy.py",
+          "role": "实际准入和稳定分组实现",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-pipeline-microbatch/blob/main/docs/evidence/sage-mate-20260905-qwen38-pp2tp2-graph.md",
+          "role": "Qwen3.8功能与负向服务结果",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e759add873a1f0a3d2f54b004c2eb650fc811245/archive/mod-git-20261022/website-source-vllm-hust-website/snapshot/docs/FRONTIER-QWEN35-PIPELINE-K8S.md",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "流水线只按请求个数切批时，长请求容易拖慢最忙的阶段。",
+        "idea": "估算各阶段的执行成本，据此分配微批并轮流准入。",
+        "result": "+3.63% / −0.95%",
+        "interpretation": "并发 4 和 16 时，每卡输出吞吐相对原生配置的变化。",
+        "conditions": "Qwen3.5 BF16，PP2×TP2，各一次观察。"
+      }
+    },
+    {
+      "id": "qos-scheduler-migration",
+      "classification": "请求路由与调度",
+      "subcategory": "服务质量感知调度",
+      "background": "在线推理请求可能分别约束首token、相邻token间隔和完成时间，统一到达顺序未必符合每个请求的时限要求。",
+      "problem": "调度器若缺少请求级时限、生成进度和完成时间的统一记录，就难以按剩余时间排序或核对SLO是否满足。",
+      "idea": "在入口解析TTFT/TBT/TTLT预算，使用单调时钟维护deadline，向调度器提供只读进度快照和排序键；复用宿主token预算，通过输出时间观察器核算结果。",
+      "effect": "SLO校验、deadline追踪和排序键已可安装并测试。当前API/scheduler挂接仍待实现，分类记录为退役，公开SLO及吞吐实测未补齐。",
+      "scope": "研究载体的排序机制和宿主接入分别验证；未经覆盖的并行与投机等组合在接口提案中拒绝。",
+      "caveats": "材料支持请求模型及排序方案，尚不足以判断对真实负载的SLO改善幅度。",
+      "team": "other",
+      "displayName": "QoS 服务质量调度",
+      "englishName": "QoS-Aware Scheduler",
+      "contribution": "郁硕负责，导师登记王雄。",
+      "people": "导师 王雄 · 维护 郁硕",
+      "reviewDepth": "README 与宿主接口提案已读",
+      "sourceDifference": "登记状态为退役，技术方向按原研究问题保留。",
+      "primaryMaterial": true,
+      "registryStatus": "retired",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-qos-scheduler/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-qos-scheduler/blob/main/HOST_CONTRACT.md",
+          "role": "SLO元数据与排序接口提案",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-qos-scheduler",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长短请求共用队列时，只看排队顺序很难照顾临近时限的请求。",
+        "idea": "把首字、逐词和整条请求的时限转为调度排序依据，再按输出时间核验。",
+        "result": "时限跟踪可测",
+        "interpretation": "已实现时限校验、进度跟踪和排序键。",
+        "conditions": "API 和调度器接入待实现，插件已登记退役。"
+      }
+    },
+    {
+      "id": "request-lifecycle-profiler",
+      "classification": "性能分析与评测",
+      "subcategory": "请求生命周期归因",
+      "background": "请求耗时由排队、预填充、缓存压力、解码、流式发送和清理等环节共同形成。",
+      "problem": "整体时延和分散日志只能显示相关现象，难以确定某次请求的延迟链及可干预的原因，可能使优化指向错误环节。",
+      "idea": "把客户端锚点与运行时生命周期事件组织为有序请求轨迹，区分观察层级，再用受控故障及配对反事实检查归因。当前载体通过真实 EventBus 回调采集事件。",
+      "effect": "已具备包激活、真实回调和受管停止的功能记录。Issue19 的固定 Worker 故障实验保留10组配对证据，但未达到预设8/10病理复现门槛，因此停止该特定生命周期协调处理。",
+      "scope": "观测载体与固定故障研究；因果盲测和当前原生 NPU 验收尚待完成",
+      "caveats": "完整轨迹支持可审计分析，因果根因与泛化诊断准确率还需反事实和盲测支持。",
+      "team": "ours",
+      "displayName": "请求生命周期因果分析器",
+      "englishName": "Request Lifecycle Causal Profiler",
+      "contribution": "登记维护者刘世峰，导师张书豪。",
+      "people": "导师 张书豪 · 维护 刘世峰",
+      "reviewDepth": "README、研究逻辑、Issue19公开证据及归档索引",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-request-lifecycle-profiler/blob/main/docs/research_logic.md",
+          "role": "研究问题与方法",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-request-lifecycle-profiler/blob/main/docs/issue19_public_evidence.md",
+          "role": "负向机制实验与结论",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-request-lifecycle-profiler/blob/main/README.md",
+          "role": "当前载体状态",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "请求变慢时，汇总时延难以说明它在哪一步等待、因为什么等待。",
+        "idea": "把客户端和引擎事件串成请求轨迹，再用配对故障实验检查归因。",
+        "result": "10 组配对",
+        "interpretation": "指定故障未达到预设复现门槛，已停止该项干预。",
+        "conditions": "已验证包激活、事件回调和受管停止。"
+      }
+    },
+    {
+      "id": "quality-bounded-inference",
+      "classification": "请求路由与调度",
+      "subcategory": "任务感知的跨机制自适应",
+      "background": "同一 Agent 任务中的多次模型调用会经历不同阶段、上下文和交互协议要求，推理机制的收益也随请求和引擎状态变化。",
+      "problem": "分散的自适应开关缺少统一的作用域和安全应用合同，错误组合可能增加尾延迟、降低吞吐，或损害任务质量与工具交互。",
+      "idea": "当前 ANISE 研究以模型调用作为观察点，在 invocation、agent_session、batch 和 engine_epoch 自然作用域选择机制。合同声明适用性、所有权、安全执行、生效证明和回退，预测器只使用作用域匹配的回放结果，确定性可行性检查后再选择有限已验证配置。",
+      "effect": "README 记录了官方环境的原生质量锚点与机制回放/晋级流程，冻结在线机制 registry 当前只有 full_fidelity 参照。ECPA 包的唯一可启用载体是保真请求 observer，完整 ANISE 自适应性能实验尚未闭合。",
+      "scope": "跨机制研究与 observer 安装包分别表述，原生任务完成数只支撑质量/轨迹锚点。",
+      "caveats": "插件页名称与当前 ANISE 研究主体存在演进差异，机制选择和质量收益需以正式应用、生效和配对计时证据证明。",
+      "team": "ours",
+      "displayName": "ANISE 任务感知推理",
+      "englishName": "Quality-Bounded Inference",
+      "contribution": "插件登记导师张书豪、维护者彭浩然。当前研究名称为 ANISE，历史 QBI carrier 仍保留独立包身份。",
+      "people": "导师 张书豪 · 维护 彭浩然",
+      "reviewDepth": "当前 README 的研究主体、方法与证据边界已读",
+      "sourceDifference": "按当前 README 补充 ANISE 研究主体，保留 QBI 组件身份与 observer 载体状态。",
+      "primaryMaterial": true,
+      "registryStatus": "research",
+      "effectHighlight": "ANISE自适应研究仍在推进，当前公开carrier只启用保真observer。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/quality-bounded-inference-plugin/blob/main/README.md",
+          "role": "当前 ANISE 问题、方法、实现及证据状态",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "同一个智能体会多次调用模型，某次调用合适的优化可能损害后续任务质量。",
+        "idea": "ANISE 按调用、会话或批次检查适用条件，再从已验证的配置中选择策略。",
+        "result": "观察器已接入",
+        "interpretation": "已建立原生质量参照和回放流程。",
+        "conditions": "完整在线自适应实验仍待完成。"
+      }
+    },
+    {
+      "id": "llm-serving-cost-pricing-model",
+      "classification": "性能分析与评测",
+      "subcategory": "服务成本与定价分析",
+      "background": "推理服务报价需要将设备满载 token 成本折算为实际利用率下的运营成本。",
+      "problem": "利用率、云运营开销及目标加价改变单位 token 的实际价格，直接使用满载成本会遗漏闲置容量和运营假设。",
+      "idea": "在离线 CLI 中以满载每百万 token 成本除以利用率，再乘运营开销和配置加价因子，输出报价及敏感性表，保留输入假设可审计性。",
+      "effect": "当前仓库具备公式与离线 CLI 脚手架，首个对象为910B单资源。示例使用占位数据，公开材料尚无真实采购成本或业务报价验证。",
+      "scope": "离线分析工具",
+      "caveats": "仓库 gross_margin_rate 实际以乘法加价使用，展示前应核对业务上毛利率与成本加价率的定义。",
+      "team": "ours",
+      "displayName": "推理服务成本估算",
+      "englishName": "Inference Service Cost Estimation",
+      "contribution": "张书豪登记为维护者，具体学术或业务成果署名待项目材料确认。",
+      "people": "维护 张书豪",
+      "reviewDepth": "仓库 README 公式与CLI说明",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/llm-serving-cost-pricing-model/blob/main/README.md",
+          "role": "成本公式、假设和CLI范围",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "推理集群有空闲时，按满载估算的单价会低估每百万 token 的成本。",
+        "idea": "从满载成本出发，计入实际利用率、运营开销和加价率来估算报价。",
+        "result": "离线报价工具",
+        "interpretation": "支持按假设生成价格和敏感性表。",
+        "conditions": "910B 单资源示例使用占位数据。"
+      }
+    },
+    {
+      "id": "clm-lifecycle",
+      "classification": "性能分析与评测",
+      "subcategory": "会话生命周期信号",
+      "background": "长会话控制器需要知道请求何时完成、被抢占，以及会话占用的 KV 何时真正释放。",
+      "problem": "请求结束和缓存回收可能不同步，把延迟回收当作已释放容量会误导会话压缩和资源决策，同步报告还可能阻塞调度。",
+      "idea": "从宿主事件总线订阅完成、抢占和真实 KV 回收事件，按会话聚合，并通过有界异步报告队列发送给外部 CLM 控制器，分别表达回收意图与实际回收。",
+      "effect": "当前包实现事件订阅、报告队列及投递计数；独立推理加速和会话压缩效果由使用这些信号的控制器分别验证。",
+      "scope": "生命周期观察与信号投递",
+      "caveats": "观察器与外部上下文压缩控制器拥有不同职责。",
+      "team": "ours",
+      "displayName": "CLM 请求生命周期观测",
+      "englishName": "CLM Request Lifecycle Observation",
+      "contribution": "谢汉龙维护，导师张书豪。",
+      "people": "导师 张书豪 · 维护 谢汉龙",
+      "reviewDepth": "仓库README与MOD_METADATA",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-clm-lifecycle/blob/main/README.md",
+          "role": "回收语义与异步报告机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-clm-lifecycle/blob/main/MOD_METADATA.json",
+          "role": "人员与功能边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "请求结束后缓存可能仍被占用，会话控制器容易高估已释放的容量。",
+        "idea": "分别订阅请求结束和缓存实际回收事件，按会话汇总后异步上报。",
+        "result": "事件上报已实现",
+        "interpretation": "支持事件订阅、排队发送和投递计数。",
+        "conditions": "压缩效果由使用这些事件的控制器验证。"
+      }
+    },
+    {
+      "id": "kv-materialization-arrival-control",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "到达时刻复用与重算决策",
+      "background": "请求到达时可能已有全部或部分可复用前缀，但复用收益取决于重叠范围、计算代价和当前可实现的缓存控制粒度。",
+      "problem": "离线最优切点可能无法由在线块粒度接口实现，自适应选择还可能输给固定策略，使预测与控制成本无法兑现为首字收益。",
+      "idea": "在 full_reuse、块对齐 partial_reuse、recompute 三个动作间选择，把可实现切点投影到 hash 块边界，并用独立命名空间隔离重算尾段；以 scheduler token 计数核对真正复用了多少。",
+      "effect": "Qwen2.5 M2 的18个独立匹配生命周期、576/576成功请求中，controller 相对最佳固定策略的平均 TTFT 在工具和知识服务分别恶化9.24%和6.60%，固定 full_reuse 赢得全部6轮，方向按预注册结果停止。组织另有 Qwen3.5 五点 +7.13% 观察，属于不同协议。",
+      "scope": "到达时刻的三动作决策。学校0.28 Bundle 仅支持逐请求重算，不能继承完整三动作能力。",
+      "caveats": "离线决策、请求参数、引擎真正复用分开计数，两个模型协议各自解释。",
+      "team": "ours",
+      "displayName": "KV 物化与重算",
+      "englishName": "KV Materialization and Recomputation",
+      "contribution": "维护者何维，导师登记张书豪。与跨请求资源协调的 kv-materialization-scheduling 是不同课题。",
+      "people": "导师 张书豪 · 维护 何维",
+      "reviewDepth": "仓库完整方法与 M1/M2 结果说明",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "三动作在线实现边界得到核实，M2 自适应控制输给最佳固定复用策略。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-kv-materialization-arrival-control/blob/main/README.md",
+          "role": "动作、切点实现、M1/M2 与跨协议边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "前缀缓存可用时，全部回载、部分回载和重算的代价随请求而变。",
+        "idea": "在实际缓存块边界上选择复用切点，用调度计数核对真正跳过的计算。",
+        "result": "固定复用胜出",
+        "interpretation": "固定全量复用赢得六轮，控制器平均首字时延变差。",
+        "conditions": "Qwen2.5 M2，工具与知识负载分别慢 9.24% 和 6.60%。"
+      }
+    },
+    {
+      "id": "vllm-hust-benchmark",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "负载与实验原件管理",
+      "background": "多个推理引擎、MOD 和负载需要在一致合同下比较，并保存可复算的结果。",
+      "problem": "结果散落在源码、网站和本地日志中时，版本、负载与指标口径容易失去关联，后续读者难以复现比较。",
+      "idea": "以薄封装委派运行时已有 benchmark，统一场景、运行清单、结果结构、原始数据索引和固定快照，使网站成为这些证据的展示端。",
+      "effect": "本地仓库有运行入口、结果合同、历史原件及网站来源。其功能是保存和复算证据，具体性能结果属于相应实验。",
+      "scope": "实验与证据基础设施",
+      "caveats": "历史合同、当前验收要求和正式产品榜单需按各自版本解释。",
+      "team": "ours",
+      "displayName": "vLLM-HUST Benchmark",
+      "englishName": "vLLM-HUST Benchmark",
+      "contribution": "组织共用研究基础设施。",
+      "people": "组织登记组件",
+      "reviewDepth": "本地 README、结果报告与数据索引",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/README.md",
+          "role": "项目说明",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "推理结果分散在仓库和日志中，容易把不同版本或负载的数字放在一起比较。",
+        "idea": "用统一清单记录版本、输入和指标，并把汇总结果连回原始运行记录。",
+        "result": "统一评测入口",
+        "interpretation": "已有运行入口、结果结构和历史数据索引。",
+        "conditions": "可按对应实验追溯和复算。"
+      }
+    },
+    {
+      "id": "vllm-hust-docs",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "架构与兼容规范",
+      "background": "上游同步的推理分支需要长期维护架构决定、兼容矩阵、部署与扩展规范。",
+      "problem": "这些跨仓约定分散后，接入者容易把历史实验、平台支持和当前可用合同混在一起。",
+      "idea": "把架构、兼容、迁移与治理资料集中到独立文档仓库，运行时代码保持较薄，研究组件通过显式登记和版本化材料协作。",
+      "effect": "README提供架构解构、执行链、插件接入和维护指南，属于组织工程支撑。",
+      "scope": "文档与规范仓库",
+      "caveats": "文档中说明的设计与真实运行能力逐项对应核验。",
+      "team": "ours",
+      "displayName": "vLLM-HUST Documentation",
+      "englishName": "vLLM-HUST Documentation",
+      "contribution": "组织共用工程文档。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库README及关键文档入口",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-docs/blob/main/README.md",
+          "role": "规范职责与文档结构",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "引擎和插件跨多个仓库维护，使用者很难判断某个版本该如何接入。",
+        "idea": "把架构、兼容范围和迁移步骤集中到同一份版本化文档体系中。",
+        "result": "接入与维护文档",
+        "interpretation": "涵盖执行链、插件接入、迁移和维护说明。",
+        "conditions": "组织工程支撑。"
+      }
+    },
+    {
+      "id": "vllm-hust-website",
+      "classification": "基础平台与工程支撑",
+      "subcategory": "组件与证据展示",
+      "background": "学院和开发者需要统一了解引擎、服务控制及Agent工作环境的能力和项目进展。",
+      "problem": "多个产品、组件及冻结结果并存时，展示文字可能与源码和证据版本发生偏移，妨碍理解贡献及适用范围。",
+      "idea": "以生态元数据和benchmark证据驱动产品与组件展示，源码实现展示逻辑，实验记录保存在独立证据仓库。",
+      "effect": "当前提供Engine、Control Plane、Continuum及插件目录。产品状态包括已实现与架构规划，具体能力按项目材料确认。",
+      "scope": "公开展示应用",
+      "caveats": "网页条目与项目、方法和独立成果的数量并不一一对应。",
+      "team": "ours",
+      "displayName": "vLLM-HUST Website",
+      "englishName": "vLLM-HUST Website",
+      "contribution": "组织共用展示基础设施，产品负责人按README登记。",
+      "people": "组织登记组件",
+      "reviewDepth": "仓库README与当前插件页数据",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "supported",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-website/blob/main/README.md",
+          "role": "产品职责和数据展示合同",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "多个产品和版本同时演进时，网页描述可能落后于实现和实验记录。",
+        "idea": "由组件元数据和评测记录生成产品目录，让展示条目可追溯到来源。",
+        "result": "产品与插件目录",
+        "interpretation": "入口覆盖 Engine、Control Plane 和 Continuum。",
+        "conditions": "条目区分已实现能力与规划。"
+      }
+    },
+    {
+      "id": "ascend-attention-boundary",
+      "classification": "算子与运行时优化",
+      "subcategory": "注意力元数据边界计算",
+      "background": "混合推理batch同时包含decode与prefill请求，注意力执行前需要确定两类请求和token的分界。",
+      "problem": "逐步建立和检索分界元数据会产生主机侧操作；替换实现必须处理空batch、均匀decode、上下文并行和短extend等语义。",
+      "idea": "根据query长度构建prefill掩码，利用已排序的请求布局，以searchsorted寻找首个prefill位置，再从query_start_loc还原两侧请求数与token数。该修改针对边界元数据计算。",
+      "effect": "冻结R10十题同卡筛选吞吐+9.90%、P95 TTFT−0.84%、P95 TPOT−1.65%，答对8→9，含1题对转错、2题错转对。双rank分支生效证据来自预热；该轮未达到整体验收条件。",
+      "scope": "Qwen3.5 TP2+EP及冻结R10移植分别保留。searchsorted依赖掩码对应的有序batch布局。",
+      "caveats": "旧重复观察与R10初筛不同。当前材料不能把预热生效自动归因到每个正式测量窗口。",
+      "team": "ours",
+      "displayName": "昇腾注意力计算边界调优",
+      "englishName": "Ascend Attention Boundary Optimization",
+      "contribution": "曹哲维护，登记导师张书豪。",
+      "people": "导师 张书豪 · 维护 曹哲",
+      "reviewDepth": "README、边界源码及冻结R10结果JSON已读",
+      "sourceDifference": "由笼统的注意力执行优化，细化为 searchsorted 分界元数据计算。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/xmdhb/vllm-hust-ascend-attention-boundary/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/xmdhb/vllm-hust-ascend-attention-boundary/blob/main/src/vllm_hust_ascend_attention_boundary/boundary.py",
+          "role": "searchsorted边界实现",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/47bf093e51616353a39fb0fd45567f1b8da4d200/website-publication/data/r10-attention-boundaries-20261124/summary.json#L88",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "昇腾混合批次每一步都要区分预填充和解码，重复准备会增加主机开销。",
+        "idea": "利用排好序的查询长度查找阶段分界，一次算出两侧的请求数和词元数。",
+        "result": "+9.90%",
+        "interpretation": "R10 十题初筛吞吐变化，答对数从 8 增至 9。",
+        "conditions": "双卡分支生效记录来自预热，尚未通过完整验收。"
+      }
+    },
+    {
+      "id": "gdn-state-codec",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "循环状态压缩",
+      "background": "Qwen GDN 层维护循环状态矩阵，其状态大小与更新方式不同于标准注意力 KV。",
+      "problem": "状态压缩需要同时控制编解码成本、数值扰动和多请求生命周期，组件容量降低可能被在线恢复开销抵消。",
+      "idea": "通过独立 AscendC codec 在状态保存／恢复边界运行压缩与解码，shadow 模式观察误差，replace 模式替换执行状态；当前候选采用 quant-only 向量实现。",
+      "effect": "0.2.0 的 TP2 eager AgentX 四种首轮形状、每格三次中，总耗时中位数为快0.60%至慢0.81%，TTFT 均慢2.09%–4.43%，128-token输出哈希4格全部变化。真实并发2触发拒绝并退出引擎，当前未取得性能资格。",
+      "scope": "Ascend910B2、Qwen3.5-35B-A3B、单解码请求、eager。",
+      "caveats": "哈希变化只证明精确输出不一致，尚无任务语义评分。历史 v68 结果不能转记0.2.0。",
+      "team": "ours",
+      "displayName": "GDN 状态压缩与恢复",
+      "englishName": "GDN State Compression",
+      "contribution": "仓库明确由张书豪直接研发和维护，advisor_status=none。",
+      "people": "维护 张书豪",
+      "reviewDepth": "仓库说明＋状态记录＋原在线报告",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "当前 codec 无稳定端到端收益，并存在精确输出及并发支持缺口。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/gdn-state-codec/blob/main/README.md",
+          "role": "机制载体与版本状态",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/gdn-state-codec/blob/main/catalog.json",
+          "role": "当前资格与原件索引",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/archive/mod-git-20261022/gdn-state-codec/snapshot/evidence/qwen35-agentx-v020-expanded-20261009/ROUND-RESULTS.md",
+          "role": "完整当前候选负向在线报告",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "循环状态占用缓存空间，压缩后恢复又可能拖慢首字或改变生成结果。",
+        "idea": "在 GDN 状态保存和恢复处插入编解码器，比较压缩量、恢复成本和输出差异。",
+        "result": "首字慢 2.09%–4.43%",
+        "interpretation": "四种形状的 128-token 输出哈希均有变化。",
+        "conditions": "0.2.0，TP2 eager AgentX，并发 2 被拒绝。"
+      }
+    },
+    {
+      "id": "vllm-hust-opset",
+      "classification": "算子与运行时优化",
+      "subcategory": "线性层融合与冗余访存消除",
+      "background": "MLP的gate/up线性投影后通常要写出中间结果，再启动SwiGLU；部分persistent MatMul输出也先清零后被完全覆盖。",
+      "problem": "中间结果写回、额外kernel启动和冗余清零增加设备开销，小batch时可能更显著，但融合也受片上缓冲容量约束。",
+      "idea": "分别消除完全覆盖输出前的清零，以及在同一个Triton kernel中保留gate/up累加器并完成gate×sigmoid(gate)×up，只写最终[M,N]结果。各项独立启用，大M回到原生路径。",
+      "effect": "Qwen2.5-7B BF16、910B2、batch-invariant Graph、ShareGPT64请求/C4的三轮配对中，稳态TPOT19.348→18.609 ms（−3.82%），输出吞吐187.562→197.389 token/s（+5.24%）。算子M1/32/128降时15.93%–17.92%。",
+      "scope": "测量环境CANN9.0.0，兼容发布另有CANN9.1 beta.3版本线；融合限定未量化Graph/Triton及M≤128。",
+      "caveats": "冷启动JIT曾产生负向TPOT，大M曾发生CBUF溢出和数值问题；冻结R10未进入相应batch-invariant路径。",
+      "team": "ours",
+      "displayName": "OPset 算子优化集",
+      "englishName": "OPset",
+      "contribution": "周升晖维护、登记导师张书豪。",
+      "people": "导师 张书豪 · 维护 周升晖",
+      "reviewDepth": "README、两个机制文档及固定算子/服务报告已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opset/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opset/blob/main/docs/optimizations/linear-swiglu-graph.md",
+          "role": "融合机制与失效条件",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-opset/blob/main/docs/optimizations/persistent-matmul-empty.md",
+          "role": "冗余清零消除机制",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/4709ab7ca83264c7c76cf4518044252ac4cb5164/archive/mod-git-20261022/vllm-hust-opset/snapshot/docs/optimizations/linear-swiglu-graph.md",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "小批次推理中，算子间写回中间结果和重复清零会增加设备开销。",
+        "idea": "跳过会被覆盖的清零，并把门控投影与激活合并计算，只写最终结果。",
+        "result": "+5.24%",
+        "interpretation": "输出吞吐提升，稳态逐词时延下降 3.82%。",
+        "conditions": "Qwen2.5-7B BF16，910B2，ShareGPT 64 请求、并发 4，三轮配对。"
+      }
+    },
+    {
+      "id": "instance-controller",
+      "classification": "服务编排与资源管理",
+      "subcategory": "副本扩缩与双排空",
+      "background": "负载变化时，推理服务需要增加或减少模型副本，并协调请求转发和缓存动作。",
+      "problem": "新副本未就绪便接流，或旧副本仍有请求和 KV 动作便停止，都会破坏请求接续；仅看到 Ray Job Running 也不能证明模型服务就绪。",
+      "idea": "控制器维护期望副本和状态转换，新模型 Ready 后激活路由，缩容先对请求及 KV 接口发出排空，再核对精确 Job 身份后调用 RIDE 停止。资源上限包含正在停止的作业。",
+      "effect": "RIDE 统一设计记录了真实模型生成与有限扩缩、排空验证。插件页记录四副本接流及排空缩容，独立控制器仓库本轮返回 404，未进一步核到该四副本原始回执。",
+      "scope": "现有 Ray 集群内模型副本；策略触发、管理动作和平台资源释放分别记录。",
+      "caveats": "有限功能结果尚不能证明自动扩缩策略的吞吐、成本或长尾收益。",
+      "team": "ours",
+      "displayName": "实例扩缩容控制器",
+      "englishName": "Instance Scaling Controller",
+      "contribution": "毛言粲负责，张书豪组。毛言粲负责；维护者登记毛言粲；",
+      "people": "维护 毛言粲",
+      "reviewDepth": "关联控制面设计已读，独立仓库不可读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "有限扩缩与双排空获功能验证，自动策略收益尚待证据。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/ride/blob/main/docs/architecture/INDEPENDENT_CONTROLLERS.md",
+          "role": "扩缩协议与真实动作现状",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "四副本功能登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "扩缩容时，新副本过早接流或旧副本过早退出都会打断在途请求。",
+        "idea": "新模型就绪后再接流，旧实例排空请求和缓存操作后再停止。",
+        "result": "扩缩与排空验证",
+        "interpretation": "RIDE 设计材料记录了真实生成和有限扩缩。",
+        "conditions": "四副本接流见插件登记，原始回执待核。"
+      }
+    },
+    {
+      "id": "kv-controller",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "Agent 下一轮 KV 准备",
+      "background": "Agent 在工具执行期间暂时不调用模型，下一轮又可能使用相同的会话前缀。",
+      "problem": "提前准备下一轮 KV 可以把预填充移到等待期间，但误准备和保存恢复也会占用资源，整批任务耗时取决于这些成本是否被隐藏。",
+      "idea": "按 program／会话状态选择是否在工具等待期间预热下一轮 KV，并通过 RIDE 对接 CPU 保存恢复后端；当前架构记录将 KV 策略与后端能力验证分开。",
+      "effect": "插件登记称两次24-program SWE-smith 对照的选择性预热分别提速1.51%和2.07%，TokenCake减少预填充但两次整批都变慢。当前仓库 URL 返回404，本轮尚未追到这两轮原报告。",
+      "scope": "Agent 工具等待期的下一轮准备，公开登记的固定历史实验。",
+      "caveats": "源码和原测量访问缺口明确保留，以上量级只作为登记结果。",
+      "team": "ours",
+      "displayName": "下一轮 KV 准备控制器",
+      "englishName": "Next-Turn KV Preparation Controller",
+      "contribution": "毛言粲负责，张书豪组。毛言粲负责；",
+      "people": "维护 毛言粲",
+      "reviewDepth": "控制面架构材料＋登记结果，仓库访问受阻",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "登记结果显示选择性预热小幅获益，缓存保存恢复的额外成本可能抵消预填充节省。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "研究职责与历史效果登记",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/reports/ride-control-plane-20261106/source/docs/architecture/CONTROLLER_ROADMAP.md",
+          "role": "控制器职责和已验证后端能力",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "智能体等待工具返回时算力空闲，但预热错误的会话也会浪费资源。",
+        "idea": "按程序和会话状态选择下一轮要预热的 KV，并在 CPU 保存和恢复缓存。",
+        "result": "+1.51% / +2.07%",
+        "interpretation": "插件页登记的两次选择性预热提速。",
+        "conditions": "24 个 SWE-smith 程序，原报告待核。"
+      }
+    },
+    {
+      "id": "request-throttling-controller",
+      "classification": "请求路由与调度",
+      "subcategory": "多轮 Program 感知准入",
+      "background": "Agent 或多轮程序会交替发起推理和等待工具，同一程序的模型请求彼此关联。",
+      "problem": "把所有调用独立放入引擎，无法表达程序的暂停、恢复与完成状态，可能使过多程序同时争用服务并延长整批任务完成时间。",
+      "idea": "在外部限流层保留 program 身份和放行状态，通过独立 Router 转发请求，按程序进行暂停、恢复及结束释放。当前默认调度核心复用固定官方 ThunderAgent，RIDE 单独负责进程和模型生命周期。",
+      "effect": "在同一 Qwen2.5-14B 昇腾引擎、同输入、并发 32 的一次顺序验收中，三个系统均完成 128 个程序、3,885 轮调用，请求错误及词元偏差均为零。直接 vLLM、官方 ThunderAgent 与 HUST 实现的整批耗时分别为 7,427.39、4,994.27、5,176.06 秒。HUST 相对直接 vLLM 少用 30.31% 的时间，反映这一程序级控制方式在本负载的效果；完成速率为官方的 96.49%，反映复用官方调度核心后的适配结果。",
+      "scope": "同输入完整集合的一轮顺序测试，比较对象包含原版官方实现。",
+      "caveats": "结果适用于该次顺序验收。跨轮稳定性、其他并发和长尾表现需各自验证。",
+      "team": "ours",
+      "displayName": "请求限流控制器",
+      "englishName": "Request Throttling Controller",
+      "contribution": "毛言粲负责，张书豪组。毛言粲负责；项目负责人毛言粲；算法源自固定官方 ThunderAgent，当前贡献包括产品化适配、控制面集成及单独验收。",
+      "people": "维护 毛言粲",
+      "reviewDepth": "README 与真实端到端验收报告已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "128个program单轮完成速率为直接vLLM的1.435×，达官方96.49%。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/README.md",
+          "role": "Program 状态与系统分工",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/docs/FINITE_PROGRAM_ACCEPTANCE_20261012.md#L3-L18",
+          "role": "同引擎同输入三方验收：整批耗时与适配结果",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "多个智能体同时运行时，逐条放行模型请求会让过多任务争抢同一服务。",
+        "idea": "按程序统一暂停、恢复和放行请求，任务完成后再把容量让给下一项。",
+        "result": "−30.31%",
+        "interpretation": "相对直接 vLLM 的整批耗时变化，完成速率为官方 ThunderAgent 的 96.49%。",
+        "conditions": "同引擎同输入三方顺序验收，Qwen2.5-14B，昇腾，并发 32，128 个程序共 3,885 轮。"
+      }
+    },
+    {
+      "id": "core-attention-boundary",
+      "classification": "算子与运行时优化",
+      "subcategory": "注意力元数据边界计算",
+      "background": "Core需要在一个batch中区分decode、extend和prefill，并计算每段请求数和token总数供注意力路径使用。",
+      "problem": "边界计算涉及query/sequence长度、标量读取和张量转换，重排这些动作时必须保持短extend、均匀模式与空输入的一致语义。",
+      "idea": "集中计算query长度和阶段掩码，定位首个extend及prefill，再一次组装各段请求数与token数。当前源码的首真值辅助函数采用逐项扫描，不能笼统写成二分搜索或注意力算法选择。",
+      "effect": "冻结 R10 同卡十题诊断中，输出量从 24,696 增至 27,814 个词元，整批耗时从 67.98 增至 70.52 秒，答对数从 10/10 降至 8/10。输出词元速率提高 8.57%，同批题实际多用 2.54 秒。正式窗口内两个 rank 的目标搜索分支是否生效尚未证实，性能变化归因待验证。旧 C1/C2/C4/C8/C16 观察各按原协议阅读。",
+      "scope": "当前公开preview及固定移植诊断，运行时边界元数据优化。",
+      "caveats": "运行诊断和质量变化需一起保留。该组数据尚不能证明分支导致了性能变化。",
+      "team": "ours",
+      "displayName": "核心注意力计算边界调优",
+      "englishName": "Core Attention Boundary Optimization",
+      "contribution": "曹哲维护，登记导师张书豪。",
+      "people": "导师 张书豪 · 维护 曹哲",
+      "reviewDepth": "README、边界源码及冻结R10结果JSON已读",
+      "sourceDifference": "按当前源码区分逐项分界计算与 Ascend searchsorted 实现。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/xmdhb/vllm-hust-core-attention-boundary/blob/b5bc92a513a4ad043e39c7e2e3d6c4f4351114ff/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/xmdhb/vllm-hust-core-attention-boundary/blob/b5bc92a513a4ad043e39c7e2e3d6c4f4351114ff/src/vllm_hust_core_attention_boundary/boundary.py",
+          "role": "decode/extend/prefill边界源码",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/47bf093e51616353a39fb0fd45567f1b8da4d200/website-publication/data/r10-attention-boundaries-20261124/summary.json#L31-L82",
+          "role": "十题诊断原始计数、用时、得分与分支检查",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "调度混合批次时，反复读取标量和转换张量会增加阶段划分的成本。",
+        "idea": "集中计算查询长度与阶段掩码，一次组装各阶段的请求数和词元数。",
+        "result": "+8.57%",
+        "interpretation": "十题诊断的输出词元速率。输出 24,696 → 27,814 词元，整批用时 67.98 → 70.52 秒，答对 10/10 → 8/10。",
+        "conditions": "冻结 R10 同卡诊断。正式阶段的双 rank 搜索分支生效待证。"
+      }
+    },
+    {
+      "id": "muxpd",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "预填充与解码协同执行",
+      "background": "混合长prefill和持续decode的在线服务中，新长输入的处理可能让已有请求较长时间无法提交新的输出。",
+      "problem": "完整prefill与decode共用执行调度时，减轻decode停顿需要协调独立输入、KV状态、层间依赖和结果提交；过强同步也会损害吞吐及常规出词间隔。",
+      "idea": "把P与D作为独立模型batch，完整prefill按层推进并跨轮保留状态，独立decode runner持续完成并提交结果。共享权重和KV，依赖事件保护状态访问；异步候选在P开始前排空D队列。",
+      "effect": "wl38/2wiki派生负载、Qwen3.5 BF16 TP2单轮对照：SLO达标率4.37%→55.90%，吞吐161.68→199.37 token/s（+23.31%）；SSE间隔中位数27.11→53.12 ms。TP4 docchat达标率另降12.15个百分点。",
+      "scope": "两种完整配方比较，输出吞吐含排空，ignore_eos=true，答案质量未评估。ROW一致性配置与默认性能配置分别记录。",
+      "caveats": "每配置单轮且MuxPD先运行，时间漂移未分离。历史质量FAIL保留，ROW关闭issue的条件不能转授给默认模式。",
+      "team": "other",
+      "displayName": "MuxPD 分离预填充与解码",
+      "englishName": "MuxPD",
+      "contribution": "毛瀚云负责、罗瑞坤指导；由MuxWise机制适配而来，vLLM-HUST提供仓库与发布基础设施。",
+      "people": "导师 罗瑞坤 · 维护 毛瀚云",
+      "reviewDepth": "README、证据范围及固定wl38报告已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-MuxPD-hust/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-MuxPD-hust/blob/main/docs/evidence-scope-20261114.md",
+          "role": "当前证据及贡献边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/ca7ded1a8ff5f604daa49d52316f67784316fb0b/reports/tech-outcomes-20261117/muxpd/README.md",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "长提示做预填充时，已经开始生成的请求可能被迫停下来等。",
+        "idea": "预填充按层推进并保留状态，让独立解码批次在间隙继续出词。",
+        "result": "4.37% → 55.90%",
+        "interpretation": "单轮 SLO 达标率，同时出词间隔中位数变长。",
+        "conditions": "Qwen3.5 BF16 TP2，2Wiki 派生负载，TP4 DocChat 结果回退。"
+      }
+    },
+    {
+      "id": "gdn-optimizations",
+      "classification": "算子与运行时优化",
+      "subcategory": "GDN门控系数预计算",
+      "background": "GDN线性注意力在每步生成时反复执行门控和状态更新，其中部分衰减系数仅依赖已加载且保持不变的模型参数。",
+      "problem": "每次门控重复构造不变系数会产生额外计算；若缓存跨越权重更新或状态布局变化，又可能使用过期数据。",
+      "idea": "模型加载时为A_log预计算衰减系数并按层缓存，门控kernel读取缓存与当前输入。执行前核对张量身份及宿主源码，未覆盖形状用原路径，权重更新和sleep等会改变缓存身份的动作被拒绝。",
+      "effect": "固定Qwen3.5 BF16 TP2/EP、910B2三组新进程配对吞吐变化+0.292%、+0.214%、−0.516%，几何汇总−0.004%；210条配对质量文本及推理哈希一致，延迟变化低于1%。",
+      "scope": "效果针对static-decay；native-delayed仍阻塞，旧native-copy桥已退役。",
+      "caveats": "README仍标NPU qualification pending而发布记录已有正式复测，应按具体版本来源读。该单元输出等价，稳定加速未建立。",
+      "team": "ours",
+      "displayName": "GDN 执行优化集",
+      "englishName": "GDN Optimizations",
+      "contribution": "当前README登记张书豪维护，导师字段为空。学术贡献按具体机制来源进一步核对。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README、static_decay源码及正式复测Release说明已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-gdn-optimizations/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-gdn-optimizations/blob/main/src/vllm_hust_gdn_optimizations/static_decay.py",
+          "role": "缓存建立、消费与生命周期实现",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/releases/tag/gdn-static-decay-formal-retest-20261107",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "GDN 每次解码都重算与当前输入无关的衰减系数，会重复做相同工作。",
+        "idea": "加载权重时逐层算好衰减系数，解码时核对权重身份并直接读取。",
+        "result": "−0.004%",
+        "interpretation": "三组配对的吞吐几何汇总变化，210 条输出匹配。",
+        "conditions": "Qwen3.5 BF16，TP2/EP，910B2。"
+      }
+    },
+    {
+      "id": "runtime-micro-optimizations",
+      "classification": "算子与运行时优化",
+      "subcategory": "元数据复用与空操作消除",
+      "background": "解码每步会准备slot mapping、block table、query起始位置等元数据，小批次中这些主机操作和设备写入会频繁重复。",
+      "problem": "对空padding区间仍调用填充、对相同query起点反复锁页和拷贝，会增加启动与数据准备开销；跳过动作又须保证元数据未变化。",
+      "idea": "为空区间写入加条件守卫，复用符合身份和生命周期条件的query-start-location，并缓存特定模型的残差缩放常量；各机制独立选择，宿主源码不同则拒绝替换。",
+      "effect": "固定Qwen3.5 BF16 TP2、910B2三组新进程配对吞吐变化+0.841%、−0.494%、−0.213%，几何汇总+0.043%；210条质量文本和推理哈希一致，延迟变化低于1%。",
+      "scope": "对应已选机制和固定宿主，历史RoPE兼容修复已由宿主覆盖而退役。",
+      "caveats": "输出一致支持该配置下等价，近零总体变化不足以说明稳定加速；各单项与组合的贡献仍按实验身份读。",
+      "team": "ours",
+      "displayName": "推理运行时开销优化",
+      "englishName": "Inference Runtime Overhead Optimizations",
+      "contribution": "当前README登记张书豪维护，导师字段为空。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README、源码变换及正式复测Release说明已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-runtime-micro-optimizations/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-runtime-micro-optimizations/blob/main/src/vllm_hust_runtime_micro_optimizations/rewrites.py",
+          "role": "空padding守卫与query位置复用变换",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/releases/tag/runtime-micro-formal-retest-20261107",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "空区间填充和反复拷贝相同元数据，会拖长每步推理的准备过程。",
+        "idea": "跳过空写入，在状态有效时复用查询起点，并缓存固定缩放系数。",
+        "result": "+0.043%",
+        "interpretation": "三组配对的吞吐几何汇总变化，210 条输出匹配。",
+        "conditions": "Qwen3.5 BF16，TP2，910B2。"
+      }
+    },
+    {
+      "id": "ascend-attention-optimizations",
+      "classification": "算子与运行时优化",
+      "subcategory": "注意力执行候选与宿主迁移",
+      "background": "昇腾注意力路径包含共享前缀、FA/FIA、RoPE及图执行等多个可独立优化的步骤。",
+      "problem": "宿主版本更新后，旧runner接口和算子入口可能消失，直接恢复旧开关可能重复优化、进入错误路径或引用失效生命周期。",
+      "idea": "以精确源码审查和选择器处置清单管理候选。已由宿主覆盖的边界逻辑退役，Linear–SwiGLU迁到OPset，旧PyramidKV路径要求移植；未知或已退役选择器在启动时拒绝。",
+      "effect": "当前主仓没有可准入执行的注意力候选。已完成旧候选处置及CPU源码合同检查，页面不应把旧指标转记成当前包收益。",
+      "scope": "当前源码审查固定Core c4df37d与Ascend7602797；该项现阶段更接近候选资格与迁移管理。",
+      "caveats": "当前PyramidKV独立仓与本仓旧选择器是不同实现身份；应避免重复计为两个压缩算法。",
+      "team": "ours",
+      "displayName": "Ascend 注意力优化集",
+      "englishName": "Ascend Attention Optimizations",
+      "contribution": "README登记张书豪维护，原方法与具体候选作者分别保留。",
+      "people": "维护 张书豪",
+      "reviewDepth": "当前README及候选处置表已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-attention-optimizations/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/tree/5c6f3496cc970f9cd85bef91ca59d40c7f06b8ac/reports/reorganized-mod-current-host-port-20261107",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "引擎升级后，旧注意力开关可能调用失效接口或重复已有优化。",
+        "idea": "逐项核对源码，把仍适用的实现迁入对应模块，并在启动时拒绝退役开关。",
+        "result": "完成候选清理",
+        "interpretation": "旧候选已迁移或退役，CPU 源码检查通过。",
+        "conditions": "当前包尚无获准执行的注意力候选。"
+      }
+    },
+    {
+      "id": "hybrid-spec",
+      "classification": "投机解码",
+      "subcategory": "混合注意力的投机状态合同",
+      "background": "Qwen3.5 等混合模型同时具有普通注意力 KV、卷积及 GDN 循环状态，投机候选需要跨层、跨 rank 保存和恢复这些状态。",
+      "problem": "部分接受、拒绝和候选回收可能使状态位置、存储世代或地址映射不一致；仅核对 token 接受数不足以保证后续状态正确。",
+      "idea": "为目标/草稿的状态布局、owner/generation、候选槽预留和延迟回收建立显式合同，沿原生 proposer/verifier 做分层审计。先用元数据参考机与地址检查，再核对真实 recurrent/conv 状态；另以 GDN 解码元数据快速路径减少重复准备。",
+      "effect": "当前 README 报告两条短输入、单请求 eager gamma1 中快速路径生成耗时下降5.97%/8.00%，6/6 相邻配对更快，18/18 输出匹配 target-only。安装包仍为 import_only，完整 B/C serving、Graph/async/APC、多并发和任务质量未完成。",
+      "scope": "目标 Qwen3.5-35B-A3B、Ascend TP2，当前收益是有限输入下的机制证据。",
+      "caveats": "未证明优于 MTP，也未授予完整投机 MOD 的上线资格；独立包与 vSpec 分别管理。",
+      "team": "ours",
+      "displayName": "Hybrid Spec 混合状态投机解码",
+      "englishName": "Hybrid-State Speculative Decoding",
+      "contribution": "导师登记张书豪、维护者李昶吾。",
+      "people": "导师 张书豪 · 维护 李昶吾",
+      "reviewDepth": "当前 README 的状态机制与有界实机结果已读",
+      "sourceDifference": "补充状态机制及 gamma1 局部路径证据，区分完整 MOD 准入。",
+      "primaryMaterial": true,
+      "registryStatus": "pending",
+      "effectHighlight": "两短输入gamma1快速路径耗时下降5.97%/8.00%，完整MOD尚未准入。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-hybrid-spec/blob/main/README.md",
+          "role": "状态合同、实机结果与当前实现",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "混合状态模型只接受部分草稿词时，缓存位置可能与后续循环状态错位。",
+        "idea": "显式跟踪候选槽位和归属，核对接受与回滚后的注意力及循环状态。",
+        "result": "18 / 18",
+        "interpretation": "限定测试中，输出均匹配仅用目标模型的结果。",
+        "conditions": "两条短输入，单请求 eager、草稿深度 1，多并发仍待验。"
+      }
+    },
+    {
+      "id": "prefill-microflow",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "预填充分片流水",
+      "background": "Qwen3.5混合注意力的长prefill会执行GDN和FlashAttention，内部多个算子及状态发布存在流水组织机会。",
+      "problem": "整段串行执行可能留下可重叠的等待，但分片会改变矩阵形状、状态发布和数值路径，局部降时延可能伴随后续输出分叉。",
+      "idea": "把GDN与FA的prefill分为可流水推进的小段，保留相对token边界和完整状态。独立包接管执行叶子及构建，仍依赖固定BetterScale宿主的元数据、GDN writer和状态发布，比较应固定母包做OFF→ON。",
+      "effect": "原分支组件窗口FA4K/8K约降时15%/20%，GDN基本持平；原整模8请求有3个后续序列不同。另一冻结R10输出门控融合逐位一致，但54行/4096行分别慢4.47%/8.61%，未通过组件筛选。",
+      "scope": "原BetterScale联合路径与school028 FA-only适配分别记录，独立包装尚无整模质量和降本资格。",
+      "caveats": "独立交付、来源组件结果、当前包受管生命周期及整模收益是不同证据层级；母包内置和拆包实现只执行及计益一次。",
+      "team": "ours",
+      "displayName": "Microflow 预填充流水线",
+      "englishName": "Microflow Prefill Pipeline",
+      "contribution": "田景远负责、登记导师张书豪。该项是BetterScale联合扩展。",
+      "people": "导师 张书豪 · 维护 田景远",
+      "reviewDepth": "README、架构文档与冻结R10组件JSON已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-microflow/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-microflow/blob/main/docs/architecture.md",
+          "role": "执行叶子与BetterScale依赖边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e2481edfeb341e856ac11705336f8e872f423a23/website-publication/data/r10-parallel-components-20261124/summary.json",
+          "role": "冻结R10门控融合组件结果",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长预填充有机会分段重叠执行，但改变计算形状也可能改变后续生成。",
+        "idea": "将 GDN 和注意力的预填充分成小段，在词元边界保存并交接状态。",
+        "result": "约 15% / 20%",
+        "interpretation": "注意力组件在 4K 和 8K 窗口的降时幅度。",
+        "conditions": "原整模 8 个请求中有 3 个后续序列发生变化。"
+      }
+    },
+    {
+      "id": "graph-coverage",
+      "classification": "算子与运行时优化",
+      "subcategory": "计算图捕获覆盖",
+      "background": "推理服务会把部分批次形状预先捕获为计算图，实际请求形成的 query-token 批次随调度变化。",
+      "problem": "捕获规格未覆盖常见批次时，请求可能落入额外 padding 或其他执行路径；增加图规格又会消耗启动时间和图内存。",
+      "idea": "根据实际批次选择 vLLM 原生图捕获尺寸，在保持总 token 预算的条件下显式扩展覆盖，并在构造引擎前校验配置。TraceLoom 支持诊断和规格选择，MOD 将该配置应用封装起来。",
+      "effect": "已读 README 的 Qwen3-0.6B FP16、TP1 910B2 参考实验，预算32，规格[1,2,4]扩为[1,2,4,8,16,32]，五组新鲜进程配对的批次完成时间中位数下降约57.0%，输出匹配。独立预算128实验为38.7%，并增加约1.30秒捕获时间、10 MiB图内存。",
+      "scope": "历史小模型固定输入与引擎版本，两个预算实验分别报告。",
+      "caveats": "插件页后续 R10 30行图档有质量门未通过记录，当前配置效果须按各自制品判断。",
+      "team": "ours",
+      "displayName": "计算图捕获范围配置",
+      "englishName": "Graph Capture Coverage Configuration",
+      "contribution": "维护者张书豪；属于利用现有引擎参数的配置 MOD，诊断来源为 TraceLoom。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README 的机制、协议和结果已读，R10 原件待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "历史小模型参考批次耗时降低57.0%，新规格需重验质量及图资源代价。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-graph-coverage/blob/main/README.md",
+          "role": "配置机制、对照与资源代价",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "R10 诊断及质量边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "常见批次缺少对应计算图时，推理需要额外填充或改走其他执行路径。",
+        "idea": "根据实际批次补齐常用的计算图尺寸，同时保持总词元预算不变。",
+        "result": "约 −57.0%",
+        "interpretation": "五组配对的批次完成时间中位数变化，输出匹配。",
+        "conditions": "Qwen3-0.6B FP16，单卡 910B2，词元预算 32。"
+      }
+    },
+    {
+      "id": "prefill-admission",
+      "classification": "请求路由与调度",
+      "subcategory": "长短请求混合的预填充准入",
+      "background": "长 prompt 与短 prompt 共享一次调度步的 token 预算，长请求可占去大部分预填充额度。",
+      "problem": "短请求可能因长 prompt 先占预算而延迟进入计算，即便它本身只需要很少的预填充工作。",
+      "idea": "保持全局 step token 预算和图捕获配置，通过原生 long_prefill_token_threshold 限制单个长请求的单步消耗，为短请求留下进入本步的空间。",
+      "effect": "已读 Qwen3-0.6B FP16/910B2 TP1 参考实验，总预算256、长请求阈值224，短请求首字126.746→40.342 ms，降低68.17%；批次完成505.131→515.347 ms，增加2.02%。页面后续 R10 4096/3072 配置在C4/C8混合实验未通过性能筛选。",
+      "scope": "历史一个2048-token长请求与三个8-token短请求的明确到达计划，五组独立进程配对。",
+      "caveats": "阈值作用依赖批次和到达条件；降低短请求等待可能增加整批完成时间。",
+      "team": "ours",
+      "displayName": "短请求预填充准入",
+      "englishName": "Short-Request Prefill Admission",
+      "contribution": "维护者张书豪；使用原生配置参数，TraceLoom 支持问题诊断和参数选择。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README 的机制、输入计划和结果已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "历史短请求首字降低68.17%，整批耗时增加2.02%；R10迁移未获益。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-prefill-admission/blob/main/README.md",
+          "role": "预算分配机制与参考结果",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "后续 R10 负向单元",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "长提示先用完本轮预算时，只需少量计算的短请求也要再等一轮。",
+        "idea": "限制单个长请求每步能占用的预算，让短请求能在同一步开始计算。",
+        "result": "−68.17%",
+        "interpretation": "短请求首字时延下降，整批耗时增加 2.02%。",
+        "conditions": "Qwen3-0.6B，910B2，总预算 256，R10 迁移未获益。"
+      }
+    },
+    {
+      "id": "sglang-prepared-dispatch",
+      "classification": "算子与运行时优化",
+      "subcategory": "注意力调用参数预封装",
+      "background": "SGLang在昇腾图更新阶段反复提交FIA注意力操作，其中大量Tensor及标量参数对同一graph record保持不变。",
+      "problem": "每次更新重新封装固定参数会增加host dispatch成本，小模型解码尤其可能受这些重复准备影响。",
+      "idea": "每条graph record预封装一次固定参数，后续通过已注册的typed C++ dispatcher只传入实时KV长度。保留SGLang的worker、更新流、task grouping及事件依赖，避免重新设计图生命周期。",
+      "effect": "Qwen3-0.6B BF16、TP1、910B2/CANN9.1四组新进程配对，相对已接受batch-copy基线的吞吐提升中位数9.35%；240请求/15360生成token的token、top1及logprob一致。",
+      "scope": "历史核心限定SGLang0.5.23及28-FIA图群，当前包装有CPU合同检查。冻结R10的target/draft FULL路径绕过其消费点。",
+      "caveats": "适配包装与历史核心测量分别记录。R10接入检查未开展该MOD性能对照；跨框架材料不可直接复用收益。",
+      "team": "ours",
+      "displayName": "SGLang 注意力调用预封装",
+      "englishName": "SGLang Prepared Attention Dispatch",
+      "contribution": "README登记张书豪维护；技术来源与TraceLoom诊断关系需按来源记录。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README、固定参数/更新合同及R10准入结果JSON已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/sglang-hust-prepared-dispatch/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/aee47f13128015b60eedff6781de9785b611359c/website-publication/data/r10-plugin-paired-mmlu10-20261125/summary.json#L48",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "计算图反复执行时，主机每轮重新封装相同参数会拖慢小模型解码。",
+        "idea": "为每条计算图预先封装固定参数，每次调用只更新实时 KV 长度。",
+        "result": "+9.35%",
+        "interpretation": "相对批复制基线，四组配对吞吐提升的中位数。",
+        "conditions": "Qwen3-0.6B BF16，910B2 TP1，240 请求输出匹配。"
+      }
+    },
+    {
+      "id": "hust-m01-correction",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "请求状态正确性与快照保护",
+      "background": "异步执行与 MTP 使请求进度、draft 长度和主机工作量在不同阶段更新，CorrectedWorker 依赖活动状态快照。",
+      "problem": "这些状态需要与本次请求的因果进度和所有权一致，否则读取过期进度或共享操作数可能影响状态恢复及执行统计。",
+      "idea": "为进度源建立快照，使用独占的乐观操作数、因果 draft 长度及主机 prefill 聚合修正；真实状态检查与仅编译预热相互区分，避免预热触碰真实请求状态。",
+      "effect": "已进入 r6 冻结组合并有组合执行回执。当前模块说明明确没有新增独立消融结果，其速度应随整套引擎组合报告。",
+      "scope": "910B2、Qwen3.5 BF16、TP2/PP1、E24/R36、MTP2、FULL。",
+      "caveats": "问题描述根据实现职责归纳，尚未追到每类状态错误的最小复现与独立代价。",
+      "team": "ours",
+      "displayName": "请求状态校正",
+      "englishName": "Request State Correction",
+      "contribution": "登记张书豪维护，具体原始作者尚需组件历史确认。",
+      "people": "维护 张书豪",
+      "reviewDepth": "授权私有仓库模块说明＋引擎修复说明",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "固定引擎已包含状态保护，独立收益尚需消融证据。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/m01-correction/README.md",
+          "role": "冻结实现职责、依赖与效果边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/README.md",
+          "role": "r6 compile-only 预热修复记录",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "多请求交错推进时，读取上一步的进度可能让引擎恢复到错误状态。",
+        "idea": "给进度保存快照，按当前请求的归属和草稿长度校正执行状态。",
+        "result": "随 r6 交付",
+        "interpretation": "已有整套配置的执行回执。",
+        "conditions": "该项独立消融结果待补。"
+      }
+    },
+    {
+      "id": "hust-joint-packed",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "锁页主机状态布局",
+      "background": "固定引擎为每个状态对象保存多种主机状态，所有锁页分配共享每 rank 4 GiB 的预算。",
+      "problem": "状态布局需要在预算内组织申请粒度，同时保留对象级拥有权和生命周期，避免合并布局后状态释放与使用不一致。",
+      "idea": "把同一个状态对象中相同 dtype 的主机状态合成锁页分配，并保留逐对象生命周期，减少分散布局的管理环节。",
+      "effect": "已进入 r6 冻结引擎组合。模块材料提供启用、依赖与4 GiB预算，独立分配耗时、HBM或整模加速的消融值尚未提供。",
+      "scope": "同对象、同 dtype 的合并，Qwen3.5 BF16 TP2/PP1 固定组合。",
+      "caveats": "布局优化价值尚需独立测量，范围不包含跨请求全局合并。",
+      "team": "ours",
+      "displayName": "锁页主机状态合并",
+      "englishName": "Packed Pinned-Host State",
+      "contribution": "登记张书豪维护，原始代码作者尚需进一步核对。",
+      "people": "维护 张书豪",
+      "reviewDepth": "授权私有仓库模块设计与证据边界",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "同对象同类型状态合并已进入固定组合，独立耗时收益尚未量化。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/packed-host/README.md",
+          "role": "合并规则、预算与组合证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "同一请求的主机状态分散分配，会增加内存管理工作。",
+        "idea": "把同一对象、相同类型的状态合并到锁页内存中，随对象一起释放。",
+        "result": "随 r6 交付",
+        "interpretation": "已记录组合启用方式及 4 GiB 预算。",
+        "conditions": "独立内存和耗时收益待测。"
+      }
+    },
+    {
+      "id": "sealed-serving-warmup",
+      "classification": "算子与运行时优化",
+      "subcategory": "服务预热与编译控制",
+      "background": "Torch/Triton 和计算图执行可能在首次遇到某个形状时编译或准备内核，服务运行阶段因此可能出现额外等待。",
+      "problem": "请求窗口中出现未准备的编译，会把准备成本混入服务时延，并使冻结组合的执行状态难以控制。",
+      "idea": "在服务 Ready 前完成规定形状的预热，并在正式请求阶段拦截未预热的 Torch/Triton 编译，把准备阶段和正式执行阶段明确约束。",
+      "effect": "已读引擎页面确认该组件随 r8 组合交付，当前证据是整套引擎的组合验证。",
+      "scope": "冻结 B1 r8 的规定形状和运行合同。",
+      "caveats": "当前材料未提供单项消融、启动成本和异常形状覆盖结果；机制背景为根据已披露行为的解释。",
+      "team": "ours",
+      "displayName": "服务预热与编译封锁",
+      "englishName": "Serving Warmup and Compilation Sealing",
+      "contribution": "引擎组合页明确制作者张书豪。",
+      "people": "维护 张书豪",
+      "reviewDepth": "引擎公开组合材料已读，独立实现与消融未取得",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "已纳入r8组合验证，单项消融待补。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition",
+          "role": "组合说明、组件角色和制作者",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "首个真实请求遇到尚未编译的形状时，编译时间会计入服务延迟。",
+        "idea": "在服务就绪前预热指定形状，并在接流后拦截意外编译。",
+        "result": "随 r8 交付",
+        "interpretation": "已完成引擎组合验证。",
+        "conditions": "现有材料只覆盖整套配置。"
+      }
+    },
+    {
+      "id": "guarded-progress-async",
+      "classification": "算子与运行时优化",
+      "subcategory": "异步元数据传输",
+      "background": "冻结r8引擎需要把主机上的执行进度信息复制到设备，并与请求状态生命周期保持一致。",
+      "problem": "异步复制提交后源数据仍须有效，状态也必须仍由当前执行者拥有，否则设备可能读取过期或已被复用的进度。此处为公开组件职责所对应的工程约束。",
+      "idea": "由CorrectedWorker核对状态拥有权和源生命周期，再提交异步H2D进度复制，将复制和状态保护放在同一执行合同下。",
+      "effect": "已纳入冻结r8整套引擎的组合验证；公开登记未给出该组件单独开启和关闭的时延、吞吐或质量对照。",
+      "scope": "冻结B1 r8引擎内置组件，当前没有公开独立仓库入口。",
+      "caveats": "本条解释依据公开职责与引擎组合说明，关键实现、独立动机及单项效果尚未公开到可核查层级。",
+      "team": "ours",
+      "displayName": "受保护的异步进度复制",
+      "englishName": "Guarded Asynchronous Progress Copy",
+      "contribution": "张书豪维护，归入张书豪组。",
+      "people": "维护 张书豪",
+      "reviewDepth": "组件登记与引擎组合公开材料；无独立源码",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "组件职责与组合验证登记",
+          "availability": "repository"
+        },
+        {
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "向设备异步复制进度时，源缓冲区可能已被另一请求复用。",
+        "idea": "由工作进程核对源数据有效期和状态归属，再提交异步复制。",
+        "result": "随 r8 交付",
+        "interpretation": "已纳入冻结引擎组合验证。",
+        "conditions": "单项吞吐、时延和质量尚待对照。"
+      }
+    },
+    {
+      "id": "capacity-tuning",
+      "classification": "请求路由与调度",
+      "subcategory": "执行容量与状态驻留容量协同",
+      "background": "异步推理中正在执行的请求数与保留状态的请求数可以不同，两类容量分别受计算和状态空间约束。",
+      "problem": "把执行和驻留容量配置不当，可能让可执行请求等待，或让状态占用挤压可用资源；合适比例依赖模型和负载。",
+      "idea": "分别配置执行席位和状态常驻席位，在调度允许范围内协调计算并发和状态保留。r8 组合采用 E36/R54，同时固定每rank主机状态和设备KV预算。",
+      "effect": "引擎页面核到 E36/R54、每rank4 GiB主机状态、20 GiB设备KV、4096-token预填充预算。只提供 r8 整套组合验证，未取得席位配置的独立收益。",
+      "scope": "冻结 r8 固定模型/系统组合，容量数字属于已选配置。",
+      "caveats": "原材料未给出配置搜索或因果消融，不能判定该比例在其他负载最优。",
+      "team": "ours",
+      "displayName": "执行与常驻席位调优",
+      "englishName": "Execution and Resident Capacity Tuning",
+      "contribution": "引擎组合页明确制作者张书豪。",
+      "people": "维护 张书豪",
+      "reviewDepth": "引擎组合配置已读，独立消融未取得",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "r8采用E36/R54，现有成绩属于整套组合。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition",
+          "role": "席位配置、固定资源与制作者",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "同时执行的请求数与可保留的状态数不同，配比失衡会造成排队或挤占显存。",
+        "idea": "分别设置执行席位和状态驻留席位，按模型与缓存预算协调两者。",
+        "result": "36 / 54",
+        "interpretation": "r8 配置的执行席位数和状态驻留席位数。",
+        "conditions": "每 rank 主机状态 4 GiB，设备 KV 20 GiB，单项收益待验。"
+      }
+    },
+    {
+      "id": "short-prefill-tail",
+      "classification": "请求路由与调度",
+      "subcategory": "短预填充尾段优先",
+      "background": "分块处理长输入后，请求可能只剩很短的预填充尾段，完成该尾段即可进入解码。",
+      "problem": "短尾段继续等待其他预填充工作时，会推迟请求进入生成；具体影响取决于调度队列和资格条件。",
+      "idea": "在冻结 r8 中优先执行现有且符合资格的1–256-token预填充尾段，使接近完成预填充的请求更早进入后续阶段。",
+      "effect": "引擎页面核到1–256-token资格范围及随r8交付，当前只有整套组合验证。",
+      "scope": "冻结 r8 已存在尾段的优先规则。",
+      "caveats": "未取得完整排序规则、独立消融和公平性数据，问题表述为基于公开机制的初步解释。",
+      "team": "ours",
+      "displayName": "短预填充尾段优先调度",
+      "englishName": "Short Prefill Tail Scheduling",
+      "contribution": "引擎组合页明确制作者张书豪。",
+      "people": "维护 张书豪",
+      "reviewDepth": "引擎公开组件说明已读，调度实现与单项结果待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "r8优先1–256-token合格尾段，独立效果待核。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/engine.html#composition",
+          "role": "优先范围和制作者",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "请求只剩一小段预填充时，继续排队会推迟首字生成。",
+        "idea": "优先执行符合条件的短尾段，让即将结束预填充的请求先进入解码。",
+        "result": "1–256 token",
+        "interpretation": "r8 优先调度的合格预填充尾段范围。",
+        "conditions": "已随组合交付，独立时延变化待测。"
+      }
+    },
+    {
+      "id": "intern-s2",
+      "classification": "算子与运行时优化",
+      "subcategory": "模型运行器与设备适配",
+      "background": "新的模型架构接入引擎时，需要匹配模型worker、词表、状态路径及设备执行要求。",
+      "problem": "沿用已有模型的运行假设可能在词表或执行合同上不兼容，模型加载成功也不足以证明完整质量和负载运行通过。",
+      "idea": "为 Intern-S2 接入专用 worker、词表检查和昇腾准入，沿引擎已有执行与状态路径完成原生集成，并按任务质量与闭环压力分别验收。",
+      "effect": "已读原生结果 JSON，MMLU-Pro 200题完成、162题正确、17题截断，4K/16K C8负载完成。开发参考为不同模型的Qwen R8，故其中吞吐/时延差异不能归因于适配器。",
+      "scope": "R9 Intern-S2 BF16、双910B2，本记录明确不是Original018正式配对。",
+      "caveats": "组件独立开销和同模型适配前后对照未提供。",
+      "team": "ours",
+      "displayName": "Intern-S2（书生）模型适配",
+      "englishName": "Intern-S2 Model Adapter",
+      "contribution": "插件页维护者张书豪，学术贡献需结合模型适配记录。",
+      "people": "维护 张书豪",
+      "reviewDepth": "原生结果 JSON 全文已读，专用worker实现待核",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "200题原生质量与闭环压力运行完成，跨模型开发参考保留原范围。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/r9-intern-native-20261120/summary.json",
+          "role": "原生模型集成结果与比较范围",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "书生模型的词表和执行状态与既有模型不同，能加载还不足以保证回答正确。",
+        "idea": "接入专用工作进程并核对词表，再分别验证原生任务质量和并发服务。",
+        "result": "162 / 200",
+        "interpretation": "MMLU-Pro 答对题数，其中 17 题输出截断。",
+        "conditions": "另完成 4K 和 16K 的并发 8 压力运行。"
+      }
+    },
+    {
+      "id": "state-page-copy",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "状态页复制与写时复制",
+      "background": "Qwen 与 Intern-S2 的 worker 共用引擎状态存储，APC 复用需要复制普通注意力页并保留 GDN 状态各自的生命周期。",
+      "problem": "自有状态布局与普通缓存不同，复制操作需识别实际叶子布局并等待前序使用完成，否则源页和目标页的身份或内容可能不一致。",
+      "idea": "只对显式登记的 owned State 布局启用适配，在既有 APC 等待 fence 后依据源快照复制普通 Attention K/V 平面；GDN 叶子继续沿用自身生命周期，其他缓存委托原路径。",
+      "effect": "模块报告两张910B2通过FP32/BF16检查，Intern 原生服务含48条已知答案、16/16冷／缓存匹配、MMLU200及C8 4K/16K。页复制的独立速度没有单列。",
+      "scope": "R9 固定模型与状态布局，组合服务验证。",
+      "caveats": "页面摘要中的“共用存储”不足以解释复制协议，本条已追到模块设计，但未逐行复核完整实现。",
+      "team": "ours",
+      "displayName": "State FA 状态页复制适配",
+      "englishName": "State FA Page-Copy Adapter",
+      "contribution": "登记张书豪维护，组件作者角色待提交历史确认。",
+      "people": "维护 张书豪",
+      "reviewDepth": "授权私有仓库模块设计与功能报告摘要",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "模型服务和缓存一致性检查通过，效果证据主要体现功能兼容。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-engine/blob/main/mods/state-page-copy/README.md",
+          "role": "具体复制协议与原生服务验证",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "注意力页和循环状态布局不同，统一拷贝可能把错误内容写入目标页。",
+        "idea": "识别状态布局并等前序访问结束，再从快照复制普通注意力的 K/V 页。",
+        "result": "16 / 16",
+        "interpretation": "冷启动与缓存请求的输出匹配。",
+        "conditions": "两张 910B2，已检查 FP32/BF16，独立速度待测。"
+      }
+    },
+    {
+      "id": "greedy-bf16-native",
+      "classification": "算子与运行时优化",
+      "subcategory": "贪心采样路径简化",
+      "background": "纯贪心 MTP 请求只需要选取最高分token，通用采样路径仍需要处理较广的采样功能和中间数据。",
+      "problem": "当请求无需额外采样约束或logprobs时，通用处理和索引准备可能带来可避免开销；低精度数值及输出差异仍会影响任务结果。",
+      "idea": "在明确准入的全贪心条件下，直接对BF16全词表分数按行求一次argmax，再取目标和补位token ID，保留原生拒绝采样。其他请求沿冻结路径执行。",
+      "effect": "README v2同卡冻结R10对照，MMLU-Pro200题吞吐+1.88%，平均首字+5.83%，答对149→147；4K/16K C8吞吐+0.54%/+0.01%，因此暂缓集成R11。",
+      "scope": "Qwen3.5-35B-A3B BF16、双910B2 TP2、MTP2及固定R10源码覆盖件。",
+      "caveats": "采样优化与投机算法分开分类；吞吐、首字和质量存在取舍。",
+      "team": "ours",
+      "displayName": "BF16 直接贪心采样",
+      "englishName": "Native BF16 Greedy Sampling",
+      "contribution": "仓库声明维护者张书豪，底层采样器来自vLLM Ascend，本仓维护该实验增量。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README 机制与v2结果已读，原始逐请求记录未复算",
+      "sourceDifference": "归入运行时采样优化，并保留质量与服务指标取舍。",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "v2吞吐+1.88%，首字变慢、正确149→147，暂缓集成。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-greedy-bf16-native/blob/main/README.md",
+          "role": "采样机制、v2对照和部署边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "全贪心请求只需选最大分数，但通用采样准备和低精度选择都会影响结果。",
+        "idea": "对符合条件的请求直接从 BF16 全词表选最大值，并保留原生拒绝采样。",
+        "result": "暂缓集成",
+        "interpretation": "吞吐提高 1.88%，平均首字慢 5.83%，答对数 149 降至 147。",
+        "conditions": "冻结 R10，MMLU-Pro 200 题。"
+      }
+    },
+    {
+      "id": "accepted-state-fusion",
+      "classification": "算子与运行时优化",
+      "subcategory": "接受token状态发布融合",
+      "background": "投机生成完成验证后，运行时要收集接受token计数、写回活跃请求前缀并填充不活跃尾部，供后续步骤使用。",
+      "problem": "这些状态更新分开执行时会产生多次调度和中间处理，但融合必须保持请求座位次序、接受计数与填充值语义。",
+      "idea": "在既有H2D之后，将座位重排、接受计数收集、前缀发布与尾部哨兵填充合成一次Triton调用，减少状态发布的分步开销。",
+      "effect": "910B2组件8/10活跃行同步完成时间162.89/158.30→69.22/67.50 μs；相应graph设备事件仅18.74/18.58→18.18/18.05 μs。R10十题整模筛选吞吐−6.39%、P95 TPOT+3.22%、答对10→6，未通过。",
+      "scope": "冻结R10、Qwen3.5 BF16、TP2、E36/R54、FULL+MTP2，依赖BetterScale resident-state路径。",
+      "caveats": "同步完成墙钟与graph设备事件差别很大，应使用与整模路径对应的口径。独立原生两次对照答对7和10，质量波动也需保留。",
+      "team": "ours",
+      "displayName": "已接受 Token 状态写回融合",
+      "englishName": "Accepted Token State Fusion",
+      "contribution": "单独登记实验MOD，技术依赖BetterScale。维护者登记张书豪。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README与组件/整模固定证据JSON已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-accepted-state-fusion/blob/main/README.md",
+          "role": "项目定位、当前状态与责任说明",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/249cd6b44d0d63fcd3afe8d868ed542ac5969667/website-publication/data/accepted-state-fusion-20261124/summary.json",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "接受草稿词后，重排槽位和写回状态分多步执行会增加调度开销。",
+        "idea": "把槽位重排、接受计数和前缀发布合并到一次 Triton 调用中。",
+        "result": "整模筛选未通过",
+        "interpretation": "组件完成更快，但整模吞吐下降 6.39%，答对 10 降至 6。",
+        "conditions": "910B2，R10 十题初筛。"
+      }
+    },
+    {
+      "id": "betterscale",
+      "classification": "分布式推理与并行执行",
+      "subcategory": "图执行与驻留状态协同",
+      "background": "多卡大模型服务中，host元数据准备、图回放顺序和模型状态管理会影响设备持续执行；混合注意力还需要管理循环状态和动态batch。",
+      "problem": "重复host等待和保守状态/图组织可能限制吞吐，而盲目扩大执行并发会受驻留容量、状态一致性和显存余量约束。",
+      "idea": "通过显式Worker组合可回退的图、回放和元数据优化，并区分执行席位与驻留状态。当前Qwen无MTP路线拥有GDN状态池、按token容量及交替元数据bank选择混合FULL图，使用共享FIA规划；原生MTP2走独立配置。",
+      "effect": "历史DeepSeek-V4-Flash、8×910B2中，DP8/C16与TP8/C4输出吞吐分别268.89→375.45（+39.63%）、155.13→209.68（+35.17%），各按9组合成HTTP轮计量；TP解码P99间隔变差。R10状态槽16行分块组件降时显著，但十题初筛吞吐+1.96%、答对10→9。",
+      "scope": "历史DSV4结果、当前Qwen混合FULL与冻结R10状态路径分别记录。当前README已有0.5.1 Worker交付说明。",
+      "caveats": "0.3.0 DP8曾−6.11%，历史结果未转记为新wheel测量。原生MTP2与owned GDN/mixed FULL是不同配置，Microflow和Accepted-state依赖关系须避免重复计益。",
+      "team": "ours",
+      "displayName": "BetterScale 执行与状态调度",
+      "englishName": "BetterScale Execution and State Scheduling",
+      "contribution": "田景远维护、登记导师张书豪。各子机制按来源保存贡献，组合结果与单项增量分别呈现。",
+      "people": "导师 张书豪 · 维护 田景远",
+      "reviewDepth": "BetterScale分支README与冻结R10组件/整模JSON已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/BetterScale/blob/lumi/cache-transfer-profile/README.md",
+          "role": "公开Worker、当前模型路线与历史服务证据",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e2481edfeb341e856ac11705336f8e872f423a23/website-publication/data/r10-parallel-components-20261124/summary.json",
+          "role": "冻结R10组件及十题筛选",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/e2481edfeb341e856ac11705336f8e872f423a23/website-publication/data/r10-parallel-components-20261124/summary.json#L5",
+          "role": "登记所引效果或交付证据",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "多卡解码中，主机等待和状态驻留限制了能同时推进的请求数量。",
+        "idea": "分开管理执行席位与驻留状态，并按批次容量选择计算图和复用元数据。",
+        "result": "+39.63%",
+        "interpretation": "历史 DP8、并发 16 的输出吞吐变化。",
+        "conditions": "DeepSeek-V4-Flash，8×910B2，TP 配置的解码 P99 间隔变差。"
+      }
+    },
+    {
+      "id": "traceloom",
+      "classification": "性能分析与评测",
+      "subcategory": "执行关系重建与比较",
+      "background": "开发者需要比较优化前后的执行行为，核实改动是否影响预期的请求、调度步骤及设备操作。",
+      "problem": "有限窗口内采集的请求、步骤和设备记录分散，异步执行、共享步骤及图重放使关联和比较范围难以确认，从而限制可靠的行为与成本比较。",
+      "idea": "通过调度步骤连接请求与设备操作，恢复图重放成员并检查成本完整性，再在具体执行边界内对齐重复区域，保留到原始记录的引用以支持核验。",
+      "effect": "当前论文材料报告12份profile中的458个步骤成本向量与224,580次步骤关联操作得到独立核查。改配置后的短请求TTFT下降68.17%、批完成增加2.02%来自独立服务测量；同题SQL能得相同答案且分析耗时更低。",
+      "scope": "TraceLoom登记条目；当前论文采用ScopeLens名称，论文能力与具体载体需继续对应",
+      "caveats": "TP2原件另验证496次重放、273,544次成员出现，属于结构恢复实验；本文性能数值来自具体优化，不能记为分析器直接加速。",
+      "team": "ours",
+      "displayName": "TraceLoom 推理时间线分析",
+      "englishName": "TraceLoom Inference Timeline Analysis",
+      "contribution": "田景远维护，导师张书豪。",
+      "people": "导师 张书豪 · 维护 田景远",
+      "reviewDepth": "当前本地论文摘要、引言、写作指南及TP2原件报告",
+      "sourceDifference": "结合当前 ScopeLens 论文材料，围绕优化行为核验解释执行关系重建。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex",
+          "role": "论文摘要与引言",
+          "availability": "repository"
+        },
+        {
+          "role": "研究问题与方法措辞",
+          "availability": "local-only"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/main/reports/traceloom-tp2-20261027/README.md",
+          "role": "TP2结构恢复及比较证据",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex#L821-L863",
+          "role": "论文 RQ5：同题答案、CPU 分析耗时与适配代码量",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "异步推理把一次请求分散到多个步骤和设备操作，很难查清一次优化改了哪里。",
+        "idea": "用调度步骤串起请求与设备操作，核对图重放成员和每步开销。",
+        "result": "224,580 次",
+        "interpretation": "独立核查的步骤关联操作。",
+        "conditions": "12 份性能轨迹，458 个步骤成本向量。"
+      }
+    },
+    {
+      "id": "latchmoe",
+      "classification": "算子与运行时优化",
+      "subcategory": "MoE专家权重卸载",
+      "background": "MoE模型包含大量专家权重，推理时每个token通常只选择其中部分专家，专家权重驻留会占用设备内存。",
+      "problem": "专家权重卸载需要在设备内存节省与按需搬运等待之间权衡；当前公开材料尚未给出该项目具体的专家选择、预取与缓存策略。",
+      "idea": "公开定位为把MoE专家权重从设备卸载，并在需要时提供权重。具体调度、数据布局和传输机制仍待项目技术材料支撑，暂保留到此层级。",
+      "effect": "插件登记的功能范围是昇腾单卡TP1 PIECEWISE；历史TP4吞吐有回退。公开条目未给出可独立核查的量级及实验报告入口。",
+      "scope": "私有研究组件，登记为experimental。",
+      "caveats": "公开材料限于组件登记，背景与核心思想依据该条目的机制方向归纳，详细实现和效果报告待核。",
+      "team": "ours",
+      "displayName": "LatchMoE 专家权重卸载",
+      "englishName": "LatchMoE Expert-Weight Offload",
+      "contribution": "李昶吾、陈德斌维护，登记导师张书豪。",
+      "people": "导师 张书豪 · 维护 李昶吾、陈德斌",
+      "reviewDepth": "仅公开组件登记，私有项目材料待补",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "专家权重卸载及有限验证范围",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "单卡显存难以同时容纳所有专家权重，按需搬运又可能拖慢推理。",
+        "idea": "将部分专家权重卸出设备，在模型需要相应专家时提供权重。",
+        "result": "单卡功能验证",
+        "interpretation": "已登记 TP1、PIECEWISE 图模式。",
+        "conditions": "历史 TP4 吞吐回退，具体预取策略仍缺材料。"
+      }
+    },
+    {
+      "id": "tricard-clm-lifecycle",
+      "classification": "服务编排与资源管理",
+      "subcategory": "长会话上下文生命周期",
+      "background": "长会话累计历史会扩大模型处理的上下文，同步生成摘要还会让用户等待额外计算。",
+      "problem": "上下文持续增长和前台压缩停顿会使多轮交互延迟增加，而把历史替换为摘要也引入信息保留与切换一致性的约束。",
+      "idea": "Tricard将压缩放到后台，并用压缩历史与近期原文窗口共同构造输入；通过A/B解码角色轮换和PREPARE、COMMIT、ACK协议准备、切换与回退。插件登记的生命周期观察只是该系统的一部分。",
+      "effect": "仓库README报告Qwen2.5-7B长会话实验中CLM的TTFT由57增至133ms、TPOT由16.7增至17.3ms，另有切换故障回退和双会话smoke。当前读取到调度实现；主结果原始数据与更广质量评测尚未独立核查。",
+      "scope": "完整Tricard研究系统与登记观察载体分别表达",
+      "caveats": "README的100%事实召回是特定实验报告；有损摘要加近期原文不足以推出任意任务的零信息损失。",
+      "team": "ours",
+      "displayName": "Tricard 生命周期观测",
+      "englishName": "Tricard Lifecycle Observation",
+      "contribution": "谢汉龙维护，导师张书豪。",
+      "people": "导师 张书豪 · 维护 谢汉龙",
+      "reviewDepth": "仓库README、2PC调度实现及实验目录",
+      "sourceDifference": "补充 Tricard 研究主体与 2PC 实现，区分完整系统和登记观察组件。",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/Tricard/blob/main/README.md",
+          "role": "研究主体与作者报告结果",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/Tricard/blob/main/tricard_ascend/scheduler_2pc.py",
+          "role": "输入构造及角色切换实现",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "长会话不断积累历史，在前台压缩会让交互暂停。",
+        "idea": "在后台压缩历史，并通过准备、提交和确认协议切换解码角色。",
+        "result": "57 → 133 ms",
+        "interpretation": "长会话实验中，压缩路径的首字时延增加。",
+        "conditions": "Qwen2.5-7B，逐词时延由 16.7 增至 17.3 ms。"
+      }
+    },
+    {
+      "id": "ascend-adaptive-quantized-kv",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "自适应 KV 数值表示研究",
+      "background": "KV 数值表示影响缓存容量、量化误差和注意力读写成本，项目登记了昇腾自适应量化方向。",
+      "problem": "现有可读材料尚未说明自适应依据什么信号、调节什么粒度，以及目标误差和性能约束，当前不足以确认项目具体研究问题。",
+      "idea": "目前材料只确认安装、发现和检查载体。量化精度选择、状态转换和自适应控制机制需要从原设计与源码补齐后再概述。",
+      "effect": "当前登记为 inspect-only，运行时启用等待宿主接口验证。独立设备、容量、质量及服务性能结果尚未列出。",
+      "scope": "张书豪组导师登记、高西岭维护的研究载体。",
+      "caveats": "本条保留材料缺口，未把通用自适应量化思想补写成项目已实现方法。",
+      "team": "ours",
+      "displayName": "昇腾自适应 KV 量化",
+      "englishName": "Ascend Adaptive KV Quantization",
+      "contribution": "导师登记张书豪、维护者高西岭，研究贡献细节待原材料。",
+      "people": "导师 张书豪 · 维护 高西岭",
+      "reviewDepth": "仅组件登记，核心设计与原仓材料缺失",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "pending",
+      "effectHighlight": "当前仅能确认研究载体，具体自适应机制材料待补。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "当前唯一可核对的项目登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "昇腾 KV 量化涉及容量与误差取舍，项目的调节条件尚未公开。",
+        "idea": "当前材料只说明插件如何安装和检查，自适应精度选择机制仍待披露。",
+        "result": "可安装与检查",
+        "interpretation": "登记状态为 inspect-only。",
+        "conditions": "运行时启用、容量、质量和性能均待验证。"
+      }
+    },
+    {
+      "id": "dla",
+      "classification": "请求路由与调度",
+      "subcategory": "输出长度感知准入",
+      "background": "请求的预计输出长度影响后续执行轮数及KV状态占用，准入策略可以利用该信息安排并发。",
+      "problem": "仅按当前请求顺序安排准入时，对未来输出成本的差异缺少表达；已知预算与真实预测长度的可得性也会改变策略适用条件。",
+      "idea": "登记材料描述利用输出长度或预算进行准入和抢占检查，按未来输出需求决定是否延后或抢占。具体代价模型、阈值及更新规则尚未取得。",
+      "effect": "已披露实验使用已知输出预算，执行了准入检查，但延后与抢占均为0，现有材料不足以证明策略改变了调度或带来性能收益。",
+      "scope": "仅能确认登记的已知预算实验，独立仓库地址未公开。",
+      "caveats": "背景与问题为依据机制方向的初步解释，完整研究问题和实现待原始材料确认。",
+      "team": "ours",
+      "displayName": "DLA 输出长度感知准入",
+      "englishName": "DLA Output-Length-Aware Admission",
+      "contribution": "导师登记张书豪、维护者谢汉龙。",
+      "people": "导师 张书豪 · 维护 谢汉龙",
+      "reviewDepth": "仅公开登记，仓库及技术报告缺失",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "准入检查已观测，延后和抢占均零触发。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "已知预算与零触发结果登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "请求排队时，预期输出长度不同，后续占用的缓存和执行时间也不同。",
+        "idea": "用输出长度或预算检查未来资源需求，再决定准入、延后或抢占。",
+        "result": "0 次",
+        "interpretation": "已知输出预算实验中，延后和抢占均未触发。",
+        "conditions": "已执行准入检查，实际调度收益待验证。"
+      }
+    },
+    {
+      "id": "stateaxis-automatic-prefix-cache",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "内容寻址前缀复用",
+      "background": "重复提示前缀可以复用已有状态，缓存容量有限且请求共享状态时必须追踪每份状态的使用权。",
+      "problem": "缓存淘汰与状态复用并发发生时，命中身份、碰撞校验及租约释放需要一致，否则可能读到已回收或不匹配的前缀。",
+      "idea": "采用内容寻址、碰撞验证和有界 LRU 索引，以 lease 绑定使用权；StateAxis 宿主管理驻留校验、设备淘汰和清理，扩展管理器绑定确定的实验合同。",
+      "effect": "历史3+3关闭实验输出精确、生命周期检查通过，吞吐开销0.0256%。候选有8次插入、6次淘汰，但命中为零，验证了该单元的拥有权安全，复用速度仍未证明。",
+      "scope": "历史冻结 StateAxis 单元与当前独立抽取载体分别记录。",
+      "caveats": "当前独立实现未取得在线性能资格，重复前缀正式对照仍待完成。",
+      "team": "ours",
+      "displayName": "StateAxis 自动前缀缓存",
+      "englishName": "StateAxis Automatic Prefix Cache",
+      "contribution": "归档模块明确张书豪直接负责，无导师角色。",
+      "people": "维护 张书豪",
+      "reviewDepth": "独立模块归档 README 的机制与结果",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "历史实验确认生命周期安全，零命中窗口尚未证明复用收益。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/archive/mod-git-20261021/stateaxis-automatic-prefix-cache/snapshot/README.md#L13-L21",
+          "role": "内容寻址、租约机制及历史关闭结果",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "缓存淘汰与前缀命中同时发生时，请求可能读到已回收的状态。",
+        "idea": "以内容索引和碰撞校验识别前缀，再用租约保护使用中的缓存。",
+        "result": "8 次插入，6 次淘汰，0 次命中",
+        "interpretation": "历史实验在该工况通过生命周期和输出一致性检查。",
+        "conditions": "验证窗口中没有可用于测量复用收益的命中。"
+      }
+    },
+    {
+      "id": "stateaxis-async-kv-transfer",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "异步 KV 恢复与计算重叠",
+      "background": "主机缓存命中后，KV 仍需传回设备，串行等待会延长状态就绪和请求执行。",
+      "problem": "异步恢复要在提高重叠的同时维护快照身份、目标内存和提交／取消的完整生命周期，出错重放 DMA 还可能破坏状态。",
+      "idea": "用有界异步 H2D 通道与 Rust coordinator 管理 state_id、generation、快照哈希和变化的 lease，合并精确重复任务并要求显式 commit 或 abort，由宿主持有设备 stream 和内存。",
+      "effect": "历史 Qwen2.5-14B BF16、单910B2、每臂3个新进程中，host-tier-hit p50 从592.597降至333.716ms，并发对 makespan p50 从607.648降至355.473ms，pair吞吐3.291→5.626 ops/s。当前0.2.0的独立生命周期检查不执行设备 kernel，在线收益尚未继承。",
+      "scope": "历史R5冻结组件级真实NPU恢复路径。",
+      "caveats": "组件恢复吞吐与完整模型服务吞吐不同，结果不外推长上下文或当前版本。",
+      "team": "ours",
+      "displayName": "StateAxis 异步 KV 传输",
+      "englishName": "StateAxis Async KV Transfer",
+      "contribution": "归档模块明确张书豪直接负责，无导师角色。",
+      "people": "维护 张书豪",
+      "reviewDepth": "独立模块归档机制说明＋历史结果摘要",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "历史真实设备组件测量显示恢复与计算重叠，当前版本在线资格待补。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/bd50b07b39d4f5e836348f4f5f1e9c2a9e548ced/archive/mod-git-20261021/stateaxis-async-kv-transfer/snapshot/README.md",
+          "role": "异步协调机制及R5真实NPU组件实验",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "缓存恢复与计算并行时，重试和取消可能让设备读到错误快照。",
+        "idea": "用有界异步通道搬运缓存，以代际和租约核对快照，完成后显式提交。",
+        "result": "333.7 ms",
+        "interpretation": "历史主机缓存命中的恢复 P50，基线为 592.6 ms。",
+        "conditions": "Qwen2.5-14B，单卡 910B2，当前版本在线收益待测。"
+      }
+    },
+    {
+      "id": "stateaxis-pipelined-weight-loading",
+      "classification": "算子与运行时优化",
+      "subcategory": "流水化模型权重加载",
+      "background": "模型服务启动需要读取权重并准备设备侧存储，加载过程可能由多个可分阶段组成。",
+      "problem": "串行准备与传输会延长模型Ready时间，但能否重叠取决于宿主加载协议和模型格式。",
+      "idea": "历史StateAxis方向将权重加载组织为流水阶段以改善部分启动耗时。当前公开条目未披露阶段划分、并发控制和具体实现，需保留为待核机制。",
+      "effect": "登记有历史Ascend TP2启动诊断改善，缺少可核对的量级。R10准入发现清单要求StateAxis宿主和Qwen2，而冻结配置为Qwen3.5 MoE，候选未运行。",
+      "scope": "历史启动过程，与稳态请求吞吐分别评价。",
+      "caveats": "当前仓库和设计/结果原件未公开，无法给出可信的机制细节与加速数字。",
+      "team": "ours",
+      "displayName": "StateAxis 流水化权重加载",
+      "englishName": "StateAxis Pipelined Weight Loading",
+      "contribution": "登记张书豪维护，外部引用/原贡献者关系仍需来源核实。",
+      "people": "维护 张书豪",
+      "reviewDepth": "仅公开登记，原始机制及启动报告缺失",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "仅有历史启动诊断登记，当前R10因宿主/模型不兼容未运行。",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "历史诊断与准入边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "模型启动时逐段串行准备和搬运权重，会拉长服务就绪时间。",
+        "idea": "把权重加载分成可重叠的阶段，具体分段和并发策略仍待原实现说明。",
+        "result": "历史启动诊断",
+        "interpretation": "有昇腾 TP2 改善记录，量级待核。",
+        "conditions": "R10 冻结宿主与模型不兼容，候选未运行。"
+      }
+    },
+    {
+      "id": "cuda-mtp",
+      "classification": "投机解码",
+      "subcategory": "CUDA原生MTP启用与正确性验收",
+      "background": "Qwen3.5模型包含原生多token预测能力，在流水并行CUDA服务中启用它需要匹配宿主分组及混合状态合同。",
+      "problem": "MTP开启后可能改变KV容量、前缀缓存兼容性和输出状态；仅完成启动或提高合成吞吐不足以判断真实服务取舍。",
+      "idea": "在单独隔离配置中检查原生MTP和PP接口，生成独立启动计划，并用固定请求比较输出及取消恢复。该组件复用原生drafter，安全测试配置关闭前缀缓存并保持原生拒绝验证。",
+      "effect": "已读A6000 PP4/TP1单轮报告，随机128入/256出场景C4与C1吞吐分别+32.4%/+62.4%。KV容量下降34.1%，一条长答复不同，且ON关闭APC、OFF开启APC，属于完整配置比较。",
+      "scope": "Qwen3.5-35B-A3B、四A6000、MTP1，单次顺序测量。",
+      "caveats": "合成固定长度结果与真实任务质量分别记录，缓存策略同时变化，不能解释为单一MTP开关效应。",
+      "team": "ours",
+      "displayName": "CUDA 多词元预测（MTP）",
+      "englishName": "CUDA Multi-Token Prediction",
+      "contribution": "维护者登记张书豪，复用原生vLLM MTP，当前贡献为启用、检查与有界验收。",
+      "people": "维护 张书豪",
+      "reviewDepth": "README与实机维护实验全文已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "qualification_pending",
+      "effectHighlight": "单轮合成吞吐增加，KV容量下降34.1%，一条长答复不同。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-cuda-mtp/blob/main/README.md",
+          "role": "原生MTP carrier与资格边界",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-cuda-mtp/blob/main/experiments/a6000-pp4/RESULTS.md",
+          "role": "实机配置、吞吐、容量和输出差异",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "在 CUDA 上一次预测多个词可能提高吞吐，也会占用 KV 空间并影响长回答。",
+        "idea": "在隔离配置中接入原生多词预测与验证，再用同组请求核对输出和恢复。",
+        "result": "+32.4%",
+        "interpretation": "并发 4 的单轮合成吞吐变化，KV 容量下降 34.1%。",
+        "conditions": "A6000、PP4，一条长回答变化，开关两侧前缀缓存设置不同。"
+      }
+    },
+    {
+      "id": "memory-tracker",
+      "classification": "性能分析与评测",
+      "subcategory": "计算图显存分析",
+      "background": "推理计算图捕获会额外分配设备显存，捕获规格和执行配置会改变可用状态容量。",
+      "problem": "只有总体显存读数时，分析者难以定位图捕获期间各分配的时间和来源，影响图覆盖与缓存容量的取舍。",
+      "idea": "登记材料说明它采集昇腾图捕获显存分配并导出Perfetto轨迹，用时间线帮助定位分配。具体分配钩子和归属规则仍需原实现材料。",
+      "effect": "当前登记范围为单张910B2和有限捕获规格的功能验证，独立性能或分析准确性报告尚未找到。",
+      "scope": "功能登记条目，独立实现材料待补",
+      "caveats": "本项问题段为根据已登记用途归纳的分析需求；尚不足以写成经过动机实验验证的研究缺口。",
+      "team": "ours",
+      "displayName": "昇腾计算图显存跟踪器",
+      "englishName": "Ascend Graph Memory Tracker",
+      "contribution": "田景远维护，导师张书豪。",
+      "people": "导师 张书豪 · 维护 田景远",
+      "reviewDepth": "组件登记与跨仓检索，尚缺原实现",
+      "sourceDifference": "",
+      "primaryMaterial": false,
+      "registryStatus": "implemented_restricted",
+      "effectHighlight": "",
+      "sources": [
+        {
+          "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json",
+          "role": "功能及硬件范围登记",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": true,
+      "summary": {
+        "problem": "图捕获期间只看总显存，难以定位哪次分配占掉了缓存空间。",
+        "idea": "记录捕获时的显存分配并导出 Perfetto 时间线，便于按时间定位来源。",
+        "result": "单卡功能登记",
+        "interpretation": "已登记 910B2 上有限图规格的跟踪功能。",
+        "conditions": "分配归属准确性与分析开销待核。"
+      }
+    },
+    {
+      "id": "ascend-mapped-kv-offload",
+      "classification": "KV 缓存与推理状态管理",
+      "subcategory": "映射主机内存与 KV 卸载",
+      "background": "KV 卸载可利用主机内存，设备访问与 gather 操作需要稳定地址、明确布局和目标状态生命周期。",
+      "problem": "映射内存的地址和租约若与 worker 的使用阶段不一致，卸载或恢复会出现访问风险，必须在宿主与设备操作间建立可验证的接入合同。",
+      "idea": "拟采用地址稳定的主机映射、gather 算子和显式 lease 生命周期。当前包只包含从旧PR153抽取的布局及能力检查，Worker adapter 和原生算子尚待实现接入。",
+      "effect": "可安装、发现和 inspect，启用仍被拒绝。当前载体没有设备或在线效果结论。",
+      "scope": "Ascend 特定旧实现的合同抽取，当前为 import-only。",
+      "caveats": "本条将预期机制与已交付合同包分别说明，收益需要实现和真机结果后确认。",
+      "team": "ours",
+      "displayName": "昇腾映射主机内存 KV 卸载",
+      "englishName": "Ascend Mapped-host KV Offload",
+      "contribution": "田景远维护、张书豪导师登记，原贡献按 PROVENANCE 保留。",
+      "people": "导师 张书豪 · 维护 田景远",
+      "reviewDepth": "仓库完整 README 的设计和实现边界",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "pending",
+      "effectHighlight": "合同检查已抽取，设备算子和 worker 接入仍待完成。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-mapped-kv-offload-hust/blob/main/README.md",
+          "role": "预期设计、已提取内容与未实现边界",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "用主机内存承接 KV 时，地址或使用权过早失效会破坏缓存恢复。",
+        "idea": "设计采用固定映射地址和显式租约，让设备按需收集对应的缓存块。",
+        "result": "可安装与检查",
+        "interpretation": "当前包包含布局与能力检查。",
+        "conditions": "工作进程和原生设备算子接入待完成。"
+      }
+    },
+    {
+      "id": "scheduler-policy-lab",
+      "classification": "请求路由与调度",
+      "subcategory": "调度策略迁移与比较研究",
+      "background": "比较不同调度方法需要一致的运行状态、KV预算及完成回执，同时保留各原策略的约束和贡献。",
+      "problem": "策略直接依赖私有Scheduler实现时，迁移和比较容易混入不同宿主行为，缺少固定观察点也难以判断方法是否真正改变执行。",
+      "idea": "把Past-Future、Sarathi及图重捕获observer等研究组件保存在宿主无关工作区，通过版本化policy、snapshot、lifecycle和observer合同提出接入要求，策略和只读观察权限分别声明。",
+      "effect": "当前策略代码可安装并有CPU测试，宿主合同尚未完成，ECPA保持import_only，尚无当前vLLM运行接入或配对性能结果。",
+      "scope": "比较工作区由多个组件组成，逐策略保留原作者、源码、许可证和约束。",
+      "caveats": "该条目代表研究与比较载体，完整新算法贡献需逐方法核实。",
+      "team": "ours",
+      "displayName": "调度策略研究与测试",
+      "englishName": "Scheduling Policy Research",
+      "contribution": "README声明技术负责人@Tkhkrnx，导师登记张书豪。",
+      "people": "导师 张书豪 · 维护 彭浩然",
+      "reviewDepth": "README与宿主合同已读",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "research",
+      "effectHighlight": "宿主无关代码可测试，当前vLLM策略接入仍待完成。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-scheduler-policy-lab/blob/main/README.md",
+          "role": "研究载体及当前状态",
+          "availability": "repository"
+        },
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-hust-scheduler-policy-lab/blob/main/HOST_CONTRACT.md",
+          "role": "观察和控制接口",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "调度策略依赖某一版引擎内部状态时，很难迁移或公平比较。",
+        "idea": "用独立快照和策略接口测试调度决策，再按接口约定接入宿主。",
+        "result": "CPU 策略测试",
+        "interpretation": "策略代码可安装并测试。",
+        "conditions": "当前 vLLM 接入和配对服务结果待补。"
+      }
+    }
+  ]
+}

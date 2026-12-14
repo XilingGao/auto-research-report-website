@@ -66,3 +66,12 @@ it("selects a read-only SVG through its hit-testing layer", () => {
   expect(feedbackGraphicAt(target, new MouseEvent("pointerup", { clientX: 12, clientY: 20 }))).toBe(svg);
   expect(feedbackGraphicAt(target, new MouseEvent("pointerup", { clientX: 200, clientY: 200 }))).toBeNull();
 });
+
+it("keeps MOD research documents distinct from the directory and archived views", () => {
+  expect(publicPageRoute("#/group-mods?view=research-community&researchMod=bidkv&section=compare&search=BidKV&team=ours")).toBe(
+    "/group-mods?researchMod=bidkv&section=compare",
+  );
+  expect(publicPageRoute("#/group-mods?researchMod=bidkv")).toBe("/group-mods?researchMod=bidkv");
+  const archived = "/group-mods?snapshot=" + "a".repeat(64);
+  expect(publicPageRoute(archived)).toBe(archived);
+});

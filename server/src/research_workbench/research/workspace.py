@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+from ..interactive_writes import fenced
 from .catalog import next_cursor, page_cursor
 from .common import _field, _iso
 from .errors import ResearchError, missing
@@ -287,6 +288,11 @@ class WorkspaceStoreMixin:
             conversation_id=conversation_id,
         )
 
+    @fenced(
+        lambda store, user, *args, **kwargs: _field(user, "user_id")
+        if not isinstance(user, str)
+        else user
+    )
     def delete_conversation_job(self, user, conversation_id, job_id):
         with self._connection(write=True) as conn:
             owner = _field(self._member(conn, user), "user_id")
@@ -365,6 +371,11 @@ class WorkspaceStoreMixin:
                 next_cursor=next_cursor(rows, limit, filters, "finished_at", "report_id"),
             )
 
+    @fenced(
+        lambda store, user, *args, **kwargs: _field(user, "user_id")
+        if not isinstance(user, str)
+        else user
+    )
     def delete_conversation(self, user, conversation_id):
         with self._connection(write=True) as conn:
             owner = _field(self._member(conn, user), "user_id")

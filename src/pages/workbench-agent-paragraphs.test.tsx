@@ -116,3 +116,133 @@ it("reuses the backend resource identity across different transport attachment I
   show(message([{text:"One paragraph",citations:[{...file(),resourceId:"same-resource",citationId:"one"}]},{text:"Another paragraph",citations:[{...file(),resourceId:"same-resource",citationId:"two"}]}]));
   expect(screen.getAllByRole("button",{name:"来源 1"})).toHaveLength(2);expect(screen.queryByText("来源 2")).toBeNull();
 });
+describe("workbench answer Markdown (#277)", () => {
+  const sample = [
+    "# 先分清三个来源", "", "- **事实**：管理 KV。", "- *公开证据*", "",
+    "## 按已知事实重建", "", "| 维度 | 内容 |", "|---|---|", "| 缓存 | 释放 |", "",
+    "### 步骤", "", "1. 输入", "   - 硬件", "2. 来源", "", "#### 示意", "",
+    "> 示例", "", "配置 `cache_size`，[文档](https://example.org/doc)。", "",
+    "```py", "if ok:", "", "    run()", "```",
+  ].join("\n");
+  it.each(["body", "paragraph", "cited"])("renders semantic %s while preserving structured citations", mode => {
+    const citations = mode === "cited" ? [file()] : [];
+    show(mode === "body" ? message(undefined, {body:sample}) : message([{text:sample, citations}]));
+    const root = screen.getByRole("article");
+    for (const selector of ["h1","h2","h3","h4","strong","em","ol ul li","blockquote","p code","table th","table td"]) {
+      expect(root.querySelector(selector), selector).toBeTruthy();
+    }
+    expect(root.querySelector("pre code")?.textContent).toBe("if ok:\n\n    run()\n");
+    expect(screen.getByRole("region", {name:"回答表格"}).tabIndex).toBe(0);
+    const link=screen.getByRole("link",{name:"文档"});
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.queryAllByText("来源 1")).toHaveLength(citations.length);
+  });
+
+  it("keeps model text separate from real sources and never loads markup or images", () => {
+    show(message(undefined,{body:"**引用** [1] [不可跳转](javascript:noop) ![图片说明](https://example.org/i)\n\n<iframe srcdoc='x'></iframe>\n\n<img src=x onerror=noop>"}));
+    expect(document.querySelector(".wb-agent-message img, iframe, script, [onerror], a, .wb-agent-citations")).toBeNull();
+    for (const part of ["[1]","不可跳转","图片说明"]) expect(document.body.textContent).toContain(part);
+  });
+  it("keeps user text literal", () => {
+    show(message(undefined, {role:"user",body:sample}));
+    expect(document.querySelector(".wb-agent-message-body")?.textContent).toBe(sample);
+    expect(document.querySelector("table, h1, a")).toBeNull();
+  });
+  it("keeps a fence, table and nested list intact across paragraph boundaries without losing sources", () => {
+    show(message(["```ts\nif (ok) {", "  run();\n}\n```", "| A | B |", "|---|---|", "| x | y |", "1. 准备", "   - 设备", "2. 开始"]
+      .map((text, i) => ({text,citations:i===0||i===3||i===6?[file()]:[]}))));
+    expect(document.querySelector("pre code")?.textContent).toBe("if (ok) {\n\n  run();\n}\n");
+    expect(screen.getByRole("cell",{name:"y"})).toBeTruthy();
+    expect(document.querySelector("ol ul li")?.textContent).toContain("设备");
+    expect(document.querySelectorAll("[data-paragraph-index]")).toHaveLength(8);
+    for (const n of [1,4,7]) expect(screen.getByLabelText(`第 ${n} 段来源`).textContent).toContain("来源 1");
+  });
+
+  const firstTable = "| A | B |\n|---|---|\n| a | b |";
+  it.each(["body", "paragraphs"])("keeps prose, consecutive tables and reference links in %s", mode => {
+    const blocks = [firstTable, "结论 | 优先做 X | 不要执行 Y", firstTable,
+      "| C | D | E |\n|---|---|---|\n| x | y | z |", "参阅 [文档][ref]。", "[ref]: https://example.org/doc"];
+    show(mode === "body" ? message(undefined, { body: blocks.join("\n\n") })
+      : message(blocks.map((text,i) => ({text,citations:i === 4 ? [file()] : []}))));
+    expect(screen.getByText(blocks[1]).tagName).toBe("P");
+    expect(screen.getAllByRole("table").map(t => t.querySelectorAll("th").length)).toEqual([2,2,3]);
+    expect(screen.getByRole("cell", {name:"z"})).toBeTruthy();
+    expect(screen.getByRole("link", {name:"文档"}).getAttribute("href")).toBe("https://example.org/doc");
+    if (mode === "paragraphs") expect(screen.getByLabelText("第 5 段来源")).toBeTruthy();
+  });
+  it("recognises a second table when its divider arrives in a separate paragraph", () => {
+    show(message([firstTable, "| C | D |", "|---|---|", "| x | y |"].map(text => ({text, citations:[]}))));
+    expect(screen.getAllByRole("table")).toHaveLength(2);
+    expect(screen.getByRole("columnheader", {name:"C"})).toBeTruthy();
+  });
+  it("does not use fenced definitions or leak link definitions into another message", () => {
+    show(message(["[read][ref]", "```md\n[ref]: https://example.org/wrong\n```", "[ref]: https://example.org/right"].map(text=>({text,citations:[]}))));
+    show(message([{text:"[read][ref]",citations:[]}]));
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.org/right");
+  });
+  it.each([
+    { name:"blockquote definition", blocks:["参阅 [文档][ref]。", "> [ref]: https://example.org/doc"], href:"https://example.org/doc" },
+    { name:"list definition", blocks:["参阅 [文档][ref]。", "- [ref]: https://example.org/doc"], href:"https://example.org/doc" },
+    { name:"nested first, top-level duplicate", blocks:["参阅 [文档][ref]。\n\n> [ref]: https://example.org/first", "[ref]: https://other.example/second"], href:"https://example.org/first" },
+    { name:"top-level first, nested duplicate", blocks:["参阅 [文档][ref]。\n\n[ref]: https://example.org/first", "- [ref]: https://other.example/second"], href:"https://example.org/first" },
+    { name:"deeply nested definition", blocks:["参阅 [文档][ref]。", "> - [ref]: https://example.org/doc"], href:"https://example.org/doc" },
+    { name:"normalized duplicate labels", blocks:["参阅 [文档][MY REF]。\n\n> [My   Ref]: https://example.org/first", "[my ref]: https://other.example/second"], href:"https://example.org/first" },
+    { name:"escaped label", blocks:["参阅 [文档][r\\[ef]。", "> [r\\[ef]: https://example.org/doc"], href:"https://example.org/doc" },
+    { name:"entity label", blocks:["参阅 [文档][A&amp;B]。", "- [A&amp;B]: https://example.org/doc"], href:"https://example.org/doc" },
+    { name:"escaped destination and title", blocks:["参阅 [文档][ref]。", '> [ref]: <https://example.org/a(b)?a=1&amp;copy;=2>\n>   "A &quot;quoted&quot; title"'], href:"https://example.org/a(b)?a=1&copy;=2" },
+  ])("shares $name in document order with the same target as body", ({blocks, href}) => {
+    show(message(undefined, {body:blocks.join("\n\n")}));
+    show(message(blocks.map(text => ({text,citations:[]}))));
+    const articles = screen.getAllByRole("article");
+    for (const article of articles) {
+      const link = within(article).getByRole("link", {name:"文档"});
+      expect(link.getAttribute("href")).toBe(href);
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    // Sharing definitions must not introduce extra blockquote/list containers.
+    for (const selector of ["blockquote", "ul", "li"]) {
+      expect(articles[1].querySelectorAll(selector).length).toBe(articles[0].querySelectorAll(selector).length);
+    }
+  });
+  it.each([">", "-"])("rejects unsafe destinations in %s definitions without changing first-definition priority", marker => {
+    for (const url of ["javascript:noop", "data:text/plain,test", "//evil.com", "https://user:pass@example.org"]) {
+      const blocks = [`参阅 [文档][ref]。\n\n${marker} [ref]: ${url}`, "[ref]: https://example.org/later"];
+      show(message(undefined, {body:blocks.join("\n\n")}));
+      show(message(blocks.map(text => ({text,citations:[]}))));
+      expect(screen.queryByRole("link")).toBeNull();
+      for (const article of screen.getAllByRole("article")) expect(article.textContent).toContain("文档");
+      cleanup();
+    }
+  });
+  it.each([
+    ["```md\n[ref]: https://example.org/wrong\n```"],
+    ["~~~md\n[ref]: https://example.org/wrong\n~~~"],
+    ["```md", "[ref]: https://example.org/wrong", "```"],
+    ["    [ref]: https://example.org/wrong"],
+    ["> ```md\n> [ref]: https://example.org/wrong\n> ```"],
+    ["- ```md\n  [ref]: https://example.org/wrong\n  ```"],
+    [">     [ref]: https://example.org/wrong"],
+  ].map(blocks => ({blocks})))("does not hoist code definitions from $blocks", ({blocks}) => {
+    const text = ["[read][ref]", ...blocks, "> [ref]: https://example.org/right"];
+    show(message(undefined, {body:text.join("\n\n")}));
+    show(message(text.map(text => ({text,citations:[]}))));
+    for (const article of screen.getAllByRole("article")) {
+      expect(within(article).getByRole("link", {name:"read"}).getAttribute("href")).toBe("https://example.org/right");
+      expect(article.querySelector("pre code")?.textContent).toContain("[ref]: https://example.org/wrong");
+    }
+  });
+  it.each(["javascript:noop", "data:text/plain,test", "//example.org", "https://name:pass@example.org"])
+    ("keeps link text but does not navigate to %s", url => {
+      const blocks = [`[inline](${url}) and [defined][ref]`, `[ref]: ${url}`];
+      show(message(undefined, {body:blocks.join("\n\n")}));
+      show(message(blocks.map(text => ({text,citations:[]}))));
+      expect(screen.queryByRole("link")).toBeNull();
+      for (const article of screen.getAllByRole("article")) {
+        expect(article.textContent).toContain("defined");
+        expect(article.textContent).toContain("inline");
+      }
+    });
+});

@@ -451,6 +451,12 @@ def report_source(evidence, env):
         study_id=project,
         readable_until=now + 30 * 86400,
     )
+    with env.kb.transaction(OWNER) as db:
+        db.execute(
+            "INSERT INTO kb_nodes(node_id,source_id,level,kind,title,body,retention_class,created_at,updated_at) "
+            "VALUES(?,?,3,'paragraph','Results','Measured latency decreased by 12 ms.','source_excerpt',?,?)",
+            (str(uuid4()), key, now, now),
+        )
     return dict(sourceKey=key, pinnedRevision="r1", locator=LOCATOR | {"section": "Results"})
 
 

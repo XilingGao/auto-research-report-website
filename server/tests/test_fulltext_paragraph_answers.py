@@ -586,6 +586,13 @@ def test_hot_cold_paragraphs_and_cross_paragraph_reuse_survive_reopen(files, env
     try:
         events, status, messages = ask(files, [file])
         hot = messages[0]
+        assert hot["answerKind"] == "synthesized"
+        payloads = [f["payload"] for f in h.harness.frames(events.content)]
+        assert {p["paragraphIndex"] for p in payloads if "paragraphIndex" in p} == {0, 1}
+        kinds = [p for p in payloads if "answerKind" in p]
+        assert len(kinds) == 1 and kinds[0]["answerKind"] == "synthesized"
+        assert kinds[0]["text"] == "" and "citations" not in kinds[0]
+        assert all("paragraphIndex" in p for p in payloads if "citationId" in p)
         env.clock.now += 181 * 86400
         assert archive_inactive_sessions(env.kb, h.OWNER, now=env.clock()) == 1
         cold = files[3].session_detail(h.OWNER, files[-1])
@@ -594,6 +601,7 @@ def test_hot_cold_paragraphs_and_cross_paragraph_reuse_survive_reopen(files, env
             for m in cold["messages"]
             if m["turnId"] == status["turnId"] and m["role"] == "assistant"
         )
+        assert got["answerKind"] == hot["answerKind"]
         assert got["paragraphs"] == hot["paragraphs"]
         assert got["body"] == "One\n\nTwo"
     finally:
@@ -1114,5 +1122,71 @@ def test_visual_descriptions_and_pinned_version_reach_actual_answer_request(
             citation["representation"] == "visual_description"
             and citation["parseVersion"] == file["parseVersion"]
         )
+    finally:
+        files[0].portal.call(client.aclose)
+
+
+def test_full_file_no_model_is_not_a_retrieval_result(files):
+    files[3].answer_generator = None
+    events, status, messages = ask(files, [h.ready(files)])
+    assert status["state"] == "completed", events.text
+    assert messages[0]["body"] == "暂时无法生成回答。"
+    assert "answerKind" not in messages[0]
+    assert "answerKind" not in events.text
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_answer_kind_revoked_at_final_history_check(files, env, archived):
+    from research_workbench.agent_storage import archive_inactive_sessions
+
+    upload = h.ready(files)
+    client = model(
+        files, lambda _: response('{"paragraphs":[{"text":"Private answer","sources":[]}]}')
+    )
+    try:
+        _, status, _ = ask(files, [upload])
+        if archived:
+            env.clock.now += 181 * 86400
+            assert archive_inactive_sessions(env.kb, h.OWNER, now=env.clock()) == 1
+        detail = files[3].session_detail(h.OWNER, files[-1])
+        message = next(
+            m
+            for m in detail["messages"]
+            if m["role"] == "assistant" and m["turnId"] == status["turnId"]
+        )
+        assert message["answerKind"] == "synthesized"
+        files[1].delete(h.OWNER, upload["fileId"])
+        files[3].revalidate_session_detail(h.OWNER, detail)
+        assert message["sourceRedacted"] and not message["body"]
+        assert "answerKind" not in message and "paragraphs" not in message
+    finally:
+        files[0].portal.call(client.aclose)
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_cancel_at_answer_kind_delta_preserves_only_partial_text(files, monkeypatch, after):
+    runtime = files[3]
+    emitted = runtime.emit
+    boundaries = []
+
+    async def cancel_at_metadata(state, event, payload, **kwargs):
+        if "answerKind" not in payload:
+            return await emitted(state, event, payload, **kwargs)
+        boundaries.append(payload["answerKind"])
+        if after:
+            await emitted(state, event, payload, **kwargs)
+        await runtime.cancel_turn(state.turn_id)
+
+    monkeypatch.setattr(runtime, "emit", cancel_at_metadata)
+    client = model(
+        files, lambda _: response('{"paragraphs":[{"text":"Visible answer","sources":[]}]}')
+    )
+    try:
+        events, status, messages = ask(files, [h.ready(files)])
+        assert boundaries == ["synthesized"]
+        assert status["state"] == "cancelled", events.text
+        assert ("answerKind" in events.text) == after
+        assert messages[0]["body"] == "Visible answer"
+        assert "answerKind" not in messages[0]
     finally:
         files[0].portal.call(client.aclose)

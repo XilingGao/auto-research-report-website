@@ -6,6 +6,7 @@ import "./workbench-project-judgments.css";
 
 const fields: Record<keyof RouteFields, string> = { nearestWorkGap: "近邻后续工作缝隙", sourceEvidence: "原文页码证据", brokenAssumption: "打破的隐含前提", coreBarrier: "核心壁垒", criticalConditions: "仍待验证临界条件", withdrawalCriterion: "撤回假设条件" };
 const experiments = { baseline: "基线", intervention: "干预", metric: "指标", decisionRule: "判定规则" } as const;
+const conditionLabels = { hardware: "硬件", model: "模型", precision: "精度", parallelism: "并行方式", workload: "负载", memoryBudget: "内存预算", baselineTuning: "基线调优", metric: "对比指标" };
 const conditionFields = ["hardware", "model", "precision", "parallelism", "workload", "memoryBudget", "baselineTuning", "metric"] as const;
 type Props = {
   card: FalsifiableJudgmentCard; evidence: readonly ProjectEvidenceItem[]; history?: readonly FalsifiableJudgmentCard[];
@@ -16,6 +17,7 @@ export function WorkbenchFalsifiableCard(props: Props) {
   return <CardEditor key={`${props.card.projectId}:${props.card.id}:${props.card.revision}`} {...props} />;
 }
 function CardEditor({ card, evidence, history = [], onSave, onDelete, readOnly = false }: Props) {
+  const [editing, setEditing] = useState(false);
   const [claim, setClaim] = useState(card.claim);
   const [route, setRoute] = useState<RouteFields>(card.route);
   const [experiment, setExperiment] = useState<ExperimentPlan>(card.experiment ?? { baseline: "", intervention: "", metric: "", decisionRule: "", executionEvidenceIds: [] });
@@ -64,21 +66,35 @@ function CardEditor({ card, evidence, history = [], onSave, onDelete, readOnly =
   const errorFor = (field: string) => errors[field] && <span id={`judgment-${card.id}-${field}-error`} role="alert">{errors[field]}</span>;
   const describedBy = (field: string) => errors[field] ? `judgment-${card.id}-${field}-error` : undefined;
   return <section className="wb-judgments-panel wb-falsifiable-card" aria-label="探新破局判断卡">
-    <h2>探新破局 · 可证伪判断卡</h2>
-    <p>修订 {card.revision} · {card.lifecycle === "retracted" ? "科学撤回" : "科学判断"} · {card.readiness === "ready" ? "已提交" : "草稿"}</p>
-    {card.needsReview && <p role="alert">来源关联已变化，待复核：{card.dependencyIssues?.join("、")}</p>}
+    <header><h2>探新卡</h2>
+      <span className="wb-state" data-state={card.lifecycle === "retracted" ? "retracted" : card.epistemicStatus}>
+        {card.lifecycle === "retracted" ? "已科学撤回" : { hypothesis: "待验证", supported_in_scope: "已验证 · 限当前条件", refuted: "已被反证", inconclusive: "尚无定论" }[card.epistemicStatus]}
+      </span>
+      <button disabled={disabled} onClick={() => setEditing(!editing)}>{editing ? "查看原稿" : "修订"}</button>
+    </header>
+    {card.needsReview && <p role="alert">来源关联已变化，待复核</p>}
+    {!editing ? <>
+      <p className="wb-claim">{card.claim || "尚未填写研究判断"}</p>
+      <dl className="wb-canvas">{(Object.keys(fields) as (keyof RouteFields)[]).map((field, index) =>
+        <div key={field}><dt>0{index + 1}　{fields[field]}</dt><dd>{card.route[field] || "待补充"}</dd></div>)}</dl>
+      <details><summary>实验设计与条件 · 修订 {card.revision}</summary>
+        {Object.entries(experiments).map(([key, title]) => <p key={key}>{title} · {card.experiment?.[key as keyof typeof experiments] || "待补充"}</p>)}
+        {conditionFields.map(key => <p key={key}>{conditionLabels[key]} · {card.conditions[key] || "未知"}</p>)}
+      </details>
+    </> : <>
     <fieldset disabled={disabled}><legend>判断与六个标准字段</legend>
       <label>判断内容<textarea value={claim} onChange={e => setClaim(e.target.value)} aria-invalid={!!errors.claim} aria-describedby={describedBy("claim")} /></label>{errorFor("claim")}
       {(Object.keys(fields) as (keyof RouteFields)[]).map(field => <div key={field}><label>{fields[field]}<textarea value={route[field] ?? ""} onChange={e => setRoute({ ...route, [field]: e.target.value })} aria-invalid={!!errors[`route.${field}`]} aria-describedby={describedBy(`route.${field}`)} /></label>{errorFor(`route.${field}`)}</div>)}
       <label>科学状态<select value={status} onChange={e => setStatus(e.target.value as typeof status)}><option value="hypothesis">待验证假说</option><option value="supported_in_scope">条件内得到支持</option><option value="refuted">已被反证</option><option value="inconclusive">尚无定论</option></select></label>
     </fieldset>
     <fieldset disabled={disabled}><legend>实验设计</legend>{(Object.keys(experiments) as (keyof typeof experiments)[]).map(field => <div key={field}><label>{experiments[field]}<textarea value={experiment[field]} onChange={e => setExperiment({ ...experiment, [field]: e.target.value })} aria-invalid={!!errors[`experiment.${field}`]} aria-describedby={describedBy(`experiment.${field}`)} /></label>{errorFor(`experiment.${field}`)}</div>)}</fieldset>
-    <fieldset disabled={disabled}><legend>实验条件（未填表示未知）</legend>{conditionFields.map(field => <label key={field}>{field}<input value={conditions[field] ?? ""} onChange={e => setConditions({ ...conditions, [field]: e.target.value.trim() ? e.target.value : null })} /></label>)}
+    <fieldset disabled={disabled}><legend>实验条件（未填表示未知）</legend>{conditionFields.map(field => <label key={field}>{conditionLabels[field]}<input value={conditions[field] ?? ""} onChange={e => setConditions({ ...conditions, [field]: e.target.value.trim() ? e.target.value : null })} /></label>)}
       {!!conditions.unknownFields?.length && <p>未核查条件：{conditions.unknownFields.join("、")}</p>}
     </fieldset>
     <fieldset disabled={disabled}><legend>支持证据与原文定位</legend>{evidence.filter(item => item.projectId === card.projectId && !card.counterEvidenceIds.includes(item.id)).map(item => <label key={item.id}><input type="checkbox" checked={supporting.includes(item.id)} onChange={e => setSupporting(e.target.checked ? [...supporting, item.id] : supporting.filter(id => id !== item.id))} />{item.sourceKey} · 页 {item.locator.page ?? "未知"} {item.locator.section ?? item.locator.locationId}</label>)}{errorFor("supportingEvidenceIds")}</fieldset>
-    {!!card.unlinkedEvidence?.length && <details><summary>已取消项目关联的来源（待复核）</summary>{card.unlinkedEvidence.map(item => <p key={item.id}>{item.sourceKey} · 版本 {item.pinnedRevision} · 页 {item.locator.page ?? "未知"} {item.locator.section ?? item.locator.locationId}</p>)}{card.unlinkedRelations?.map(item => <p key={item.evidenceId}>{item.evidenceId} · 原关系 {item.relation} {item.unknownReason}</p>)}</details>}
     <div className="wb-judgment-actions"><button disabled={disabled} onClick={() => save("draft")}>保存草稿</button><button disabled={disabled} onClick={() => save("ready")}>提交判断</button><button disabled={disabled || card.lifecycle === "retracted"} onClick={() => save(card.readiness ?? "draft", "retracted")}>科学撤回（保留历史）</button></div>
+    </>}
+    {!!card.unlinkedEvidence?.length && <details><summary>已取消项目关联的来源（待复核）</summary>{card.unlinkedEvidence.map(item => <p key={item.id}>{item.sourceKey} · 版本 {item.pinnedRevision} · 页 {item.locator.page ?? "未知"} {item.locator.section ?? item.locator.locationId}</p>)}{card.unlinkedRelations?.map(item => <p key={item.evidenceId}>{item.evidenceId} · 原关系 {item.relation} {item.unknownReason}</p>)}</details>}
     <details><summary>科学修订历史</summary><p>科学反证和撤回保留记录及可访问来源。隐私删除会清除所有修订。</p>{history.filter(item => item.id === card.id && item.projectId === card.projectId).map(item => <article key={item.revision}><h3>修订 {item.revision} · {item.lifecycle} · {item.epistemicStatus}</h3><p>{item.claim}</p><dl>{(Object.keys(fields) as (keyof RouteFields)[]).map(field => <div key={field}><dt>{fields[field]}</dt><dd>{item.route[field]}</dd></div>)}</dl><p>支持证据：{item.supportingEvidenceIds.join("、") || "无"}</p></article>)}</details>
     <button disabled={disabled} onClick={() => setConfirmDelete(true)}>隐私彻底删除</button>
     {confirmDelete && <div role="dialog" aria-label="确认隐私删除"><p>这会永久删除所有修订、矩阵引用和关联记忆，无法恢复。</p><button disabled={pending} onClick={() => void perform(erase, "已永久删除")}>永久删除</button><button disabled={pending} onClick={() => setConfirmDelete(false)}>取消</button></div>}

@@ -224,7 +224,6 @@ export default function SpecDecAnalysis() {
       <h2 id={"sd-heading-" + problem.id}><span>{String(specDecProblems.indexOf(problem) + 1).padStart(2, "0")}</span> <span data-report-pointer={analysisPointer(specDecProblems.indexOf(problem))}>{problem.title}</span></h2>
       <div className="sd-analysis-gap">{([["背景（痛点与场景）", problem.background], ["现有工作与进展", problem.limitations], ["研究机会", problem.opportunity]] as const).map(([title, body], index) =>
         <div key={title}><p className="specdec-guide-eyebrow">0{index + 1}</p><h3 data-report-pointer={analysisPointer(specDecProblems.indexOf(problem), index)}>{title}</h3>{body.split("\n\n").map((paragraph, i) => <p key={i} data-report-pointer={analysisPointer(specDecProblems.indexOf(problem), index, i)}>{referencedParagraph(paragraph, problem.evidence)}</p>)}</div>)}</div>
-      {problem.id === "history" && <p><Link to="/group-mods/diffspec?view=compare">相关 MOD：DiffSpec ↗</Link></p>}
       <details className="sd-baselines" data-selection-barrier><summary>官方文档与公开实现（{specDecBaselineSources[problem.id]?.length ?? 0}）</summary>
         {(specDecBaselineSources[problem.id] ?? []).map(source => <div key={source.href}><a href={source.href} target="_blank" rel="noreferrer">{source.title} ↗</a><p>{source.note}</p></div>)}
       </details>

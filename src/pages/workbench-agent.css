@@ -124,7 +124,7 @@
 .wb-agent-workspace .wb-agent-usage-track[data-exhausted="true"] progress::-moz-progress-bar { background: var(--status-warn-ink, #843d2d); }
 
 /* Conversation: restrained user bubbles and readable, unboxed assistant prose. */
-.wb-agent-workspace .wb-agent-messages { display: grid; gap: 1.6rem; max-width: 48rem; margin: 0 auto; padding: 0; list-style: none; }
+.wb-agent-workspace .wb-agent-messages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.6rem; max-width: 48rem; margin: 0 auto; padding: 0; list-style: none; }
 .wb-agent-workspace .wb-agent-message { min-width: 0; }
 .wb-agent-workspace .wb-agent-message-label { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-bottom: .5rem; color: var(--ink-secondary, #54665e); font-size: .75rem; }
 .wb-agent-workspace .wb-agent-message-skill { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; padding: .15rem .55rem; border: 1px solid var(--border-default, #d0ded5); border-radius: 999px; background: var(--brand-soft, #eaf4ee); color: var(--brand, #14604d); font-size: .75rem; line-height: 1.5; overflow-wrap: anywhere; }
@@ -133,8 +133,41 @@
 .wb-agent-workspace .wb-agent-message-assistant .wb-agent-message-body { line-height: 1.85; }
 .wb-agent-workspace .wb-agent-streaming-block { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wb-agent-workspace .wb-agent-message-body { min-width: 0; overflow-wrap: anywhere; }
-.wb-agent-workspace .wb-agent-message-body > :first-child { margin-top: 0; }
-.wb-agent-workspace .wb-agent-message-body > :last-child { margin-bottom: 0; }
+.wb-agent-workspace .wb-agent-message-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25em 0 .5em;
+  color: var(--ink-primary);
+  line-height: 1.4;
+  font-weight: 650;
+}
+.wb-agent-workspace .wb-agent-message-body h1 { font-size: 1.4em; }
+.wb-agent-workspace .wb-agent-message-body h2 { font-size: 1.23em; }
+.wb-agent-workspace .wb-agent-message-body h3 { font-size: 1.12em; }
+.wb-agent-workspace .wb-agent-message-body :is(h4, h5, h6) { font-size: 1em; }
+.wb-agent-workspace .wb-agent-message-body :is(p, ul, ol, blockquote, pre, .research-assistant-table) { margin: .7em 0; }
+.wb-agent-workspace .wb-agent-message-body :is(ul, ol) { padding-inline-start: 1.6em; }
+.wb-agent-workspace .wb-agent-message-body ul { list-style: disc; }
+.wb-agent-workspace .wb-agent-message-body ol { list-style: decimal; }
+.wb-agent-workspace .wb-agent-message-body li :is(ul, ol, p) { margin: .15em 0; }
+.wb-agent-workspace .wb-agent-message-body li::marker { color: var(--brand-primary); }
+.wb-agent-workspace .wb-agent-message-body blockquote { padding-inline-start: 1em; border-inline-start: 3px solid var(--border-default); color: var(--ink-secondary); }
+.wb-agent-workspace .wb-agent-message-body a { color: var(--brand-primary); text-decoration: underline; text-underline-offset: .18em; }
+.wb-agent-workspace .wb-agent-message-body :not(pre) > code { padding: .1em .32em; border-radius: 4px; background: var(--bg-subtle); }
+.wb-agent-workspace .wb-agent-message-body pre { white-space: pre; overflow-wrap: normal; line-height: 1.55; }
+.wb-agent-workspace .wb-agent-message-body .research-assistant-table {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border-default);
+  border-radius: .5rem;
+}
+.wb-agent-workspace .wb-agent-message-body .research-assistant-table:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.wb-agent-workspace .wb-agent-message-body table { width: 100%; border-collapse: collapse; font-size: .94em; line-height: 1.6; }
+.wb-agent-workspace .wb-agent-message-body :is(th, td) { min-width: 7.5em; padding: .55em .8em; text-align: start; vertical-align: top; }
+.wb-agent-workspace .wb-agent-message-body th { background: var(--brand-soft); font-weight: 600; }
+.wb-agent-workspace .wb-agent-message-body :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--border-default); }
+.wb-agent-workspace .wb-agent-message-body td { border-top: 1px solid var(--border-default); }
+.wb-agent-workspace .wb-agent-message-assistant .wb-agent-message-body > :first-child { margin-top: 0; }
+.wb-agent-workspace .wb-agent-message-assistant .wb-agent-message-body > :last-child { margin-bottom: 0; }
 .wb-agent-workspace .wb-agent-message-body pre { max-width: 100%; overflow-x: auto; padding: .85rem; border: 1px solid var(--border-default, #d0ded5); border-radius: .5rem; background: var(--bg-subtle, #f4f8f6); overscroll-behavior-x: contain; }
 .wb-agent-workspace .wb-agent-message-body code { font-size: .875em; }
 .wb-agent-workspace .wb-agent-streaming-status { display: inline-flex; align-items: center; gap: .4rem; margin-top: .6rem; color: var(--brand-primary, #14604d); font-size: .75rem; }
@@ -206,14 +239,21 @@
 .wb-agent-workspace .wb-agent-composer-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .wb-agent-workspace .wb-agent-composer-hint { margin: .4rem 0 0; color: var(--ink-secondary, #54665e); font-size: .75rem; }
 .wb-agent-workspace .wb-agent-cancel-execution { border-color: var(--status-warn-border, #e4c7bd); background: var(--status-warn-bg, #fff5ef); color: var(--status-warn-ink, #843d2d); }
-.wb-agent-workspace .wb-agent-mention-menu { position: absolute; z-index: 25; bottom: calc(100% + .5rem); left: 0; width: min(28rem, 100%); max-height: min(22rem, 45dvh); overflow-y: auto; overscroll-behavior: contain; padding: .35rem; border: 1px solid var(--border-strong, #baccc2); border-radius: .65rem; background: var(--bg-surface, #fff); box-shadow: 0 8px 28px #14301e24; }
+.wb-agent-workspace .wb-agent-examples > details { grid-column: 1 / -1; }
+.wb-agent-workspace .wb-agent-examples > button { grid-column: 1 / -1; }
+.wb-agent-workspace .wb-agent-examples summary { cursor: pointer; font-size: 13px; color: var(--ink-secondary); }
+.wb-agent-workspace .wb-agent-examples details button { margin-top: 8px; width: 100%; }
+.wb-agent-workspace .wb-agent-mention-menu { position: absolute; z-index: 25; bottom: calc(100% + .5rem); left: 0; width: min(28rem, 100%); max-height: min(24rem, 60dvh); overflow-y: auto; overscroll-behavior: contain; padding: .35rem; border: 1px solid var(--border-strong, #baccc2); border-radius: .65rem; background: var(--bg-surface, #fff); box-shadow: 0 8px 28px #14301e24; }
 .wb-agent-workspace .wb-agent-mention-menu [role="group"] + [role="group"] { margin-top: .3rem; padding-top: .35rem; border-top: 1px solid var(--border-default, #d0ded5); }
 .wb-agent-workspace .wb-agent-mention-group-label { margin: .25rem .5rem; color: var(--ink-secondary, #54665e); font-size: .6875rem; }
 .wb-agent-workspace .wb-agent-mention-option { display: flex; align-items: center; justify-content: flex-start; gap: .5rem; min-width: 0; width: 100%; min-height: 2.75rem; padding: .5rem .6rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--ink-primary, #20302d); text-align: left; font-size: .8125rem; }
 .wb-agent-workspace .wb-agent-mention-option:is([aria-selected="true"], [data-active="true"]) { border-color: var(--brand-primary, #14604d); background: var(--brand-soft, #eaf4ee); color: var(--brand-primary, #14604d); }
 .wb-agent-workspace .wb-agent-mention-row { display: flex; align-items: baseline; gap: .5rem; min-width: 0; width: 100%; }
 .wb-agent-workspace .wb-agent-mention-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-agent-workspace .wb-agent-mention-option + .wb-agent-mention-option { margin-top: 6px; }
+.wb-agent-workspace .wb-agent-mention-menu [aria-label="科研工作流技能"] svg { color: #16715a; flex: none; }
+.wb-agent-workspace .wb-agent-mention-menu [aria-label="科研工作流技能"] .wb-agent-mention-label { font-weight: 600; color: #165444; flex: none; }
+.wb-agent-workspace .wb-agent-mention-menu [aria-label="科研工作流技能"] small { white-space: normal; color: #48605c; }
+.wb-agent-workspace .wb-agent-mention-menu [aria-label="科研工作流技能"] { padding: 8px; border: 0; border-radius: 10px; background: #f0f7f4; }
 .wb-agent-workspace .wb-agent-mention-option:not([aria-selected="true"]):hover { border-color: transparent; background: var(--bg-subtle, #f4f8f6); }
 .wb-agent-workspace .wb-agent-mention-option small { flex: 1 1 auto; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-secondary, #54665e); font-size: .75rem; }
 .wb-agent-workspace .wb-agent-mention-option[data-reference-kind="report"]:not([aria-disabled="true"]) small,

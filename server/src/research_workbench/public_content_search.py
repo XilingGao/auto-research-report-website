@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from contextlib import ExitStack
 from itertools import zip_longest
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from .public_content_source import (
     SourceResolutionError,
@@ -18,6 +18,11 @@ from .public_content_source import (
     project_daily,
     project_topic,
     resolve_document,
+)
+from .report_release import (
+    ReleaseValidationError,
+    searchable_topic_path,
+    validate_topic_page_mapping,
 )
 from .retrieval.tree_builder import build_search_text
 
@@ -39,18 +44,13 @@ def topic_pages(resolver, root, files):
     for route, version in sorted(
         index.items(), key=lambda item: ("card=" in item[0], "?" in item[0], item[0])
     ):
-        parsed = urlsplit(route)
-        if (
-            parsed.scheme
-            or parsed.netloc
-            or not re.fullmatch(r"/topics/[a-z0-9-]+", parsed.path)
-            or "version=" in parsed.query
-        ):
+        topic_path = searchable_topic_path(route)
+        if topic_path is None:
             continue
         if not isinstance(version, str) or not re.fullmatch(r"[a-f0-9]{64}", version):
             raise SourceResolutionError("source_unavailable")
         if version not in seen:
-            groups[parsed.path].append((route, version))
+            groups[topic_path].append((route, version))
             seen.add(version)
     return [entry for row in zip_longest(*groups.values()) for entry in row if entry], index
 
@@ -73,8 +73,10 @@ def search_publications(resolver, query):
             (f"daily:{day}@{record['current']}", day + " 日报")
             for day, record in sorted(catalog["days"].items(), reverse=True)
         ]
-        page_root, page_files = (None, {})
-        if resolver.static is not None:
+        # Reuse the already held paired v2 lease. A second acquisition could
+        # otherwise combine a catalog from one batch with pages from the next.
+        page_root, page_files = root, files
+        if "feedback-pages/index.json" not in files and resolver.static is not None:
             page_root, page_files = leases.enter_context(resolver.snapshot(website_asset=True))
         pages, page_index = topic_pages(resolver, page_root, page_files)
         candidates = [
@@ -108,12 +110,10 @@ def search_publications(resolver, query):
             size += metadata["size"]
             scanned += 1
             if is_page:
-                canonical = document.get("route", "")
-                if (
-                    page_index.get(canonical) != version
-                    or urlsplit(canonical).path != urlsplit(route).path
-                ):
-                    raise SourceResolutionError("version_mismatch")
+                try:
+                    validate_topic_page_mapping(page_index, route, version, document.get("route"))
+                except ReleaseValidationError:
+                    raise SourceResolutionError("version_mismatch") from None
                 identity, title = f"page:{document['page']}@{version}", document["title"]
                 blocks = {
                     f"/blocks/{i}": row["text"]

@@ -400,7 +400,9 @@ function topicProjector(documents, notes) {
             }
           });
       });
-    } else throw new Error("Unknown topic source adapter: " + adapter);
+    } else if (adapter !== "navigation_only") {
+      throw new Error("Unknown topic source adapter: " + adapter);
+    }
     const projected = records.slice(start);
     sourceStats.push({ sourceId: doc.source.id, path: doc.source.path, adapter,
       observations: projected.length, uniquePRs: new Set(projected.map(row => row.identity.workId)).size, excluded: ignored });

@@ -1,7 +1,7 @@
 import { agentCitationIdentity, messageParagraphs, updateAgentParagraph, type AgentLiveParagraph } from "./workbench-agent-paragraphs";
 import type { Job, Study } from "./workbench-api";
 import type { ContentFailure } from "./WorkbenchContentState";
-import { AGENT_SKILL_LABELS, type ComposerSkill } from "./workbench-agent-skills";
+import type { ComposerSkill } from "./workbench-agent-skills";
 import { feedbackLookupPage, type FeedbackLookupPage, type FeedbackLookupArguments } from "./agent-feedback-results";
 import { noteLookupPage, type NoteLookupArguments, type NoteLookupPage } from "./agent-note-results";
 import {
@@ -29,11 +29,6 @@ export function researchReportAvailability(card: ResearchCard) {
   return { phase, archived, deleted, complete, readableId };
 }
 export const RESEARCH_DAYS: readonly ResearchDays[] = [7, 30, 90, 180, 365];
-export const SKILL_LABELS: Partial<Record<AgentSkillName, string>> = {
-  research_query: AGENT_SKILL_LABELS.research_query, decompose_report: AGENT_SKILL_LABELS.decompose_report,
-  compare_reports: AGENT_SKILL_LABELS.compare_reports, note_lookup: AGENT_SKILL_LABELS.note_lookup,
-  auto_retrieval: "自动检索", public_daily_search: "检索公开资料", feedback_lookup: "查询我的反馈",
-};
 export interface AgentFailureRecord {
   key: string; inspected?: boolean; authoritativeUnavailable?: boolean;
   category: AgentFailureCategory; code: string; message: string; retryable: boolean;
@@ -52,7 +47,19 @@ export function agentFailure(error: unknown, options: { dispatched?: boolean; wr
   const explicit = failure.code.startsWith("daily_limit") || ["quota_exceeded", "active_job_limit", "internal_error", "tool_failed", "provider_unavailable", "execution_failed", "stream_resume_unavailable"].includes(failure.code);
   const category = failure.failureCategory === "status_unknown" ? "status_unknown" : explicit || (options.write && failure.status === 408)
     ? classifyAgentFailure(failure.status, failure.code, options) : failure.failureCategory;
-  return { key: "general", category, code: failure.code, message: failure.message, retryable: category !== "status_unknown" && failure.retryable,
+  let message = failure.message;
+  if (failure.code === "quota_exceeded") {
+    switch (failure.details?.reason) {
+      case "active_execution_limit": message = "已有问答正在执行或收尾，请等它结束后再发送。"; break;
+      case "daily_quota_limit": message = "今日剩余问答额度不足，请在每日额度重置后再发送。"; break;
+      default: message = agentTurnErrorMessage(failure.code);
+    }
+  } else if (failure.code === "rate_limited" || failure.code === "site_budget_exhausted") {
+    message = agentTurnErrorMessage(failure.code);
+  } else if (category === "quota_exceeded") {
+    message = agentTurnErrorMessage("quota_exceeded");
+  }
+  return { key: "general", category, code: failure.code, message, retryable: category !== "status_unknown" && failure.retryable,
     traceId: failure.traceId, retryAfterSeconds: failure.retryAfterSeconds,
     canResendDraft: category === "not_sent" };
 }
@@ -106,6 +113,7 @@ export interface AgentLiveTurn {
   lastEventId: string | null; lastSeq: number; thinkingPhase?: AgentThinkingPhase; thinkingStatus?: AgentThinkingStatus;
   streamingBody: string; citations: AgentCitation[]; paragraphs?: AgentLiveParagraph[]; toolCalls: AgentToolCallState[];
   memoryProposals: AgentTurnMemoryProposal[]; usageRecords: AgentSSEPayloads["usage.recorded"][];
+  answerKind?: AgentMessage["answerKind"];
   terminalStatus?: "completed" | "cancelled" | "failed"; settlementState?: AgentSettlementState;
   resumeUnavailable?: boolean; replayIncomplete?: boolean; failure?: AgentFailureRecord;
   streamRecoveryPending?: boolean; // SSE error on a handle that can still reconnect.
@@ -117,6 +125,7 @@ export interface AgentWorkspaceState {
   sessionDetail: AgentSessionDetail | null; sessionLoading: boolean; sessionError: string;
   turnsPageLoading: boolean; turnsPageError: string;
   sessionFailure?: ContentFailure;
+  cancellation?: { turnId: string; message: string };
   projectSettingsById: Record<string, ProjectKnowledgeSettings>; settingsLoading: boolean; settingsSaving: boolean; settingsError: string;
   usage: AgentUsageSummary | null; usageError: string;
   researchCards: ResearchCard[]; researchCardsLoading: boolean; researchCardsError: string;
@@ -191,7 +200,7 @@ function selectContext(state: AgentWorkspaceState, projectId: string | null, ses
   const index = parkedDrafts.findIndex(draft => draft.projectId === projectId && draft.page === arriving);
   const composer = index < 0 ? { text: "", references: [], selectedSkill: null } : parkedDrafts.splice(index, 1)[0].composer;
   return { ...state, activeProjectId: projectId, activeSessionId: sessionId, sessionDetail: null,
-    sessionLoading: false, sessionError: "", turnsPageLoading: false, turnsPageError: "", sessionFailure: undefined, activeTurn: null, pendingFailures: {}, localDraftResearchCard: null,
+    sessionLoading: false, sessionError: "", turnsPageLoading: false, turnsPageError: "", sessionFailure: undefined, cancellation: undefined, activeTurn: null, pendingFailures: {}, localDraftResearchCard: null,
     researchCards: [], researchCardsLoading: false, researchCardsError: "", composer, composerPage, parkedDrafts,
     localDraftComposer: undefined, researchComposerSources: {},
     settingsLoading: false, settingsSaving: false, settingsError: "", memoryDrawerOpen: false, drawerOpen: false,
@@ -208,27 +217,48 @@ function finalizeTurn(state: AgentWorkspaceState, turn: AgentLiveTurn, at: strin
   if (turn.terminalStatus !== "completed" || !detail || detail.sessionId !== turn.sessionId || turn.replayIncomplete || !turn.streamingBody.trim()
     || detail.messages.some(message => message.messageId === turn.messageId || (message.turnId === turn.turnId && message.role === "assistant"))) return { ...state, activeTurn: turn };
   const message: AgentMessage = { messageId: turn.messageId || `${turn.turnId}:assistant`, turnId: turn.turnId,
-    sessionId: turn.sessionId, role: "assistant", body: turn.streamingBody, sourceRefs: [], citations: turn.citations, ...(turn.paragraphs !== undefined ? { paragraphs: messageParagraphs(turn.paragraphs) } : {}), createdAt: at };
+    sessionId: turn.sessionId, role: "assistant", answerKind: turn.answerKind, body: turn.streamingBody, sourceRefs: [], citations: turn.citations, ...(turn.paragraphs !== undefined ? { paragraphs: messageParagraphs(turn.paragraphs) } : {}), createdAt: at };
   return { ...state, activeTurn: turn, sessionDetail: { ...detail, messages: [...detail.messages, message] } };
 }
-export function turnContentUnavailable(receipt?: Partial<AgentTurn> | null, needsReplay = true): boolean {
+// A turn cannot restart or become unsettled. Keep newer visibility and
+// reference metadata even if the execution snapshot itself is lagging.
+function mergeTurnStatus(known: AgentTurn | undefined, incoming: AgentTurn): AgentTurn {
+  if (!known || known.sessionId !== incoming.sessionId || known.turnId !== incoming.turnId) return incoming;
+  const settlementState = known.settlementState === "settled" ? "settled" : incoming.settlementState;
+  if ((incoming.state === "prepared" || incoming.state === "running")
+    && known.state !== "prepared" && known.state !== "running") {
+    const revoked = turnSourcesUnavailable(incoming) || turnSourcesUnavailable(known);
+    return { ...incoming, state: known.state, completedAt: known.completedAt, errorCode: known.errorCode,
+      referencesUnavailable: revoked, retryable: known.retryable && !revoked,
+      retryInput: revoked ? null : known.retryInput, settlementState };
+  }
+  const state = known.state === "running" && incoming.state === "prepared" ? known.state : incoming.state;
+  return state === incoming.state && settlementState === incoming.settlementState ? incoming : { ...incoming, state, settlementState };
+}
+export function turnSourcesUnavailable(receipt?: Partial<AgentTurn> | null): boolean {
   return !!receipt && (!!receipt.referencesUnavailable
-    || ["unauthenticated", "authz_stale", "forbidden", "not_found", "stream_resume_unavailable"].includes(receipt.errorCode || "")
-    || (needsReplay && (receipt.replayStartSeq ?? 1) > 1));
+    || ["unauthenticated", "authz_stale", "forbidden", "not_found"].includes(receipt.errorCode || ""));
+}
+// Only the live buffer needs a complete sequence of deltas. Saved messages have their own source checks.
+export function liveTurnContentUnavailable(receipt?: Partial<AgentTurn> | null): boolean {
+  return turnSourcesUnavailable(receipt) || receipt?.errorCode === "stream_resume_unavailable"
+    || (receipt?.replayStartSeq ?? 1) > 1;
 }
 function turnStatus(state: AgentWorkspaceState, receipt: AgentTurn): AgentWorkspaceState {
   if (receipt.sessionId !== state.activeSessionId) return state;
-  if (state.activeTurn?.turnId === receipt.turnId && turnContentUnavailable(receipt)) state = { ...state, activeTurn: {
-    ...state.activeTurn, streamingBody: "", citations: [], paragraphs: undefined, toolCalls: [], replayIncomplete: true,
+  if (state.activeTurn?.turnId === receipt.turnId && liveTurnContentUnavailable(receipt)) state = { ...state, activeTurn: {
+    ...state.activeTurn, streamingBody: "", answerKind: undefined, citations: [], paragraphs: undefined, toolCalls: [], replayIncomplete: true,
   } };
   if (!state.sessionDetail) return state;
   const detail = state.sessionDetail;
+  receipt = mergeTurnStatus(detail.turns?.find(turn => turn.turnId === receipt.turnId), receipt);
   const turns = [...(detail.turns || []).filter(item => item.turnId !== receipt.turnId), receipt];
   const active = state.activeTurn;
   const terminal = ["completed", "failed", "cancelled"].includes(receipt.state) ? receipt.state as NonNullable<AgentLiveTurn["terminalStatus"]> : undefined;
   const messages = detail.messages.map(message => message.role === "user" && message.turnId === receipt.turnId
     ? { ...message, requestedSkill: message.sourceRedacted ? null : receipt.requestedSkill === undefined ? message.requestedSkill : receipt.requestedSkill } : message);
-  return { ...state, sessionDetail: { ...detail, messages, turns }, activeTurn: active?.turnId !== receipt.turnId ? active : {
+  return { ...state, cancellation: terminal && state.cancellation?.turnId === receipt.turnId ? undefined : state.cancellation,
+    sessionDetail: { ...detail, messages, turns }, activeTurn: active?.turnId !== receipt.turnId ? active : {
     ...(terminal ? endLiveProgress(active) : active), settlementState: receipt.settlementState,
     ...(terminal ? { terminalStatus: terminal, streamState: terminal, resumeUnavailable: false, streamRecoveryPending: false,
       failure: terminal === "completed" ? undefined : { key: `turn:${receipt.turnId}`, category: "execution_failed", code: receipt.errorCode || (terminal === "cancelled" ? "cancelled" : "internal_error"),
@@ -260,6 +290,7 @@ function reduceEvent(state: AgentWorkspaceState, event: AgentSSEEvent): AgentWor
     case "message.delta": {
       if (turn.replayIncomplete || typeof event.payload.text !== "string") break;
       const { paragraphIndex, text } = event.payload;
+      if (event.payload.answerKind) turn.answerKind = event.payload.answerKind;
       turn.messageId = event.payload.messageId;
       if (paragraphIndex === undefined) { if (turn.paragraphs === undefined) turn.streamingBody += text; }
       else if (Number.isSafeInteger(paragraphIndex) && paragraphIndex >= 0) {
@@ -335,6 +366,7 @@ function reduceEvent(state: AgentWorkspaceState, event: AgentSSEEvent): AgentWor
         streamRecoveryPending: !turn.resumeUnavailable && (isTurnStreaming(active) || !!active.streamRecoveryPending) }) };
     }
     case "turn.completed":
+      if (event.payload.status !== "completed") turn.answerKind = undefined;
       turn.terminalStatus = event.payload.status; turn.settlementState = event.payload.settlementState; turn.streamState = event.payload.status;
       turn.streamRecoveryPending = false;
       const receipt = state.sessionDetail?.turns?.find(item => item.turnId === turn.turnId);
@@ -400,16 +432,17 @@ export function agentWorkspaceReducer(state: AgentWorkspaceState, action: AgentW
       return { ...state, composer: { ...state.composer, noteLookup: undefined, feedbackLookup: undefined, references: upsertReference(state.composer.references, action.reference) } };
     case "SESSION_DETAIL": {
       if (action.detail.sessionId !== state.activeSessionId || action.detail.studyId !== state.activeProjectId) return state;
-      const turns = action.detail.turns || [];
+      const known = new Map(state.sessionDetail?.turns?.map(turn => [turn.turnId, turn]));
+      const turns = (action.detail.turns || []).map(turn => mergeTurnStatus(known.get(turn.turnId), turn));
       const messages = action.detail.messages.map(message => {
         const receipt = turns.find(turn => turn.userMessageId === message.messageId || (!turn.userMessageId && turn.turnId === message.turnId));
         return receipt && message.role === "user" ? { ...message, requestedSkill: message.sourceRedacted ? null : receipt.requestedSkill === undefined ? message.requestedSkill : receipt.requestedSkill, references: message.sourceRedacted ? [] : receipt.references } : message;
       });
       let next = { ...state, turnsPageLoading: false, turnsPageError: "", sessionDetail: { ...action.detail, messages, turns, turnsNextCursor: action.detail.turnsNextCursor ?? null } };
-      for (const receipt of action.detail.turns || []) next = turnStatus(next, receipt) as typeof next;
+      for (const receipt of turns) next = turnStatus(next, receipt) as typeof next;
       const receipt = turns.find(turn => turn.turnId === next.activeTurn?.turnId);
       const keepDraft = next.activeTurn?.terminalStatus === "failed" && !next.activeTurn.replayIncomplete
-        && !turnContentUnavailable(receipt || { errorCode: next.activeTurn.failure?.code })
+        && !liveTurnContentUnavailable(receipt || { errorCode: next.activeTurn.failure?.code })
         && !messages.some(message => message.turnId === next.activeTurn?.turnId && (message.role === "assistant" || message.sourceRedacted));
       if (next.activeTurn && (next.activeTurn.terminalStatus || receipt?.referencesUnavailable)) next = { ...next, activeTurn: {
         ...next.activeTurn, streamingBody: keepDraft ? next.activeTurn.streamingBody : "", citations: keepDraft ? next.activeTurn.citations : [],
@@ -426,7 +459,9 @@ export function agentWorkspaceReducer(state: AgentWorkspaceState, action: AgentW
       const detail = state.sessionDetail;
       if (!detail || action.detail.sessionId !== state.activeSessionId || action.detail.studyId !== state.activeProjectId
         || detail.turnsNextCursor !== action.cursor) return state;
-      const turns = [...new Map([...(detail.turns || []), ...(action.detail.turns || [])].map(turn => [turn.turnId, turn])).values()];
+      const byId = new Map(detail.turns?.map(turn => [turn.turnId, turn]));
+      for (const turn of action.detail.turns || []) byId.set(turn.turnId, mergeTurnStatus(byId.get(turn.turnId), turn));
+      const turns = [...byId.values()];
       const messages = detail.messages.map(message => {
         const receipt = action.detail.turns?.find(turn => turn.userMessageId === message.messageId || (!turn.userMessageId && turn.turnId === message.turnId));
         return receipt && message.role === "user" ? { ...message, requestedSkill: message.sourceRedacted ? null : receipt.requestedSkill === undefined ? message.requestedSkill : receipt.requestedSkill, references: message.sourceRedacted ? [] : receipt.references } : message;

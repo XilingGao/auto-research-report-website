@@ -11,7 +11,10 @@ const card = { ...fixture, readiness: "ready" as const, supportingEvidenceIds: [
 function setup(patch: Partial<FalsifiableJudgmentCard> = {}, save = vi.fn().mockResolvedValue(undefined)) {
   const remove = vi.fn().mockResolvedValue(undefined);
   const props = { card: { ...card, ...patch }, evidence: [evidence], onSave: save, onDelete: remove };
-  return { ...render(<WorkbenchFalsifiableCard {...props} />), save, remove, props };
+  const view = render(<WorkbenchFalsifiableCard {...props} />);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "修订" }));
+  return { ...view, save, remove, props };
 }
 describe("falsifiable judgment card", () => {
   it("blocks all missing route fields and experiment requirements with field errors", async () => {
@@ -73,12 +76,13 @@ describe("falsifiable judgment card", () => {
     render(<WorkbenchFalsifiableCard card={{ ...card, needsReview: true, dependencyIssues: ["evidence_unlinked"] }} evidence={[evidence]} history={[{ ...card, lifecycle: "superseded" }]} readOnly onSave={vi.fn()} onDelete={vi.fn()} />);
     expect(screen.getByText(/来源关联已变化/)).toBeTruthy();
     expect(screen.getByText(/superseded/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "提交判断" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "修订" }) as HTMLButtonElement).disabled).toBe(true);
   });
   it("resets unsaved fields on project/revision changes", () => {
     const { rerender, props } = setup();
     fireEvent.change(screen.getByLabelText("核心壁垒"), { target: { value: "old private draft" } });
     rerender(<WorkbenchFalsifiableCard {...props} card={{ ...card, id: "other", projectId: "another", revision: 2, route: { coreBarrier: "new project" } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "修订" }));
     expect((screen.getByLabelText("核心壁垒") as HTMLTextAreaElement).value).toBe("new project");
     expect(screen.queryByText("old private draft")).toBeNull();
   });

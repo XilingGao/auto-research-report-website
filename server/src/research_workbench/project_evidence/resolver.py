@@ -218,13 +218,13 @@ class EvidenceResolver:
         else:
             target = {"dailyReportId": key, "anchor": locator.section}
         kind, _, version = parse_source_identity(target["dailyReportId"])
-        resolved = self.public.resolve(target)
+        resolved, document = self.public.resolve_for_evidence(target)
         expected = (
             hashlib.sha256(resolved["highlightText"].encode()).hexdigest() if source else version
         )
         if revision != expected or (source and revision != source["source_version"]):
             raise fail(409, "version_conflict")
-        identity = self._public_identity(target, resolved)
+        identity = self._public_identity(target, resolved, document)
         return Projection(
             "daily" if kind == "daily" else "topic",
             identity,
@@ -233,20 +233,10 @@ class EvidenceResolver:
             source["source_id"] if source else key,
         )
 
-    def _public_identity(self, target, resolved):
+    def _public_identity(self, target, resolved, document):
         """Read links from this sealed entry, never deduplicate by its title."""
-        kind, key, version = parse_source_identity(target["dailyReportId"])
+        kind, _, _ = parse_source_identity(target["dailyReportId"])
         pointer = resolved["blockPointer"]
-        analysis = kind == "topic" and pointer.startswith("/analysis/")
-        path = (
-            f"feedback-pages/documents/{version}.json"
-            if kind == "page"
-            else f"analysis-text/{key}/{version}.json"
-            if analysis
-            else f"word-reports/{key if kind == 'daily' else 'topic-reports/' + key}/{version}/report.json"
-        )
-        with self.public.snapshot(website_asset=analysis or kind == "page") as (root, files):
-            document = self.public.read_document(root, files, path)
         if kind == "daily" and "/blocks/" in pointer:
             parts = pointer.split("/")
             entry = document["sections"][int(parts[2])]["blocks"][int(parts[4])]

@@ -1,9 +1,13 @@
+import sparse from "./__fixtures__/quality-diag-report.json";
+import { parseStructuredReport } from "./workbench-report-model";
+import { WorkbenchStructuredReport } from "./WorkbenchStructuredReport";
+import WorkbenchNoteEditor from "./WorkbenchNoteEditor";
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchSkillRunsApi, createProjectEpochGuard, type ProjectEpochToken } from "./workbench-skill-runs-api";
-import { WorkbenchSkillRunPanel, waitForSkillRunReconnect } from "./WorkbenchSkillRunPanel";
+import { groupSkillOutputs, WorkbenchSkillRunPanel, waitForSkillRunReconnect } from "./WorkbenchSkillRunPanel";
 import { WorkbenchResearchArtifactsPanel, type WorkbenchResearchArtifactsPanelProps } from "./WorkbenchResearchArtifactsPanel";
 import { WorkbenchMaterialManifestCard } from "./WorkbenchMaterialManifestCard";
 import {
@@ -46,14 +50,23 @@ const panelProps = (api: WorkbenchSkillRunsApi): WorkbenchResearchArtifactsPanel
   projectId: "p1", authzEpoch: 1, revocationEpoch: 0, data, skillRunsApi: api, canWrite: true,
 });
 const standalone = (api: WorkbenchSkillRunsApi) => <WorkbenchSkillRunPanel projectId="p1" authzEpoch={1} runIds={["run-A"]} api={api} canWrite />;
-const clickSkillTab = () => fireEvent.click(screen.getByRole("tab", { name: "Skill 产物与运行" }));
+const clickSkillTab = () => fireEvent.click(screen.getByRole("tab", { name: "当前成果" }));
+
+function privateReport(title: string, draft: string) {
+  const parsed = parseStructuredReport({ ...sparse, title }, { reportId: "private" });
+  if (!parsed.ok) throw new Error(parsed.error);
+  return <>
+    <WorkbenchStructuredReport report={parsed.report} canWriteNotes />
+    <WorkbenchNoteEditor mode="create" initialHighlightText={title} initialNoteMarkdown={draft}
+      initialColor="yellow" initialTags={[]} targetLabel={title} archived={false} canWrite onSubmit={vi.fn()} onCancel={vi.fn()} />
+  </>;
+}
 
 function privateScope(api: WorkbenchSkillRunsApi) {
   let slotEpoch!: ProjectEpochToken;
   const onInvalidated = vi.fn(), renderMarkdown = vi.fn((markdown: string) => <pre>{markdown}</pre>);
   const view = render(<WorkbenchResearchArtifactsPanel {...panelProps(api)} onInvalidated={onInvalidated} renderMarkdown={renderMarkdown}
-    renderReportPanel={context => { slotEpoch = context.epoch; return <p>FIX2 PRIVATE REPORT</p>; }}
-    renderNotesAndArtifacts={() => <textarea defaultValue="FIX2 PRIVATE DRAFT" />} />);
+    renderReportPanel={context => { slotEpoch = context.epoch; return privateReport("FIX2 PRIVATE REPORT", "FIX2 PRIVATE DRAFT"); }} />);
   const originalEpoch = slotEpoch;
   expect(view.container.textContent).toContain("FIX2 PRIVATE REPORT");
   expect(view.container.querySelector("textarea")?.value).toBe("FIX2 PRIVATE DRAFT");
@@ -61,7 +74,7 @@ function privateScope(api: WorkbenchSkillRunsApi) {
     expect(onInvalidated).toHaveBeenCalledTimes(1);
     expect(view.container.textContent).not.toContain("FIX2 PRIVATE REPORT");
     expect(view.container.querySelector("textarea")).toBeNull();
-    expect(view.container.textContent).not.toContain(artifact.markdown);
+    expect(view.container.textContent).not.toContain(artifact.markdown.split("\n")[1]);
     expect(originalEpoch.isCurrent()).toBe(false); expect(originalEpoch.signal.aborted).toBe(true);
     expect(screen.getByRole("status").textContent).toContain("已清除产物正文与草稿预览");
   } };
@@ -87,7 +100,7 @@ describe("Fix2 artifact unavailability invalidates the whole scope", () => {
     view.expectErased(); expect(slowSignal.aborted).toBe(true);
     await act(async () => { finish(json({ ...artifact, revision: 2, markdown: "FIX2 LATE BODY" })); });
     view.expectErased(); expect(view.renderMarkdown).not.toHaveBeenCalledWith("FIX2 LATE BODY");
-    fireEvent.click(screen.getByRole("tab", { name: "报告" })); view.expectErased();
+    fireEvent.click(screen.getByRole("tab", { name: "当前成果" })); view.expectErased();
   });
   it.each([
     ["empty", { markdown: "" }],
@@ -213,7 +226,7 @@ describe("synthetic owner A / project A golden flow", () => {
     const mock = server();
     render(<><WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} />
       <WorkbenchMaterialManifestCard view={manifest} feeSummary="合成测试，不收费" onConfirm={vi.fn()} onRebuild={vi.fn()} /></>);
-    fireEvent.click(screen.getByRole("tab", { name: "证据篮子" }));
+    fireEvent.click(screen.getByRole("tab", { name: "项目资料" }));
     expect(screen.getByText("固定版本 head-fixed")).toBeTruthy();
     expect(screen.getAllByText(/未传输、未消费/).length).toBeGreaterThan(0);
     const privateScope = screen.getByRole("region", { name: "私有材料" });
@@ -223,13 +236,13 @@ describe("synthetic owner A / project A golden flow", () => {
     expect(screen.getByText("部分完成")).toBeTruthy();
     expect(screen.getByText("ingest_evidence、causal_chain_reading")).toBeTruthy();
     expect(screen.getAllByText("ppt_outline_synthesis").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "从下一阶段恢复（Resume）" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续下一阶段" }));
     await screen.findByText("已完成"); await screen.findByText(outline.markdown);
     expect(mock.stageCalls).toEqual(["ppt_outline_synthesis"]);
     const resume = mock.fetchImpl.mock.calls.find(([path]) => String(path).endsWith("/resume"))!;
     expect(JSON.parse(String(resume[1]?.body))).toMatchObject({ expectedRevision: 5, requestKey: expect.stringMatching(/^resume-/) });
     expect(Object.keys(JSON.parse(String(resume[1]?.body))).sort()).toEqual(["expectedRevision", "requestKey"]);
-    expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /继续下一阶段/ })).toBeNull();
   });
   it("heartbeats update only heartbeatAt and preserve phase", async () => {
     const run = { ...partial, state: "running" as const, phase: "causal_chain_reading" };
@@ -237,38 +250,38 @@ describe("synthetic owner A / project A golden flow", () => {
     await waitFor(() => expect(mock.streams.length).toBe(1));
     act(() => mock.streams[0].send(encode(event("run.heartbeat", { heartbeatAt: "2026-12-10T02:30:00Z" }, 6, 6))));
     await screen.findByText("2026-12-10T02:30:00Z");
-    const phase = screen.getByText("当前阶段 phase").parentElement!;
+    const phase = screen.getByText("当前阶段").parentElement!;
     expect(phase.textContent).toContain("causal_chain_reading"); expect(phase.textContent).not.toContain("heartbeat");
   });
   it.each(["unknown_pending", "billing_reconciliation_required"])("disables explicit resume for %s without any automatic write", async errorCode => {
     const mock = server({ run: { ...partial, errorCode } }); render(standalone(mock.api));
     await screen.findByText(/费用待核销，已禁止自动重跑/);
-    const resume = screen.getByRole("button", { name: /Resume/ }) as HTMLButtonElement;
+    const resume = screen.getByRole("button", { name: /继续下一阶段/ }) as HTMLButtonElement;
     expect(resume.disabled).toBe(true); fireEvent.click(resume);
     expect(mock.fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   });
   it("blocks a second resume after a 409 billing reconciliation response", async () => {
     const mock = server({ resumeStatus: 409, errorCode: "billing_reconciliation_required" }); render(standalone(mock.api));
-    fireEvent.click(await screen.findByRole("button", { name: /Resume/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /继续下一阶段/ }));
     await waitFor(() => expect(screen.getAllByText(/费用待核销，已禁止自动重跑/).length).toBeGreaterThan(0));
-    expect((screen.getByRole("button", { name: /Resume/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /继续下一阶段/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(mock.fetchImpl.mock.calls.filter(([path]) => String(path).endsWith("/resume"))).toHaveLength(1);
   });
   it("keeps readable partial artifacts after cancellation and sends the expected revision", async () => {
     const mock = server(); render(standalone(mock.api));
-    await screen.findByText(artifact.markdown, { normalizer: text => text }); fireEvent.click(screen.getByRole("button", { name: "取消运行" }));
-    await screen.findByText("已取消"); expect(screen.getByText(artifact.markdown, { normalizer: text => text })).toBeTruthy();
+    await screen.findByText(artifact.markdown.split("\n")[1]); fireEvent.click(screen.getByRole("button", { name: "取消运行" }));
+    await screen.findByText("已取消"); expect(screen.getByText(artifact.markdown.split("\n")[1])).toBeTruthy();
     const request = mock.fetchImpl.mock.calls.find(([path]) => String(path).endsWith("/cancel"))!;
     expect(JSON.parse(String(request[1]?.body))).toEqual({ expectedRevision: 5 });
     expect(screen.queryByRole("button", { name: "取消运行" })).toBeNull();
   });
   it("fetches a snapshot for expired SSE replay and never invents a redacted-source notice", async () => {
-    const mock = server(); render(standalone(mock.api)); await screen.findByText(artifact.markdown, { normalizer: text => text });
+    const mock = server(); render(standalone(mock.api)); await screen.findByText(artifact.markdown.split("\n")[1]);
     await waitFor(() => expect(mock.streams.length).toBe(1));
     const before = mock.fetchImpl.mock.calls.filter(([path]) => path === "/api/agent/skill-runs/run-A").length;
     act(() => mock.streams[0].send(encode(event("snapshot_required", { snapshotPath: "/api/agent/skill-runs/run-A" }, 50, 5))));
     await waitFor(() => expect(mock.fetchImpl.mock.calls.filter(([path]) => path === "/api/agent/skill-runs/run-A").length).toBeGreaterThan(before));
-    expect(screen.getByText(artifact.markdown, { normalizer: text => text })).toBeTruthy();
+    expect(screen.getByText(artifact.markdown.split("\n")[1])).toBeTruthy();
     expect(screen.queryByText(/原始来源已过期或删除/)).toBeNull();
   });
   it("reconnects a live stream using its last received event id", async () => {
@@ -286,13 +299,13 @@ describe("privacy erasure and project fences", () => {
   it("source.revoked erases rendered bodies, notes, report previews and trailing buffered frames", async () => {
     const mock = server(), onInvalidated = vi.fn();
     const { container } = render(<WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} onInvalidated={onInvalidated}
-      renderReportPanel={() => <p>PRIVATE REPORT PREVIEW</p>} renderNotesAndArtifacts={() => <textarea defaultValue="PRIVATE DRAFT PREVIEW" />} />);
-    clickSkillTab(); await screen.findByText(artifact.markdown, { normalizer: text => text });
+      renderReportPanel={() => privateReport("PRIVATE REPORT PREVIEW", "PRIVATE DRAFT PREVIEW")} />);
+    clickSkillTab(); await screen.findByText(artifact.markdown.split("\n")[1]);
     await waitFor(() => expect(mock.streams.length).toBe(1));
     act(() => mock.streams[0].send(encode(event("source.revoked", { sourceKey: "local_file:private-pdf", reason: "deleted" }, 7))
       + encode(event("artifact.updated", { artifactId: "reading-A", artifactRevision: 2, state: "ready" }, 8))));
     await screen.findByText(/访问已撤销/);
-    expect(container.textContent).not.toContain(artifact.markdown); expect(container.textContent).not.toContain("PRIVATE REPORT");
+    expect(container.textContent).not.toContain(artifact.markdown.split("\n")[1]); expect(container.textContent).not.toContain("PRIVATE REPORT");
     expect(container.querySelector("textarea")).toBeNull(); expect(onInvalidated).toHaveBeenCalledTimes(1);
   });
   it("a pending artifact GET never delays source revocation and cannot refill its erased cache", async () => {
@@ -302,13 +315,13 @@ describe("privacy erasure and project fences", () => {
       if (delayed && String(path).includes("/artifacts/")) return new Promise(resolve => { finish = resolve; });
       return original(path, init);
     });
-    const { container } = render(standalone(mock.api)); await screen.findByText(artifact.markdown, { normalizer: text => text });
+    const { container } = render(standalone(mock.api)); await screen.findByText(artifact.markdown.split("\n")[1]);
     await waitFor(() => expect(mock.streams.length).toBe(1)); delayed = true;
     act(() => mock.streams[0].send(encode(event("artifact.updated", { artifactId: "reading-A", artifactRevision: 2, state: "ready" }, 7))
       + encode(event("source.revoked", { sourceKey: "local_file:private-pdf", reason: "deleted" }, 8))));
     await screen.findByText(/已撤销：原始来源/);
     await act(async () => { finish(json({ ...artifact, revision: 2, markdown: "LATE PRIVATE BODY" })); });
-    expect(container.textContent).not.toContain("LATE PRIVATE BODY"); expect(container.textContent).not.toContain(artifact.markdown);
+    expect(container.textContent).not.toContain("LATE PRIVATE BODY"); expect(container.textContent).not.toContain(artifact.markdown.split("\n")[1]);
   });
   it("subscribes to privacy events even when the first artifact body has not arrived", async () => {
     const mock = server(), original = mock.fetchImpl.getMockImplementation()!;
@@ -336,10 +349,10 @@ describe("privacy erasure and project fences", () => {
     let revoked = false;
     mock.fetchImpl.mockImplementation((path, init) => revoked && String(path).includes("/artifacts/")
       ? Promise.resolve(json({ detail: { code: "not_found" } }, status)) : original(path, init));
-    const { container } = render(<WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} renderNotesAndArtifacts={() => <p>PRIVATE NOTE</p>} />);
-    clickSkillTab(); await screen.findByText(artifact.markdown, { normalizer: text => text }); revoked = true;
+    const { container } = render(<WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} renderReportPanel={() => privateReport("PRIVATE NOTE", "PRIVATE NOTE")} />);
+    clickSkillTab(); await screen.findByText(artifact.markdown.split("\n")[1]); revoked = true;
     act(() => mock.streams[0].send(encode(event("artifact.updated", { artifactId: "reading-A", artifactRevision: 2, state: "ready" }, 7))));
-    await screen.findByText(/访问已撤销/); expect(container.textContent).not.toContain("PRIVATE NOTE"); expect(container.textContent).not.toContain(artifact.markdown);
+    await screen.findByText(/访问已撤销/); expect(container.textContent).not.toContain("PRIVATE NOTE"); expect(container.textContent).not.toContain(artifact.markdown.split("\n")[1]);
   });
   it("fast A to B switching drops an old promise, old stream and old draft", async () => {
     const mock = server(), original = mock.fetchImpl.getMockImplementation()!;
@@ -347,45 +360,45 @@ describe("privacy erasure and project fences", () => {
     mock.fetchImpl.mockImplementation((path, init) => String(path).includes("/artifacts/")
       ? new Promise(resolve => { late = resolve; }) : original(path, init));
     const props = panelProps(mock.api);
-    const view = render(<WorkbenchResearchArtifactsPanel {...props} renderNotesAndArtifacts={() => <textarea defaultValue="OLD DRAFT" />} />);
+    const view = render(<WorkbenchResearchArtifactsPanel {...props} renderReportPanel={() => privateReport("OLD REPORT", "OLD DRAFT")} />);
     await waitFor(() => expect(late).toBeTypeOf("function"));
     const projectB = { ...data, projectId: "p2", evidence: [], judgments: [], matrix: [], runIds: [] };
     view.rerender(<WorkbenchResearchArtifactsPanel {...props} projectId="p2" data={projectB} />);
     await act(async () => { late(json({ ...artifact, markdown: "OLD PROJECT BODY" })); });
     expect(view.container.textContent).not.toContain("OLD PROJECT BODY"); expect(view.container.querySelector("textarea")).toBeNull();
-    clickSkillTab(); expect(screen.getByText(/暂无运行记录/)).toBeTruthy();
+    clickSkillTab(); expect(screen.getByText(/从一个问题开始/)).toBeTruthy();
   });
   it("switching projects rejects frames from an already open old stream", async () => {
     const mock = server(), props = panelProps(mock.api);
     const view = render(<WorkbenchResearchArtifactsPanel {...props} />); await waitFor(() => expect(mock.streams.length).toBe(1));
     view.rerender(<WorkbenchResearchArtifactsPanel {...props} projectId="p2" data={{ ...data, projectId: "p2", runIds: [], evidence: [], judgments: [], matrix: [] }} />);
     act(() => mock.streams[0].send(encode(event("run.phase", { phase: "OLD PROJECT PHASE" }, 99))));
-    expect(view.container.textContent).not.toContain("OLD PROJECT PHASE"); expect(view.container.textContent).not.toContain(artifact.markdown);
+    expect(view.container.textContent).not.toContain("OLD PROJECT PHASE"); expect(view.container.textContent).not.toContain(artifact.markdown.split("\n")[1]);
   });
   it.each(["authzEpoch", "revocationEpoch"] as const)("changing %s clears old data and slots synchronously", async field => {
     const mock = server(), props = panelProps(mock.api);
     const view = render(<WorkbenchResearchArtifactsPanel {...props} renderReportPanel={() => <p>SENSITIVE REPORT</p>} />);
     expect(view.container.textContent).toContain("SENSITIVE REPORT");
     view.rerender(<WorkbenchResearchArtifactsPanel {...props} {...{ [field]: 2 }} renderReportPanel={() => <p>SENSITIVE REPORT</p>} />);
-    expect(view.container.textContent).not.toContain("SENSITIVE REPORT"); expect(view.container.textContent).not.toContain(artifact.markdown);
+    expect(view.container.textContent).not.toContain("SENSITIVE REPORT"); expect(view.container.textContent).not.toContain(artifact.markdown.split("\n")[1]);
     expect(screen.getByText(/等待当前项目的授权数据/)).toBeTruthy();
   });
   it("does not display foreign project evidence, judgments or an unjoined matrix", () => {
     const mock = server(); render(<WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} data={{ ...data, runIds: [],
       evidence: data.evidence.map(item => ({ ...item, projectId: "p2" })), judgments: data.judgments.map(card => ({ ...card, projectId: "p2" })) }} />);
-    fireEvent.click(screen.getByRole("tab", { name: "证据篮子" })); expect(screen.getByText(/还没有收藏证据/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "机制矩阵与探新卡" })); expect(screen.getByText(/暂无可访问的矩阵证据/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "项目资料" })); expect(screen.getByText(/还没有收藏证据/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "对照矩阵" })); expect(screen.getByText(/暂无可访问的矩阵证据/)).toBeTruthy();
   });
   it("renders a scientific counterevidence revision in both views and replaces the older card draft", () => {
     const mock = server(), props = panelProps(mock.api), initial = { ...data, runIds: [] };
     const view = render(<WorkbenchResearchArtifactsPanel {...props} data={initial} />);
-    fireEvent.click(screen.getByRole("tab", { name: "机制矩阵与探新卡" })); fireEvent.click(screen.getByRole("button", { name: "探新卡" }));
+    fireEvent.click(screen.getByRole("tab", { name: "项目资料" }));
     const card = { ...data.judgments[0], revision: 2, epistemicStatus: "refuted" as const, claim: "合成反证：简单基线已消除收益", counterEvidenceIds: ["daily-pr"] };
     const revised = { ...initial, judgments: [card], matrix: data.matrix.map(entry => ({ ...entry, judgmentRevision: 2, epistemicStatus: "refuted" as const,
       relation: entry.evidenceId === "daily-pr" ? "refutes" as const : entry.relation })) };
     view.rerender(<WorkbenchResearchArtifactsPanel {...props} data={revised} />);
-    expect(screen.getByDisplayValue(card.claim)).toBeTruthy(); expect(screen.queryByDisplayValue(data.judgments[0].claim)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "机制矩阵" })); expect(screen.getByText("反证")).toBeTruthy();
+    expect(screen.getByText(card.claim, { selector: ".wb-claim" })).toBeTruthy(); expect(screen.queryByText(data.judgments[0].claim)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "对照矩阵" })); expect(screen.getByText("反证")).toBeTruthy();
     expect(screen.getAllByText("判断已被反证")).toHaveLength(2);
   });
 });
@@ -393,14 +406,15 @@ describe("privacy erasure and project fences", () => {
 describe("independent rendering and narrow screens", () => {
   it("uses four accessible single-panel tabs and the same judgments for both views", () => {
     const mock = server(); render(<WorkbenchResearchArtifactsPanel {...panelProps(mock.api)} data={{ ...data, runIds: [] }} renderReportPanel={() => <p>当前报告</p>} />);
-    expect(screen.getAllByRole("tab")).toHaveLength(4); expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("tab", { name: "机制矩阵与探新卡" }));
+    expect(screen.getAllByRole("tab")).toHaveLength(2); expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("tab", { name: "项目资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "对照矩阵" }));
     expect(screen.getByText("尚未核查相同负载")).toBeTruthy();
     const matrixRegion = screen.getByRole("region", { name: "矩阵横向滚动区域" }); expect(within(matrixRegion).getByRole("table")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "探新卡" })); expect(screen.getByDisplayValue(data.judgments[0].claim)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "对照矩阵" })); expect(screen.getByText(data.judgments[0].claim, { selector: ".wb-claim" })).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull(); expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    fireEvent.keyDown(screen.getByRole("tab", { name: "机制矩阵与探新卡" }), { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Skill 产物与运行" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "项目资料" }), { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "当前成果" }).getAttribute("aria-selected")).toBe("true");
   });
   it("has explicit 375/639px responsive rules and a dedicated matrix scroll container", () => {
     const css = readFileSync("src/pages/workbench-research-artifacts.css", "utf8");
@@ -428,13 +442,13 @@ describe("independent rendering and narrow screens", () => {
   });
   it("erases a retained body when its readableUntil deadline passes while the panel stays open", async () => {
     const mock = server({ artifacts: [{ ...artifact, readableUntil: new Date(Date.now() + 300).toISOString() }] });
-    render(standalone(mock.api)); await screen.findByText(artifact.markdown, { normalizer: text => text });
-    await screen.findByText(/已撤销：原始来源/); expect(screen.queryByText(artifact.markdown, { normalizer: text => text })).toBeNull();
+    render(standalone(mock.api)); await screen.findByText(artifact.markdown.split("\n")[1]);
+    await screen.findByText(/已撤销：原始来源/); expect(screen.queryByText(artifact.markdown.split("\n")[1])).toBeNull();
   });
   it("renders a friendly 503 and preserves the readable partial result", async () => {
-    const mock = server({ resumeStatus: 503 }); render(standalone(mock.api)); await screen.findByText(artifact.markdown, { normalizer: text => text });
-    fireEvent.click(screen.getByRole("button", { name: /Resume/ })); await screen.findByText(/科研执行器尚未接入/);
-    expect(screen.getByText(artifact.markdown, { normalizer: text => text })).toBeTruthy();
+    const mock = server({ resumeStatus: 503 }); render(standalone(mock.api)); await screen.findByText(artifact.markdown.split("\n")[1]);
+    fireEvent.click(screen.getByRole("button", { name: /继续下一阶段/ })); await screen.findByText(/科研执行器尚未接入/);
+    expect(screen.getByText(artifact.markdown.split("\n")[1])).toBeTruthy();
     expect(mock.fetchImpl.mock.calls.filter(([path]) => String(path).endsWith("/resume"))).toHaveLength(1);
   });
   it("displays every receipt honestly and disables writes for a viewer", async () => {
@@ -442,23 +456,348 @@ describe("independent rendering and narrow screens", () => {
       evidenceId: `material-${index}`, status: status as SkillRunView["receipts"][number]["status"], reason: null, consumedDigest: null, consumerStage: null,
     })) };
     const mock = server({ run }); render(<WorkbenchSkillRunPanel projectId="p1" authzEpoch={1} runIds={["run-A"]} api={mock.api} />);
-    await screen.findByText(/已接收，尚未确认消费/); expect(screen.getByText(/已排除，未消费/)).toBeTruthy(); expect(screen.getByText(/处理失败/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: /Resume/ }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByText(/已接收，尚未确认消费/, { selector: "li" });
+    for (const status of [/已排除，未消费/, /处理失败/]) {
+      expect(screen.getByText(status, { selector: "li" })).toBeTruthy();
+      expect(screen.getByText(status, { selector: ".wb-chip" })).toBeTruthy();
+    }
+    expect((screen.getByRole("button", { name: /继续下一阶段/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "取消运行" }) as HTMLButtonElement).disabled).toBe(true);
   });
   it.each(["queued", "running", "partial", "completed", "failed", "cancelled"] as const)("displays durable state %s", async state => {
-    const mock = server({ run: { ...partial, state } }); render(standalone(mock.api)); await screen.findByText(state);
+    const mock = server({ run: { ...partial, state } }); render(standalone(mock.api)); await screen.findByText(({ queued: "排队中", running: "运行中", partial: "部分完成", completed: "已完成", failed: "失败", cancelled: "已取消" })[state]);
   });
   it("erases a revoked snapshot before fetching any artifact body", async () => {
     const mock = server({ run: { ...partial, state: "revoked", sourceRedacted: true } }); render(standalone(mock.api));
     await screen.findByText(/已撤销：原始来源/);
     expect(mock.fetchImpl.mock.calls.filter(([path]) => String(path).includes("/artifacts/"))).toHaveLength(0);
-    expect(screen.queryByText(artifact.markdown, { normalizer: text => text })).toBeNull();
+    expect(screen.queryByText(artifact.markdown.split("\n")[1])).toBeNull();
   });
   it.each(["problem_definition", "method_design", "review_diagnosis", "deep_research"] as const)("supports %s records", async skillKey => {
     const mock = server({ run: { ...partial, skillKey } }); render(standalone(mock.api));
-    await screen.findByText(artifact.markdown, { normalizer: text => text });
-    if (skillKey === "deep_research") { expect(screen.getByText("@深度研究（运行记录）")).toBeTruthy(); expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull(); }
-    else expect(screen.getByRole("button", { name: /Resume/ })).toBeTruthy();
+    await screen.findByText(artifact.markdown.split("\n")[1]);
+    if (skillKey === "deep_research") { expect(screen.getByText("@深度研究（运行记录）")).toBeTruthy(); expect(screen.queryByRole("button", { name: /继续下一阶段/ })).toBeNull(); }
+    else expect(screen.getByRole("button", { name: /继续下一阶段/ })).toBeTruthy();
+  });
+});
+
+describe("foreground authorization for terminal runs", () => {
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  it.each([partial, completed])("does not reload unchanged $state bodies when SSE closes", async run => {
+    const mock = server({ run });
+    const bodies = vi.spyOn(mock.api, "getSkillArtifact");
+    render(standalone(mock.api));
+    await act(async () => {});
+    expect(bodies).toHaveBeenCalledTimes(run.artifacts.length);
+    await act(async () => mock.streams[0].close());
+    expect(bodies).toHaveBeenCalledTimes(run.artifacts.length);
+  });
+
+  it("retries missing bodies and reads a newer artifact revision on stream closure", async () => {
+    const mock = server({ run: completed });
+    const bodies = vi.spyOn(mock.api, "getSkillArtifact").mockRejectedValueOnce(new Error("offline"));
+    render(standalone(mock.api));
+    await act(async () => {});
+    expect(bodies).toHaveBeenCalledTimes(2);
+    mock.setRun({ ...completed, revision: completed.revision + 1, artifacts: [
+      completed.artifacts[0], { ...completed.artifacts[1], revision: 2 },
+    ] });
+    bodies.mockResolvedValueOnce(artifact).mockResolvedValueOnce({ ...outline, revision: 2 });
+    await act(async () => mock.streams[0].close());
+    expect(bodies.mock.calls.map(([, id]) => id)).toEqual([artifact.id, outline.id, artifact.id, outline.id]);
+    expect(screen.getByText(artifact.markdown.split("\n")[1])).toBeTruthy();
+  });
+
+  it.each(["timeout", "hidden", "unmount"])("aborts a stalled HTTP 200 body on %s", async reason => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const mock = server({ run: completed }), view = privateScope(mock.api);
+    await act(async () => {});
+    await act(async () => mock.streams[0].close());
+    const reads = vi.spyOn(mock.api, "getSkillRun");
+    let signal!: AbortSignal;
+    mock.fetchImpl.mockImplementationOnce(async (_, init) => {
+      signal = init!.signal!;
+      return new Response(new ReadableStream({ start(controller) {
+        signal.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+      } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    await advance(3000);
+    expect(signal.aborted).toBe(false);
+    mock.setRun({ ...completed, sourceRedacted: true });
+    if (reason === "unmount") {
+      view.unmount();
+      expect(signal.aborted).toBe(true);
+      await advance(30000);
+      expect(reads).toHaveBeenCalledTimes(1);
+      return;
+    }
+    if (reason === "hidden") {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(signal.aborted).toBe(true);
+      await advance(30000);
+      expect(reads).toHaveBeenCalledTimes(1);
+      visibility.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    } else {
+      await advance(5000);
+      expect(signal.aborted).toBe(true);
+      expect(view.container.textContent).toContain("private-pdf");
+      await advance(1000);
+    }
+    view.expectErased();
+    expect(view.container.outerHTML).not.toContain("private-pdf");
+    await advance(30000);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("fences a late snapshot and its finally while the replacement check is pending", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const mock = server(), view = privateScope(mock.api);
+    await act(async () => {});
+    let old!: (run: SkillRunView) => void, fresh!: (run: SkillRunView) => void;
+    const reads = vi.spyOn(mock.api, "getSkillRun")
+      .mockImplementationOnce(() => new Promise(resolve => { old = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { fresh = resolve; }));
+    await advance(3000);
+    for (const state of ["hidden", "visible"] as const) {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    expect(reads.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(reads).toHaveBeenCalledTimes(2);
+    await act(async () => old({ ...partial, sourceRedacted: true }));
+    await advance(3000);
+    expect(view.onInvalidated).not.toHaveBeenCalled();
+    expect(reads).toHaveBeenCalledTimes(2);
+    await act(async () => fresh({ ...partial, sourceRedacted: true }));
+    view.expectErased();
+  });
+
+  it.each(["revoked", "redacted", "artifact"])("erases even hidden private content on an unchanged revision marked %s", async reason => {
+    vi.useFakeTimers();
+    const mock = server({ run: completed }), view = privateScope(mock.api);
+    const reads = vi.spyOn(mock.api, "getSkillRun"), bodies = vi.spyOn(mock.api, "getSkillArtifact");
+    await act(async () => {});
+    await act(async () => mock.streams[0].close());
+    expect(view.container.textContent).toContain(artifact.markdown.split("\n")[1]);
+    expect(view.container.textContent).toContain("private-pdf");
+    reads.mockClear(); bodies.mockClear();
+    await advance(2999);
+    expect(reads).not.toHaveBeenCalled();
+    await advance(1);
+    expect(reads).toHaveBeenCalledTimes(1);
+    mock.setRun({ ...completed, state: reason === "revoked" ? "revoked" : "completed", sourceRedacted: reason === "redacted",
+      artifacts: reason === "artifact" ? completed.artifacts.map(item => ({ ...item, state: "revoked" })) : completed.artifacts });
+    await advance(3000);
+    view.expectErased();
+    expect(view.container.outerHTML).not.toContain("private-pdf");
+    expect(view.container.textContent).not.toContain(outline.markdown);
+    expect(bodies).not.toHaveBeenCalled();
+    await advance(6000);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["unmount", "project"])("pauses partial checks while hidden, retries transient failures and cleans up on %s", async change => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const mock = server(), view = render(standalone(mock.api));
+    await act(async () => {});
+    const reads = vi.spyOn(mock.api, "getSkillRun").mockRejectedValueOnce(new Error("offline"));
+    const bodies = vi.spyOn(mock.api, "getSkillArtifact");
+    await advance(6000);
+    expect(reads).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(view.container.textContent).toContain(artifact.markdown.split("\n")[1]);
+    await advance(3000);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(bodies).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    if (change === "unmount") view.unmount();
+    else view.rerender(<WorkbenchSkillRunPanel api={mock.api} projectId="p2" authzEpoch={2} runIds={[]} />);
+    expect(vi.getTimerCount()).toBe(0);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await advance(6000);
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("versioned report reader", () => {
+  const note = { ...artifact, id: "reading-B", revision: 2,
+    markdown: "# 标题\n## 第一章\n```\n## 示例\n```\n### 第二章\n研究发现" };
+  const artifacts = [outline, artifact, note];
+  const run = { ...completed, artifacts: artifacts.map(({ id, kind, revision, state }) => ({ id, kind, revision, state })) };
+
+  it("prefers the latest note, keeps explicit selection on refresh and exposes stage details", async () => {
+    const mock = server({ run, artifacts });
+    const { container } = render(standalone(mock.api));
+    const main = await screen.findByRole("button", { name: "精读最终报告 v2" });
+    expect(main.getAttribute("aria-pressed")).toBe("true");
+    const progress = screen.getByRole("button", { name: /3\/3 阶段/ });
+    expect(container.querySelector(".wb-steps")).toBeNull();
+    fireEvent.click(progress);
+    expect(container.querySelectorAll(".wb-steps li")).toHaveLength(3);
+    const history = screen.getByText("阶段记录");
+    expect(history.closest("details")!.open).toBe(false);
+    fireEvent.click(history);
+    fireEvent.click(screen.getByRole("button", { name: /阶段草稿 v1/ }));
+    expect(screen.getByRole("heading", { name: "合成精读笔记" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /组会 PPT/ }));
+    fireEvent.click(screen.getByRole("button", { name: "重新读取运行状态" }));
+    await waitFor(() => expect(mock.streams.length).toBe(2));
+    expect(screen.getByRole("button", { name: /组会 PPT/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("ranks ready revisions first, falls back to newest draft and keeps live steps visible", async () => {
+    const items = [2, 1, 3].map(revision => ({ id: "report" + revision, kind: "review" as const, revision, state: "partial" as const }));
+    const live = { ...partial, state: "running" as const, skillKey: "review_diagnosis" as const, artifacts: items };
+    expect(groupSkillOutputs(live).primary?.revision).toBe(3);
+    expect(groupSkillOutputs({ ...live, artifacts: [items[2], { ...items[1], state: "ready" }, { ...items[0], state: "ready" }] }).primary?.revision).toBe(2);
+    render(standalone(server({ run: { ...live, artifacts: [] } }).api));
+    expect(await screen.findByRole("list", { name: "研究进度" })).toBeTruthy();
+  });
+
+  it("navigates actual headings only and copies and downloads the selected Markdown", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined), scroll = vi.fn(), click = vi.fn();
+    const createObjectURL = vi.fn(() => "blob:report"), revokeObjectURL = vi.fn();
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = createObjectURL; static revokeObjectURL = revokeObjectURL; });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { click(this.download); });
+    try {
+      const mock = server({ run, artifacts });
+      render(standalone(mock.api));
+      const toc = await screen.findByText("章节目录");
+      fireEvent.click(toc);
+      const target = screen.getByRole("heading", { name: "第二章" });
+      target.scrollIntoView = scroll;
+      expect(within(screen.getByRole("navigation")).getAllByRole("button")).toHaveLength(2);
+      fireEvent.click(screen.getByRole("button", { name: "第二章" }));
+      expect(scroll).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+      expect(toc.closest("details")!.open).toBe(false);
+      const reads = vi.spyOn(mock.api, "getSkillRun");
+      fireEvent.click(screen.getByRole("button", { name: "复制 Markdown" }));
+      await screen.findByText("已复制");
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(note.markdown);
+      fireEvent.click(screen.getByRole("button", { name: "导出 .md" }));
+      await waitFor(() => expect(click).toHaveBeenCalledWith("reading_note-v2.md"));
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:report");
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("retained drafts after SSE closes", () => {
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const actions = ["复制 Markdown", "导出 .md"] as const;
+  const button = (name: string) => screen.getByRole("button", { name });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function closedRun(run: SkillRunView) {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const writeText = vi.fn(), createObjectURL = vi.fn(() => "blob:test");
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = createObjectURL; static revokeObjectURL = vi.fn(); });
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const mock = server({ run }), view = privateScope(mock.api);
+    await act(async () => {});
+    await act(async () => mock.streams[0].close());
+    const reads = vi.spyOn(mock.api, "getSkillRun");
+    expect(view.container.textContent).toContain(artifact.markdown.split("\n")[1]);
+    expect(view.container.textContent).toContain("private-pdf");
+    for (const action of actions) expect(button(action)).toBeTruthy();
+    function noTransfer() {
+      expect(writeText).not.toHaveBeenCalled();
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+    }
+    return { mock, view, reads, visibility, noTransfer, checkErased() {
+      view.expectErased();
+      expect(view.container.outerHTML).not.toContain("private-pdf");
+      for (const action of actions) expect(view.container.textContent).not.toContain(action);
+      noTransfer();
+    } };
+  }
+
+  describe.each(["cancelled", "failed", "partial", "completed"] as const)("%s with reading_note v1", state => {
+    const run = { ...partial, state };
+    it.each(["poll", "foreground", ...actions])("revokes the entire scope via %s", async trigger => {
+      const { mock, reads, visibility, checkErased } = await closedRun(run);
+      mock.setRun({ ...run, sourceRedacted: true });
+      if (trigger === "poll") {
+        await advance(2999);
+        expect(reads).not.toHaveBeenCalled();
+        await advance(1);
+      } else if (trigger === "foreground") {
+        visibility.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await advance(9000);
+        expect(reads).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      } else {
+        await act(async () => { fireEvent.click(button(trigger)); });
+      }
+      expect(reads).toHaveBeenCalledTimes(1);
+      checkErased();
+      await advance(9000);
+      expect(reads).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe.each(actions)("%s preflight", action => {
+    it.each([401, 403, 404])("erases on HTTP %i", async status => {
+      const { mock, checkErased } = await closedRun(completed);
+      mock.fetchImpl.mockResolvedValueOnce(json({}, status));
+      await act(async () => { fireEvent.click(button(action)); });
+      checkErased();
+    });
+
+    it.each(["offline", "version", "missing"])("blocks an unconfirmed body on %s", async reason => {
+      const { mock, reads, noTransfer, checkErased } = await closedRun(completed);
+      if (reason === "offline") reads.mockRejectedValueOnce(new Error("offline"));
+      else mock.setRun({ ...completed, artifacts: reason === "missing" ? [] :
+        completed.artifacts.map(item => ({ ...item, revision: item.revision + 1 })) });
+      await act(async () => { fireEvent.click(button(action)); });
+      if (reason === "missing") checkErased();
+      else expect(screen.getByText(/无法确认权限或版本/)).toBeTruthy();
+      noTransfer();
+    });
+
+    it.each(["timeout", "switch", "unmount", "revocation", "hidden"])("fences a late success after %s", async reason => {
+      const { mock, view, reads, visibility, noTransfer, checkErased } = await closedRun(completed);
+      let finish!: (run: SkillRunView) => void;
+      reads.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      fireEvent.click(button(action));
+      const signal = reads.mock.calls[0][1]!.signal!;
+      expect(signal.aborted).toBe(false);
+      noTransfer();
+      if (reason === "switch") {
+        fireEvent.click(screen.getByRole("button", { name: /组会 PPT/ }));
+        fireEvent.click(screen.getByRole("button", { name: /精读最终报告/ }));
+      } else if (reason === "unmount") view.unmount();
+      else if (reason === "hidden") {
+        visibility.mockReturnValue("hidden");
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      } else if (reason === "revocation") {
+        mock.setRun({ ...completed, sourceRedacted: true });
+        await advance(3000);
+        checkErased();
+      } else {
+        await advance(4999);
+        expect(signal.aborted).toBe(false);
+        await advance(1);
+        expect(screen.getByText(/无法确认权限或版本/)).toBeTruthy();
+      }
+      expect(signal.aborted).toBe(true);
+      await act(async () => { finish(completed); });
+      noTransfer();
+    });
   });
 });

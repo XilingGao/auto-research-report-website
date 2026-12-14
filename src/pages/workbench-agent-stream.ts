@@ -1,7 +1,7 @@
 import type { WorkbenchApi } from "./workbench-api";
 import { normalizeRequestedSkill } from "./workbench-agent-skills";
 import {
-  AGENT_SSE_EVENT_TYPES, AgentApiError, isAgentAbortError,
+  isAnswerKind, AGENT_SSE_EVENT_TYPES, AgentApiError, isAgentAbortError,
   type AgentClientAuthProvider, type AgentSSEEvent, type AgentTurn,
 } from "./workbench-agent-contracts";
 import {
@@ -18,7 +18,7 @@ export interface AgentTurnStreamResult {
   completion?: Extract<AgentSSEEvent, { event: "turn.completed" }>;
 }
 export interface AgentTurnStreamHandle {
-  cancelTurn(): Promise<AgentTurn | void>;
+  cancelTurn(signal?: AbortSignal): Promise<AgentTurn | void>;
   abort(): void;
   done: Promise<AgentTurnStreamResult>;
   getLastEventId(): string | null;
@@ -85,7 +85,8 @@ export function parseAgentSSEFrame(frame: string, turnId: string): AgentSSEEvent
   if (event === "turn.completed" && (Object.keys(payload).length !== 2
     || !["completed", "cancelled", "failed"].includes(String(payload.status))
     || !["pending", "settled"].includes(String(payload.settlementState)))) throw invalidFrame();
-  if (event === "message.delta" && (typeof payload.messageId !== "string" || typeof payload.text !== "string")) throw invalidFrame();
+  if (event === "message.delta" && (typeof payload.messageId !== "string" || typeof payload.text !== "string"
+    || (payload.answerKind !== undefined && !isAnswerKind(payload.answerKind)))) throw invalidFrame();
   if ((event === "message.delta" || event === "citation.attached") && payload.paragraphIndex !== undefined
     && (!Number.isSafeInteger(payload.paragraphIndex) || Number(payload.paragraphIndex) < 0)) throw invalidFrame();
   if (event === "error" && (typeof payload.code !== "string" || typeof payload.message !== "string")) throw invalidFrame();
@@ -167,7 +168,7 @@ export class AgentSSEFrameParser {
     this.decoder = new TextDecoder("utf-8", { fatal: true });
   }
 }
-function sleepWithAbort(milliseconds: number, signal?: AbortSignal): Promise<void> {
+export function sleepWithAbort(milliseconds: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const cleanup = () => signal?.removeEventListener("abort", abort);
     const timer = setTimeout(() => { cleanup(); resolve(); }, milliseconds);
@@ -301,7 +302,7 @@ function startStream(auth: AgentClientAuthProvider, options: AgentStreamOptions,
           connection.abort();
         }
         check();
-        if (failure instanceof AgentApiError && (failure.authLost || failure.code === "stream_resume_unavailable"
+        if (failure instanceof AgentApiError && (failure.authLost || failure.code === "rate_limited" || failure.code === "stream_resume_unavailable"
           || failure.code === "frame_too_large" || failure.code === "invalid_response"
           || (failure.status > 0 && failure.status < 500 && failure.status !== 429))) throw failure;
         if (completion) break;
@@ -339,13 +340,13 @@ function startStream(auth: AgentClientAuthProvider, options: AgentStreamOptions,
   void done.catch(() => undefined);
   return {
     done, abort, getLastEventId: () => lastEventId,
-    cancelTurn: () => {
+    cancelTurn: signal => {
       if (cancellation) return cancellation;
       if (completion) return Promise.resolve();
       if (!currentAuth()) { abort(); return Promise.reject(agentAbortError()); }
       controller.abort();
       closeReader();
-      cancellation = api.cancelTurn(options.turnId);
+      cancellation = api.cancelTurn(options.turnId, signal);
       return cancellation;
     },
   };

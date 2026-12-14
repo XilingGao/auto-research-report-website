@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WorkbenchLocalFileUploadPanel from "./WorkbenchLocalFileUploadPanel";
 import WorkbenchLocalFilesPanel from "./WorkbenchLocalFilesPanel";
 import { useWorkbenchLocalFiles, type FileTransfer } from "./useWorkbenchLocalFiles";
-import { AgentApiError } from "./workbench-agent-contracts";
+import { AgentApiError, selectionPageCount } from "./workbench-agent-contracts";
 import type { WorkbenchLocalFilesApi } from "./workbench-local-files-api";
 import type { LocalFileQuota, LocalFileRecord } from "./workbench-local-files-types";
 
@@ -177,7 +177,9 @@ describe("collapsed file library", () => {
     fireEvent.click(within(card).getByRole("button", { name: "阅读原文与笔记" }));
     expect(open).toHaveBeenCalledWith(bound, { sessionId: "s1" });
     fireEvent.click(within(card).getByRole("button", { name: "引用本文件" }));
-    expect(select).toHaveBeenCalledWith({ id: "local:f1", kind: "local_file", label: file.filename, fileId: "f1", parseVersion: "v1" });
+    const wire = { id: "local:f1", kind: "local_file", label: file.filename, fileId: "f1", parseVersion: "v1" };
+    expect(select).toHaveBeenCalledWith({ ...wire, [selectionPageCount]: 10 });
+    expect(JSON.parse(JSON.stringify(select.mock.calls[0][0]))).toEqual(wire);
     fireEvent.click(within(card).getByRole("button", { name: /收起/ }));
     expect(within(card).queryByRole("button", { name: "删除文件" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "上传文献" })); expect(upload).toHaveBeenCalledOnce();

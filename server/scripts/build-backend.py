@@ -65,6 +65,9 @@ def main():
         ]
         if any("isage" in line.lower() or "sage-vllm" in line.lower() for line in requirements):
             raise ValueError("website wheel must not depend on upstream/SAGE")
+        provenance = json.loads(archive.read("research_workbench/_build-provenance.json"))
+        if provenance != {"format": "research-workbench-build-v1", "sourceCommit": commit}:
+            raise ValueError("wheel provenance must match the reviewed source commit")
     project = tomllib.loads((repo / "server/pyproject.toml").read_text())["project"]
     modules = {
         str(path.relative_to(repo)): sha(path)

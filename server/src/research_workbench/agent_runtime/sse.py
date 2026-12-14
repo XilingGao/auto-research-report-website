@@ -1060,6 +1060,53 @@ class CancellableSSEResponse(Response):
                         task.cancel()
                 await asyncio.gather(send_task, aborted, return_exceptions=True)
 
+        async def interactive_stream(runtime):
+            from .interactive_adapter import ExecutionError
+            from .interactive_gateway import RevokedError
+
+            async def produce(write):
+                if not await authorized():
+                    raise RevokedError("authorization changed")
+
+                async def journal():
+                    # Do not start retrieval or billable work before the isolated
+                    # interpreter has successfully loaded the plan and provider.
+                    if not await authorized():
+                        raise RevokedError("authorization changed")
+                    if not state.terminal:
+                        service.start_turn(state)
+                    async for record in handle.iterator:
+                        yield record
+
+                async def deliver(frame):
+                    nonlocal pending_frame
+                    pending_frame = frame
+                    if not await authorized():
+                        raise RevokedError("authorization changed")
+                    await write(frame)
+                    if frame.startswith(b"id: "):
+                        state.delivery_window.acknowledge(
+                            int(frame.split(b"\n", 1)[0].rsplit(b":", 1)[1])
+                        )
+                    pending_frame = None
+
+                from contextlib import aclosing
+
+                async with aclosing(journal()) as records:
+                    await runtime.adapter.run(None, deliver, frames=records)
+
+            async def transport(frame):
+                if abort.is_set() or state.revoked_event.is_set() or handle.superseded.is_set():
+                    raise RevokedError("stream closed")
+                await send({"type": "http.response.body", "body": frame, "more_body": True})
+
+            try:
+                await runtime.gate.run(
+                    state.owner_user_id, state.session_id, handle.connection_id, produce, transport
+                )
+            except (ExecutionError, RevokedError, OSError, AgentRuntimeError):
+                abort.set()
+
         watchers = [asyncio.create_task(watch_authority()), asyncio.create_task(watch_disconnect())]
         producer = None
         aborted = asyncio.create_task(abort.wait())
@@ -1068,6 +1115,15 @@ class CancellableSSEResponse(Response):
             if not await guarded_send(
                 {"type": "http.response.start", "status": 200, "headers": self.raw_headers}
             ):
+                return
+            runtime = getattr(service, "interactive", None)
+            if runtime is not None:
+                producer = asyncio.create_task(interactive_stream(runtime))
+                await asyncio.wait((producer, aborted), return_when=asyncio.FIRST_COMPLETED)
+                if producer.cancelled():
+                    abort.set()
+                elif producer.done():
+                    producer.result()
                 return
             while not abort.is_set():
                 producer = asyncio.create_task(anext(handle.iterator))
@@ -1092,8 +1148,22 @@ class CancellableSSEResponse(Response):
             for task in [*watchers, aborted, producer]:
                 if task is not None and not task.done():
                     task.cancel()
+            # Stop the live generator concurrently with child reaping. A
+            # superseded response must leave the replacement connection alone.
+            upstream = None
+            if (
+                getattr(service, "interactive", None)
+                and abort.is_set()
+                and not handle.superseded.is_set()
+                and not state.terminal
+                and state.task
+                and not state.task.done()
+            ):
+                upstream = state.task
+                if not upstream.cancelling():
+                    upstream.cancel()
             await asyncio.gather(
-                *(task for task in [*watchers, aborted, producer] if task is not None),
+                *(task for task in [*watchers, aborted, producer, upstream] if task is not None),
                 return_exceptions=True,
             )
             await handle.aclose()
@@ -1332,7 +1402,15 @@ class StreamCoordinator:
             state.disconnect_monotonic_deadline = None
             state.allow_new_side_effects = not state.terminal and not state.cancelled
             state.connected.set()
-            if not state.terminal:
+            if hasattr(service, "interactive"):
+                from .interactive import JournalWindow
+
+                if not hasattr(state, "delivery_window"):
+                    state.delivery_window = JournalWindow(
+                        service.interactive.adapter.config.max_in_flight
+                    )
+                state.delivery_window.acknowledge(after)
+            elif not state.terminal:
                 service.start_turn(state)
             return StreamHandle(
                 self.stream(state, connection_id, fence, superseded, after),
@@ -1487,7 +1565,14 @@ class StreamCoordinator:
                             db, snapshot.turn_id
                         )
 
+                # Settlement commits terminal state before it appends turn.completed.
+                # Sample the producer *before* the read so a concurrent append
+                # cannot be mistaken for an exhausted replay.
+                settling = hasattr(service, "interactive") and state.task and not state.task.done()
                 private, high = await read(private_read)
+                if settling and private in TERMINAL_STATES and high <= after:
+                    await asyncio.wait((state.task,), timeout=self.tick)
+                    continue
                 if private in TERMINAL_STATES:
                     state.terminal = True
                 if state.terminal and not page:
@@ -1516,7 +1601,9 @@ class StreamCoordinator:
                 await service.cancel_turn(state.turn_id)
             # Revocation never gets an explanatory content frame.
         finally:
-            await self.disconnect(state, connection_id, fence)
+            # A prefetching adapter still owns pending writes after iterator EOF.
+            if not hasattr(service, "interactive"):
+                await self.disconnect(state, connection_id, fence)
 
     async def disconnect(self, state, connection_id, fence):
         service = self.service

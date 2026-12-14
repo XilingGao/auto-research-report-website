@@ -18,7 +18,7 @@ from ..agent_runtime.answer_llm import (
     OpenAICompatibleAnswerLLMClient,
 )
 from ..agent_runtime.sse import AgentRuntimeError
-from .nature_skill_prompts import build_prompt, validate_output
+from .nature_skill_prompts import build_prompt, normalize_output
 from .workflow_runner import BillingUnknownError, StageExecutionError, StageResult
 
 
@@ -127,8 +127,14 @@ class NatureSkillExecutor:
             raise StageExecutionError("stage_timeout", partial=True, cost_units=0)
         # Keep all credential, endpoint and strict-ZDR choices unchanged. Allow
         # time for ledger/output persistence inside the runner's absolute budget.
-        config = replace(self.config, timeout_s=min(self.config.timeout_s, remaining * 0.9))
+        config = replace(
+            self.config,
+            timeout_s=remaining * 0.94,
+            max_tokens=stage.stage.max_output_tokens,
+            accept_json_completion=True,
+        )
         client = self.client_factory(config)
+        truncated = False
         pieces, chars, oversized = [], 0, False
 
         async def worker(operation, *args):
@@ -189,6 +195,7 @@ class NatureSkillExecutor:
                 async for chunk in client.stream(
                     context.messages, before_send=prepare, call_id=None, turn_id=None
                 ):
+                    truncated |= getattr(chunk, "finish_reason", None) == "length"
                     if chunk.done:
                         receipt = chunk
                     chars += len(chunk.text)
@@ -212,6 +219,10 @@ class NatureSkillExecutor:
                 send_error, BillingUnknownError
             )
             cost = await asyncio.to_thread(settle, not_sent=not_sent)
+            if truncated or getattr(receipt, "finish_reason", None) == "length":
+                raise StageExecutionError(
+                    "stage_output_truncated", cost_units=cost, billing_unknown=cost is None
+                ) from None
             if cost is None:
                 if error.code == "timeout":
                     raise StageExecutionError(
@@ -237,9 +248,17 @@ class NatureSkillExecutor:
             await client.aclose()
             await asyncio.to_thread(settle, not_sent=not sent)
             raise
+        if truncated:
+            raise StageExecutionError(
+                "stage_output_truncated", cost_units=cost, billing_unknown=cost is None
+            )
         if cost is None:
             raise BillingUnknownError()
-        markdown = "".join(pieces)
-        if oversized or not validate_output(stage, markdown):
+        markdown = (
+            None
+            if oversized
+            else normalize_output(stage, "".join(pieces), materials=context.materials)
+        )
+        if markdown is None:
             raise StageExecutionError("stage_output_invalid", cost_units=cost)
         return StageResult(stage.stage.requiredOutputKind, markdown, cost)

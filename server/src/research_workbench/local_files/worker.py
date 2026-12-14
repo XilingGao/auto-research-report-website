@@ -60,6 +60,9 @@ class LocalFileWorker:
                 continue
             now = self.service.clock()
             with self.service.kb.transaction(owner) as db:
+                # A draining slot can requeue a job while this one waits for the writer.
+                if self.stopping.is_set():
+                    return None
                 row = db.execute(
                     """SELECT j.*,f.format,f.sha256,f.byte_length FROM local_file_jobs j JOIN local_files f ON f.file_id=j.file_id
                    WHERE f.deleted_at IS NULL AND f.state='processing' AND (j.state='queued' OR (j.state='running' AND j.lease_until<?))

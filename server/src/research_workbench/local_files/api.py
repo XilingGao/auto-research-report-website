@@ -120,32 +120,32 @@ def build_local_files_router(
         return owner
 
     @router.get("/api/agent/local-files/limits")
-    async def limits(request: Request, member=Depends(member_dependency)):
+    def limits(request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         parameters(request, set())
         return service.usage(owner)
 
     @router.get("/api/admin/local-files/limits")
-    async def admin_limits(request: Request, member=Depends(member_dependency)):
+    def admin_limits(request: Request, member=Depends(member_dependency)):
         administrator(request, member)
         parameters(request, set())
         return dict(limits=service.limits())
 
     @router.put("/api/admin/local-files/limits")
     async def update_limits(request: Request, member=Depends(member_dependency)):
-        administrator(request, member)
+        await run_in_threadpool(administrator, request, member)
         parameters(request, set())
         body = await strict_body(
             request,
             {"singleFileBytes", "accountBytes", "accountFiles"},
             {"singleFileBytes", "accountBytes", "accountFiles"},
         )
-        administrator(request, member)
-        return service.set_limits(body)
+        await run_in_threadpool(administrator, request, member)
+        return await run_in_threadpool(service.set_limits, body)
 
     @router.post("/api/agent/local-files", status_code=202)
     async def upload(request: Request, member=Depends(member_dependency)):
-        owner = authenticate(request, member)
+        owner = await run_in_threadpool(authenticate, request, member)
         params = parameters(request, {"filename", "sessionId", "studyId"})
         if ("sessionId" in params) == ("studyId" in params) or "filename" not in params:
             raise fail("invalid_request")
@@ -214,8 +214,8 @@ def build_local_files_router(
             os.fsync(descriptor)
             os.close(descriptor)
             descriptor = None
-            authenticate(request, member)
-            service.target(owner, target)
+            await run_in_threadpool(authenticate, request, member)
+            await run_in_threadpool(service.target, owner, target)
             return await run_in_threadpool(
                 service.finish, owner, admission, digest.hexdigest(), size
             )
@@ -225,7 +225,7 @@ def build_local_files_router(
             await run_in_threadpool(service.abort, owner, admission)
 
     @router.get("/api/agent/local-files")
-    async def listing(request: Request, member=Depends(member_dependency)):
+    def listing(request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         params = parameters(request, {"sessionId", "studyId", "limit", "offset"})
         if "sessionId" in params and "studyId" in params:
@@ -238,7 +238,7 @@ def build_local_files_router(
         )
 
     @router.get("/api/agent/local-files/{file_id}")
-    async def detail(file_id: str, request: Request, member=Depends(member_dependency)):
+    def detail(file_id: str, request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         params = parameters(request, {"sessionId", "studyId"})
         if "sessionId" in params and "studyId" in params:
@@ -248,7 +248,7 @@ def build_local_files_router(
         )
 
     @router.get("/api/agent/local-files/{file_id}/reader")
-    async def reader(file_id: str, request: Request, member=Depends(member_dependency)):
+    def reader(file_id: str, request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         params = parameters(request, {"sessionId", "studyId"})
         if "sessionId" in params and "studyId" in params:
@@ -259,38 +259,38 @@ def build_local_files_router(
 
     @router.post("/api/agent/local-files/{file_id}/bindings")
     async def bind(file_id: str, request: Request, member=Depends(member_dependency)):
-        owner = authenticate(request, member)
+        owner = await run_in_threadpool(authenticate, request, member)
         parameters(request, set())
         body = await strict_body(request, {"scope", "sessionId", "studyId"}, {"scope"})
-        authenticate(request, member)
-        return service.bind(owner, file_id, body)
+        await run_in_threadpool(authenticate, request, member)
+        return await run_in_threadpool(service.bind, owner, file_id, body)
 
     @router.delete("/api/agent/local-files/{file_id}/bindings/{binding_id}")
-    async def unbind(
-        file_id: str, binding_id: str, request: Request, member=Depends(member_dependency)
-    ):
+    def unbind(file_id: str, binding_id: str, request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         parameters(request, set())
         return service.unbind(owner, file_id, binding_id)
 
     @router.post("/api/agent/local-files/{file_id}/retry")
     async def retry(file_id: str, request: Request, member=Depends(member_dependency)):
-        owner = authenticate(request, member)
+        owner = await run_in_threadpool(authenticate, request, member)
         parameters(request, set())
         body = await strict_body(request, {"retryMissing"}, optional=True)
         if "retryMissing" in body and type(body["retryMissing"]) is not bool:
             raise fail("invalid_request")
-        authenticate(request, member)
-        return service.retry(owner, file_id, retry_missing=body.get("retryMissing", False))
+        await run_in_threadpool(authenticate, request, member)
+        return await run_in_threadpool(
+            service.retry, owner, file_id, retry_missing=body.get("retryMissing", False)
+        )
 
     @router.delete("/api/agent/local-files/{file_id}")
-    async def delete(file_id: str, request: Request, member=Depends(member_dependency)):
+    def delete(file_id: str, request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         parameters(request, set())
-        return await run_in_threadpool(service.delete, owner, file_id)
+        return service.delete(owner, file_id)
 
     @router.get("/api/agent/local-files/{file_id}/content")
-    async def content(file_id: str, request: Request, member=Depends(member_dependency)):
+    def content(file_id: str, request: Request, member=Depends(member_dependency)):
         owner = authenticate(request, member)
         params = parameters(request, {"sessionId", "manage", "parseVersion", "limit", "offset"})
         return service.content(
@@ -302,7 +302,7 @@ def build_local_files_router(
         )
 
     @router.get("/api/agent/local-files/{file_id}/locations/{location_id}")
-    async def location(
+    def location(
         file_id: str, location_id: str, request: Request, member=Depends(member_dependency)
     ):
         owner = authenticate(request, member)
@@ -349,7 +349,7 @@ def build_local_files_router(
     async def page_original(
         file_id: str, page: str, request: Request, member=Depends(member_dependency)
     ):
-        owner = authenticate(request, member)
+        owner = await run_in_threadpool(authenticate, request, member)
         params = parameters(request, {"sessionId", "manage", "parseVersion"})
         context = read_context(params)
         version = params.get("parseVersion")
@@ -362,17 +362,21 @@ def build_local_files_router(
         ):
             raise fail("invalid_request")
         page_no = int(page)
-        file = authorized_original(owner, file_id, context, version)
+        file = await run_in_threadpool(authorized_original, owner, file_id, context, version)
         if file["format"] != "pdf":
             raise page_unavailable("unsupported_format")
+
         # Published coverage is the cheap physical page-count check. Old versions
         # without that metadata are probed in the same bounded child, not parsed
         # in the API process. Do not infer total pages from indexed text alone.
-        with kb_store.connection(owner) as db:
-            coverage = db.execute(
-                "SELECT coverage_json FROM local_file_versions WHERE file_id=? AND parse_version=?",
-                (file_id, version),
-            ).fetchone()
+        def read_coverage():
+            with kb_store.connection(owner) as db:
+                return db.execute(
+                    "SELECT coverage_json FROM local_file_versions WHERE file_id=? AND parse_version=?",
+                    (file_id, version),
+                ).fetchone()
+
+        coverage = await run_in_threadpool(read_coverage)
         metadata = (
             json.loads(coverage[0])
             if coverage
@@ -428,7 +432,7 @@ def build_local_files_router(
             if request.method == "HEAD":
                 if not known_count:
                     await produce(probe=True)
-                revalidate()
+                await run_in_threadpool(revalidate)
                 response = Response(media_type="application/pdf")
                 del response.headers["Content-Length"]
                 close()
@@ -436,14 +440,14 @@ def build_local_files_router(
             output = await produce()
             # A delete, revoked binding, expired login or retired version during
             # extraction must be rejected before any PDF response is returned.
-            revalidate()
+            await run_in_threadpool(revalidate)
             size = os.fstat(output.descriptor).st_size
 
             async def stream():
                 try:
                     offset = 0
                     while offset < size:
-                        revalidate()
+                        await run_in_threadpool(revalidate)
                         chunk = os.pread(output.descriptor, min(65536, size - offset), offset)
                         if not chunk:
                             raise fail("storage_unavailable")
@@ -469,10 +473,12 @@ def build_local_files_router(
 
     @router.get("/api/agent/local-files/{file_id}/original")
     async def original(file_id: str, request: Request, member=Depends(member_dependency)):
-        owner = authenticate(request, member)
+        owner = await run_in_threadpool(authenticate, request, member)
         params = parameters(request, {"sessionId", "manage", "parseVersion"})
         context = read_context(params)
-        file = authorized_original(owner, file_id, context, params.get("parseVersion"))
+        file = await run_in_threadpool(
+            authorized_original, owner, file_id, context, params.get("parseVersion")
+        )
         descriptor, info = original_descriptor(owner, file_id, file)
         close_lock = threading.Lock()
 
@@ -506,13 +512,16 @@ def build_local_files_router(
                     raise HTTPException(416, headers={"Content-Range": f"bytes */{info.st_size}"})
                 status = 206
 
+            def revalidate():
+                authenticate(request, member)
+                with kb_store.connection(owner) as db:
+                    service.authorize(owner, db, file_id, **context)
+
             async def stream():
                 offset = start
                 try:
                     while offset <= end:
-                        authenticate(request, member)
-                        with kb_store.connection(owner) as db:
-                            service.authorize(owner, db, file_id, **context)
+                        await run_in_threadpool(revalidate)
                         chunk = os.pread(descriptor, min(65536, end - offset + 1), offset)
                         if not chunk:
                             break

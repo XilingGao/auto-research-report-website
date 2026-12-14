@@ -153,7 +153,7 @@ def test_one_failed_slot_does_not_delay_the_other(monkeypatch):
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-def test_stop_drains_parser_and_requeues_claim_before_exit(files, cancel):
+def test_stop_drains_parser_and_requeues_claim_before_exit(files, cancel, monkeypatch):
     response = harness.upload(files)
     assert response.status_code == 202
     identity = response.json()["file"]["fileId"]
@@ -166,11 +166,36 @@ def test_stop_drains_parser_and_requeues_claim_before_exit(files, cancel):
         return dict(ok=True, result=segments_text(harness.SAMPLE, "txt"))
 
     worker = LocalFileWorker(files[1], concurrency=2, parser=parser)
+    second_slot_waiting, first_slot_drained = threading.Event(), threading.Event()
+    claim_lock = threading.Lock()
+    claim_calls = 0
+    original_claim, original_run_once = worker.claim, worker.run_once
+
+    def delayed_claim():
+        nonlocal claim_calls
+        with claim_lock:
+            claim_calls += 1
+            second_slot = claim_calls == 2
+        if second_slot:
+            # This slot has passed run_once's stop check, but has not taken the write lock.
+            second_slot_waiting.set()
+            assert first_slot_drained.wait(5)
+        return original_claim()
+
+    def record_drained_slot():
+        try:
+            return original_run_once()
+        finally:
+            first_slot_drained.set()
+
+    monkeypatch.setattr(worker, "claim", delayed_claim)
+    monkeypatch.setattr(worker, "run_once", record_drained_slot)
 
     async def scenario():
         task = asyncio.create_task(worker.loop())
         try:
             await until(started.is_set)
+            await until(second_slot_waiting.is_set)
             if cancel:
                 task.cancel()
             else:

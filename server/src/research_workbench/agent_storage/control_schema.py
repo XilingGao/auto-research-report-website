@@ -26,7 +26,7 @@ from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from time import sleep, time
-from typing import TypedDict
+from typing import Literal, TypedDict
 from uuid import uuid4
 
 from .. import archive_contract
@@ -99,6 +99,12 @@ class ControlStoreError(ValueError):
     def __init__(self, code, status_code=400):
         self.code, self.status_code = code, status_code
         super().__init__(code)
+
+
+class TurnAdmissionLimit(ControlStoreError):
+    def __init__(self, reason: Literal["daily_quota_limit", "active_execution_limit"]):
+        super().__init__("quota_exceeded", 429)
+        self.reason = reason
 
 
 class IdempotencyConflictError(ControlStoreError):
@@ -1710,9 +1716,10 @@ class ControlPlaneStore:
                 usage["turns"] + 1 > meta["daily_turn_limit"]
                 or usage["tokens"] + reserved_tokens > meta["daily_token_limit"]
                 or usage["cost_nusd"] + reserved_cost_nusd > meta["daily_cost_nusd_limit"]
-                or active >= meta["execution_limit"]
             ):
-                raise ControlStoreError("quota_exceeded", 429)
+                raise TurnAdmissionLimit("daily_quota_limit")
+            if active >= meta["execution_limit"]:
+                raise TurnAdmissionLimit("active_execution_limit")
             db.execute(
                 "INSERT INTO wb_agent_usage_ledger(turn_id,owner_user_id,session_id,idempotency_digest,request_digest,authz_version,utc_day,state,reserved_tokens,reserved_cost_nusd,price_version,created_at) VALUES(?,?,?,?,?,?,?,'reserved',?,?,?,?)",
                 (

@@ -142,6 +142,38 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     expect(reference).not.toHaveProperty("quote");
     expect(within(dialog).getAllByRole("link").some(link => link.getAttribute("href")?.includes("selection="))).toBe(true);
   });
+  it("keeps retrieval-only material and its sources after remount without resending (#238)", async () => {
+    const { agent } = clients();
+    const session = await agent.createSession({ studyId: v4.studyId, title: "Answer outcome #238" });
+    const route = `/research?project=${v4.studyId}&session=${session.sessionId}`;
+    const first = mountWorkbench(route);
+    await readyAgent(LIVE_UI_TIMEOUT);
+    fireEvent.change(composer(), { target: { value: "@检索公开资料 重复" } });
+    await click("发送");
+
+    const warning = "未生成综合回答，以下仅为检索材料。";
+    await screen.findByText(warning, {}, { timeout: 15000 });
+    const history = await waitFor(async () => {
+      const detail = await agent.getSession(session.sessionId);
+      expect(detail.turns?.[0]?.state).toBe("completed");
+      expect(detail.messages.find(item => item.role === "assistant")?.answerKind).toBe("retrieval_only");
+      return detail;
+    }, { timeout: 15000 });
+    const saved = history.messages.find(item => item.role === "assistant")!;
+    expect(saved.body).toContain("重复");
+    expect(saved.citations?.length).toBeGreaterThan(0);
+    const subscriptions = jar.requests(/\/events$/, "POST").length;
+    first.unmount();
+    mountWorkbench(route);
+    await readyAgent(LIVE_UI_TIMEOUT);
+    const label = await screen.findByText(warning);
+    const card = label.closest("article")!;
+    expect(card.getAttribute("data-message-id")).toBe(saved.messageId);
+    expect(card.textContent).toContain(saved.body);
+    expect(within(card).getAllByRole("link").length).toBeGreaterThan(0);
+    expect(jar.requests(/\/turns$/, "POST")).toHaveLength(1);
+    expect(jar.requests(/\/events$/, "POST")).toHaveLength(subscriptions);
+  }, 30000);
   it("hands a precise private selection to the floating workspace and completes authenticated HTTP/SSE without sending client quote text", async () => {
     const mounted = mountWorkbench(`/research?project=${v4.studyId}&session=${v4.sessionId}&job=${v4.reports[0]}`, true);
     await readyAgent(); await screen.findByRole("article", { name: "结构化报告" });
@@ -191,7 +223,7 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     await readyAgent(LIVE_UI_TIMEOUT); await screen.findByRole("article", { name: "结构化报告" });
     const section = document.querySelector<HTMLElement>(`[data-report-section-anchor="${NESTED_SECTION}"]`)!;
     fireEvent.click(within(section).getByRole("button", { name: "就这节提问" }));
-    await click("选择技能与引用"); fireEvent.click(screen.getByRole("option", { name: "@检索笔记" }));
+    fireEvent.change(composer(), { target: { value: "@检索笔记" } }); fireEvent.click(screen.getByRole("option", { name: "@检索笔记" }));
     fireEvent.change(composer(), { target: { value: "请核对这个章节的证据" } });
     const reference = () => document.querySelector(".wb-agent-composer [data-ref-id]")?.getAttribute("data-ref-id");
     const id = reference();
@@ -221,7 +253,7 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     await waitFor(() => expect(jar.requests(/\/turns$/, "POST").at(-1)?.status).toBe(201), { timeout: LIVE_UI_TIMEOUT });
     const sent = jar.requests(/\/turns$/, "POST").at(-1)!;
     expect(sent.path).not.toContain(parked.sessionId);
-    await screen.findByText("回答完成", {}, { timeout: 15000 });
+    await screen.findByText("检索材料已返回", { selector: '[role="status"]' }, { timeout: 15000 });
     fireEvent.click(parkedLink);
     await readyAgent(LIVE_UI_TIMEOUT);
     expect(screen.getByTestId("phase2c-location").textContent).toContain(parked.sessionId);
@@ -242,9 +274,8 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     await screen.findByRole("article", { name: "结构化报告" }); expect(jar.requests(/\/report\.json$/)).toHaveLength(1);
     await click("查看原版");
     const iframe = await screen.findByTitle("当前报告预览"); expect(iframe.getAttribute("sandbox")).toBe("allow-popups allow-popups-to-escape-sandbox");
-    expect(iframe.hasAttribute("srcdoc")).toBe(false); expect(iframe.getAttribute("src")).toMatch(/^blob:/);
-    const preview = vi.mocked(URL.createObjectURL).mock.calls.at(-1)![0] as Blob;
-    expect(await preview.text()).toContain("qzreportexcerptprivatebytes");
+    expect(iframe.hasAttribute("src")).toBe(false);
+    expect(iframe.getAttribute("srcdoc")).toContain("qzreportexcerptprivatebytes");
     expect(jar.requests(/\/report\.json$/)).toHaveLength(1); expect(jar.requests(/\/report\.html$/)[0]).toMatchObject({ status: 200, hasCookie: true });
     await click("阅读与笔记"); await screen.findByRole("article", { name: "结构化报告" });
     expect(document.querySelector(`[data-report-pointer="${NESTED_BLOCK}"]`)?.textContent).toContain(NESTED_TEXT); expect(jar.requests(/\/report\.json$/)).toHaveLength(1);
@@ -336,7 +367,7 @@ describe("Phase 2C live create_app HTTP/SSE full stack", () => {
     const session = await agent.createSession({ studyId: v4.studyId, title: "Feedback query session" });
     mountWorkbench(`/research?project=${v4.studyId}&session=${session.sessionId}`);
     await readyAgent(LIVE_UI_TIMEOUT);
-    await click("选择技能与引用");
+    fireEvent.change(composer(), { target: { value: "@查询我的反馈" } });
     fireEvent.click(await screen.findByRole("option", { name: "@查询我的反馈" }));
     fireEvent.change(screen.getByLabelText("原文或说明关键词"), { target: { value: "反馈联调唯一词" } });
     fireEvent.change(screen.getByLabelText("评价", { selector: "select" }), { target: { value: "problem" } });

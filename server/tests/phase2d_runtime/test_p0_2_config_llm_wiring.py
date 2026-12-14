@@ -20,8 +20,10 @@ from research_workbench.agent_runtime.answer_llm import (
     AnswerLLMError,
     OpenAICompatibleAnswerLLMClient,
     build_answer_generator,
+    deterministic_answer,
 )
 from research_workbench.agent_runtime.workers import build_notes_secret_resolver
+from research_workbench.agent_storage.cold_retention import archive_inactive_sessions
 from research_workbench.config import NotesConfig, WorkbenchConfig
 from research_workbench.retrieval.systemone_client import (
     AsyncSystemOneDecisionClient,
@@ -759,3 +761,132 @@ def test_answer_proxy_preserves_connect_and_verifies_both_tls_names(monkeypatch,
 def test_systemone_api_allowlist_remains_exact(endpoint):
     with pytest.raises(SystemOneConfigError, match="invalid_endpoint"):
         SystemOneConfig(endpoint=endpoint)
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected_state", "kind", "expected_calls"),
+    [
+        ("normal", "completed", "synthesized", 1),
+        ("unconfigured", "completed", "retrieval_only", 0),
+        ("before_text", "completed", None, 1),
+        ("no_matches", "completed", None, 0),
+        ("after_text", "failed", None, 1),
+    ],
+)
+def test_answer_kind_survives_history_without_reissuing_call(
+    env, mode, expected_state, kind, expected_calls
+):
+    async def scenario():
+        calls = []
+
+        def respond(request):
+            calls.append(request)
+            if mode == "before_text":
+                return httpx.Response(503)
+            headers = {"content-type": "text/event-stream"}
+            if mode == "after_text":
+
+                class InterruptedStream(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        yield wire().split(b"\n\n", 1)[0] + b"\n\n"
+                        raise httpx.ReadError("connection lost after first delta")
+
+                return httpx.Response(200, stream=InterruptedStream(), headers=headers)
+            return httpx.Response(200, content=wire(), headers=headers)
+
+        async with OpenAICompatibleAnswerLLMClient(
+            AnswerLLMConfig(api_key=SECRET), transport=httpx.MockTransport(respond)
+        ) as client:
+
+            async def lookup(context, query):
+                return runtime_tests.SkillOutput({"hits": [{"text": "retrieved passage"}]})
+
+            options = {}
+            if mode == "unconfigured":
+                options["skill_registry"] = runtime_tests.SkillRegistry(
+                    [runtime_tests.SkillSpec("kb_decision_search", lookup, frozenset({"query"}))]
+                )
+            generator = (
+                None if mode in {"unconfigured", "no_matches"} else build_answer_generator(client)
+            )
+            service = runtime_tests.service(env, answer_generator=generator, **options)
+            owner = runtime_tests.OWNER
+            try:
+                row = runtime_tests.reserve(env)
+                state = service.state(owner, row["turn_id"])
+                handle = await service.streams.connect(
+                    state, auth_session_hash=runtime_tests.fingerprint(env.tokens[owner])
+                )
+                events = runtime_tests.frames(await runtime_tests.consume(handle))
+                assert events[-1]["payload"]["status"] == expected_state
+                deltas = [
+                    e["payload"]
+                    for e in events
+                    if "messageId" in e["payload"] and "text" in e["payload"]
+                ]
+                assert deltas
+                assert {d["answerKind"] for d in deltas if "answerKind" in d} == (
+                    {kind} if kind else set()
+                )
+                text = "".join(d["text"] for d in deltas)
+                assert len(calls) == expected_calls
+                for archived in (False, True):
+                    if archived:
+                        assert (
+                            archive_inactive_sessions(
+                                env.kb, owner, now=env.clock() + 1, inactive_seconds=0
+                            )
+                            == 1
+                        )
+                    history = service.session_detail(owner, state.session_id)
+                    assert len(history["turns"]) == 1
+                    assert history["turns"][0]["state"] == expected_state
+                    assistants = [m for m in history["messages"] if m["role"] == "assistant"]
+                    assert len(assistants) == 1
+                    if mode == "before_text":
+                        assert text == "暂时无法生成回答。"
+                    if mode == "unconfigured":
+                        assert text == "retrieved passage"
+                    if expected_state == "completed":
+                        assert assistants[0]["body"] == text
+                        if kind:
+                            assert assistants[0]["answerKind"] == kind
+                        else:
+                            assert "answerKind" not in assistants[0]
+                    else:
+                        assert (
+                            assistants[0]["body"]
+                            == "未完成草稿（流式中断，不可作为最终结论）\n\n" + text
+                        )
+                        assert "answerKind" not in assistants[0]
+                assert len(calls) == expected_calls
+            finally:
+                await service.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_retrieval_excerpt_preserves_source_error_as_material():
+    evidence = runtime_tests.SkillOutput(
+        data={
+            "coverage": {"firstDay": "2026-12-01"},
+            "hits": [
+                {
+                    "sourceType": "public_daily",
+                    "day": "2026-12-01",
+                    "title": "日报",
+                    "url": "https://example.org/daily",
+                },
+                {
+                    "sourceType": "report",
+                    "text": "CitationError: source study could not verify the claim",
+                },
+            ],
+        },
+        citations=[{"url": "https://example.org/daily"}],
+    )
+    result = deterministic_answer(evidence)
+    assert result["answerKind"] == "retrieval_only"
+    assert "资料摘录：CitationError" in result["text"]
+    assert "https://example.org/daily" in result["text"]
+    assert result["citations"] == evidence.citations

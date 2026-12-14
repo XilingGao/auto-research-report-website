@@ -25,8 +25,11 @@ from research_workbench.agent_skills.nature_skill_prompts import (
     EXCERPT_BYTES,
     MATERIAL_BYTES,
     STAGE_PROMPTS,
+    _substantive_body,
     build_prompt,
     clip_utf8,
+    normalize_output,
+    validate_output,
 )
 from research_workbench.agent_skills.workflow_runner import StageInput
 from research_workbench.agent_skills.workflow_specs import WORKFLOWS
@@ -97,8 +100,8 @@ def body(stage_key):
     )
 
 
-def response(text, *, usage=True):
-    chunks = [dict(choices=[dict(delta=dict(content=text), finish_reason="stop")])]
+def response(text, *, usage=True, reason="stop", single=False):
+    chunks = [dict(choices=[dict(delta=dict(content=text), finish_reason=reason)])]
     if usage:
         chunks.append(
             dict(
@@ -110,6 +113,14 @@ def response(text, *, usage=True):
                     opencode=dict(billing_source="go", list_cost="0.000001234"),
                 ),
             )
+        )
+    if single:
+        return httpx.Response(
+            200,
+            json=dict(
+                choices=[dict(message=dict(content=text), finish_reason=reason)],
+                usage=chunks[-1]["usage"],
+            ),
         )
     data = "".join("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n" for chunk in chunks)
     return httpx.Response(
@@ -208,6 +219,10 @@ def test_four_nature_skills_real_go_protocol_prompts_artifacts_and_ledgers(runs,
     assert final["state"] == "completed", final
     assert go.calls == [stage.stageKey for stage in WORKFLOWS[skill]]
     for index, sent in enumerate(go.payloads):
+        spec = WORKFLOWS[skill][index]
+        config = go.configs[index]
+        assert sent["max_tokens"] == config.max_tokens == spec.max_output_tokens
+        assert spec.timeoutSeconds * 0.8 < config.timeout_s < spec.timeoutSeconds
         content = json.loads(sent["messages"][1]["content"])
         assert len(content["durablePriorArtifacts"]) == index
         excerpt = content["authorizedExcerpts"][0]
@@ -456,10 +471,11 @@ def test_prompt_total_material_bytes_and_prior_run_isolation():
     context = build_prompt(stage)
     assert sum(len(m["text"].encode()) for m in context.materials) <= MATERIAL_BYTES
     assert len(context.messages[1]["content"].encode()) < 60_000
+    assert not validate_output(stage, body(spec.stageKey) + "\n[材料:19]")
 
 
 def test_async_real_executor_endpoints_sqlite_connect_execute_zero(runs, env, go, monkeypatch):
-    counts = dict(connect=0, execute=0)
+    counts = dict(connect=0, execute=0, executemany=0)
     original = sqlite3.connect
     view = wf.manifest(runs)
 
@@ -471,6 +487,10 @@ def test_async_real_executor_endpoints_sqlite_connect_execute_zero(runs, env, go
             return False
 
     class Traced(sqlite3.Connection):
+        def executemany(self, *args, **kwargs):
+            counts["executemany"] += int(on_loop())
+            return super().executemany(*args, **kwargs)
+
         def execute(self, *args, **kwargs):
             counts["execute"] += int(on_loop())
             return super().execute(*args, **kwargs)
@@ -499,7 +519,7 @@ def test_async_real_executor_endpoints_sqlite_connect_execute_zero(runs, env, go
         ).status_code
         == 200
     )
-    assert counts == dict(connect=0, execute=0)
+    assert counts == dict(connect=0, execute=0, executemany=0)
 
 
 @pytest.mark.parametrize(
@@ -1136,3 +1156,419 @@ def test_control_ledger_and_events_only_store_safe_scalars(runs, env, go, caplog
     )
     assert all(private not in exposed for private in (question, PRIVATE, model_text, SECRET))
     assert go.model_calls == 0
+
+
+@pytest.mark.parametrize(
+    "single,reason", [(False, "length"), (False, "max_tokens"), (True, "length")]
+)
+def test_truncated_paid_answer_never_advances(runs, env, go, single, reason):
+    view, item, _ = local_manifest(runs, env)
+    go.failure = lambda key: response(
+        body(key) + f"\n[材料:{item['id']} p.1] 用解析模型或", reason=reason, single=single
+    )
+    initial, _ = wf.create(runs, view=view)
+    final = wf.get(runs, initial).json()
+    assert final["errorCode"] == "stage_output_truncated" and final["state"] == "failed"
+    assert final["artifacts"] == final["completedStages"] == []
+    assert go.calls == ["ingest_evidence"]
+    assert len(calls(runs)) == len(attempts(runs)) == 1
+    assert attempts(runs)[0]["billing_state"] == "settled"
+    assert attempts(runs)[0]["cost_units"] == calls(runs)[0]["cost_nusd"] == COST
+    assert env.control.get_daily_usage_summary(OWNER) == dict(turns=1, tokens=40, cost_nusd=COST)
+    assert env.control.site_budget.summary()["reserved"] == dict(tokens=0, cost_nusd=0)
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_nature_budget_config_and_admission(runs, env, go, monkeypatch, override):
+    from research_workbench.agent_skills.workflow_specs import request_budget_seconds, workflow
+
+    defaults = AnswerLLMConfig()
+    assert (defaults.max_tokens, defaults.timeout_s) == (2048, 45)
+    assert request_budget_seconds() == 465
+    assert sum(map(len, WORKFLOWS.values())) == 10
+    assert max(sum(s.timeoutSeconds for s in stages) for stages in WORKFLOWS.values()) == 435
+    monkeypatch.setenv("NATURE_SKILL_MAX_OUTPUT_TOKENS", "16385")
+    with pytest.raises(ValueError):
+        workflow("paper_reading", "v1")
+    monkeypatch.delenv("NATURE_SKILL_MAX_OUTPUT_TOKENS")
+    for stages in WORKFLOWS.values():
+        for stage in stages:
+            assert (stage.max_output_tokens, stage.timeoutSeconds) == (8192, 145)
+    if override:
+        monkeypatch.setenv("NATURE_SKILL_MAX_OUTPUT_TOKENS", "6200")
+        monkeypatch.setenv("NATURE_SKILL_INGEST_EVIDENCE_MAX_OUTPUT_TOKENS", "4608")
+        monkeypatch.setenv("NATURE_SKILL_STAGE_TIMEOUT_S", "125")
+        monkeypatch.setenv("NATURE_SKILL_REQUEST_BUDGET_S", "390")
+        assert request_budget_seconds() == 390
+
+    def reserved():
+        with env.control.connection() as db:
+            return tuple(
+                db.execute(
+                    "SELECT reserved_tokens,reserved_cost_nusd FROM wb_agent_usage_ledger WHERE state='running'"
+                ).fetchone()
+            ), env.control.site_budget.summary()["reserved"]
+
+    async def check(key):
+        member, site = await asyncio.to_thread(reserved)
+        sent = go.payloads[-1]
+        tokens = (
+            len(json.dumps(sent, ensure_ascii=False, separators=(",", ":")).encode())
+            + 1024
+            + sent["max_tokens"]
+        )
+        cost = max(defaults.max_cost_nusd, tokens * 10_000)
+        assert member == (tokens, cost) and site == dict(tokens=tokens, cost_nusd=cost)
+
+    go.hook = check
+    initial, _ = wf.create(runs)
+    assert wf.get(runs, initial).json()["state"] == "completed"
+    assert [x["max_tokens"] for x in go.payloads] == (
+        [4608, 6200, 6200] if override else [8192] * 3
+    )
+    if override:
+        assert all(110 < c.timeout_s < 125 for c in go.configs)
+
+
+def test_truncation_without_receipt_holds_reservation(runs, env, go):
+    go.failure = lambda key: response(body(key), reason="length", usage=False)
+    initial, _ = wf.create(runs)
+    final = wf.get(runs, initial).json()
+    assert final["errorCode"] == "stage_output_truncated" and not final["artifacts"]
+    assert go.calls == ["ingest_evidence"]
+    assert attempts(runs)[0]["billing_state"] == "unknown_pending"
+    assert env.control.site_budget.summary()["reserved"]["tokens"] > 0
+
+    assert final["nextStage"] is None
+    response_409 = pins.call(
+        runs,
+        "POST",
+        f"/api/agent/skill-runs/{initial['id']}/resume",
+        json=dict(expectedRevision=final["revision"], requestKey="blocked-truncation"),
+    )
+    assert response_409.status_code == 409
+    assert response_409.json()["detail"]["code"] == "billing_reconciliation_required"
+    assert go.calls == ["ingest_evidence"]
+    with env.kb.transaction(OWNER) as db:
+        event = db.execute(
+            "SELECT payload_json FROM agent_skill_run_events WHERE run_id=? ORDER BY rowid DESC LIMIT 1",
+            (initial["id"],),
+        ).fetchone()
+        assert json.loads(event[0])["nextStage"] is None
+        # Simulate the accounting reconciler updating the attempt.
+        db.execute(
+            "UPDATE agent_skill_stage_attempts SET billing_state='settled' WHERE run_id=?",
+            (initial["id"],),
+        )
+    assert wf.get(runs, initial).json()["nextStage"] == "ingest_evidence"
+
+
+@pytest.mark.parametrize("limit", [{"max_request_bytes": 1024}, {"context_window_tokens": 6000}])
+def test_nature_request_limits_block_before_reservation(runs, env, go, limit):
+    runs.runner.executor.config = replace(runs.runner.executor.config, **limit)
+    view, _, _ = local_manifest(runs, env, text="正文" * 2000)
+    initial, _ = wf.create(runs, view=view)
+    assert wf.get(runs, initial).json()["state"] == "failed"
+    assert not calls(runs) and not go.calls
+    assert env.control.site_budget.summary()["reserved"] == dict(tokens=0, cost_nusd=0)
+
+
+@pytest.mark.parametrize("colon", [":", "："])
+def test_short_citation_in_durable_artifacts_and_prior_context(runs, env, go, colon):
+    view, item, _ = local_manifest(runs, env)
+    go.failure = lambda key: response(body(key) + f"\n[材料{colon}M1 p.1] [材料{colon}M1]")
+    initial, _ = wf.create(runs, view=view)
+    final = wf.get(runs, initial).json()
+    assert final["state"] == "completed" and len(go.calls) == 3
+    expected = f"[材料:{item['id']} p.1] [材料:{item['id']}]"
+    for index, payload in enumerate(go.payloads):
+        content = json.loads(payload["messages"][1]["content"])
+        assert content["materialIndex"] == [f"材料编号: M1 (evidenceId: {item['id']})"]
+        assert len(content["durablePriorArtifacts"]) == index
+        for prior in content["durablePriorArtifacts"]:
+            assert expected in prior["markdown"] and "[材料:M1" not in prior["markdown"]
+    for artifact in final["artifacts"]:
+        stored = pins.call(
+            runs, "GET", f"/api/agent/skill-runs/{initial['id']}/artifacts/{artifact['id']}"
+        ).json()
+        assert expected in stored["markdown"] and "[材料:M1" not in stored["markdown"]
+
+
+def test_aliases_bound_to_unique_injected_ids_and_pages():
+    first, second = sorted([str(uuid4()), str(uuid4())])
+    stage = StageInput(
+        "run",
+        "v1",
+        WORKFLOWS["paper_reading"][1],
+        1,
+        "query",
+        (
+            dict(evidenceId=second, text="paper two", page=1),
+            dict(evidenceId=first, text="paper one", page=3),
+            dict(evidenceId=first, text="paper one continued", page=4),
+            dict(evidenceId="empty", text=" ", page=2),
+        ),
+        (),
+        "paper_reading",
+    )
+    prompt = build_prompt(stage)
+    assert json.loads(prompt.messages[1]["content"])["materialIndex"] == [
+        f"材料编号: M1 (evidenceId: {first})",
+        f"材料编号: M2 (evidenceId: {second})",
+    ]
+    markdown = (
+        body(stage.stage.stageKey) + f"\n[材料:M1 p.3] [材料:M1 p.4] [材料:{second} p.1] [材料:M2]"
+    )
+    assert normalize_output(stage, markdown) == markdown.replace("M1", first).replace("M2", second)
+    for invalid in ("M99 p.1", "FAKE p.1", "E p.3", "M2 p.3", "M1 p.1", "empty p.2", "M1 p.3-9"):
+        assert not validate_output(stage, markdown + f"\n[材料:{invalid}]")
+    assert normalize_output(stage, markdown, materials=prompt.materials[:1]) is None
+    full = markdown.replace("材料:", "材料：")
+    padded = full.ljust(20000 - 3 * (len(first) - 2), "字")
+    assert len(normalize_output(stage, padded)) == 20000
+    assert not validate_output(stage, padded + "字")
+    for bad in ("M1 p.99]", "M1 p.3-5]", "M99 p.99]", "M1"):
+        assert not validate_output(stage, markdown + f"\n[材料：{bad}")
+
+
+@pytest.fixture
+def citation_stage():
+    identity = str(uuid4())
+    return StageInput(
+        "run",
+        "v1",
+        WORKFLOWS["problem_definition"][0],
+        1,
+        "query",
+        tuple(dict(evidenceId=identity, page=p, text="evidence") for p in [*range(1, 15), 18, 19]),
+        (),
+        "problem_definition",
+    )
+
+
+@pytest.mark.parametrize(
+    "locator,expected",
+    [
+        *(
+            (prefix + sep + "9", [8, 9])
+            for prefix in ("p.8", "pp.8")
+            for sep in ("-", "–", "—", "~", " – p.")
+        ),
+        ("p.8-8", [8]),
+        ("p.1-10", list(range(1, 11))),
+        *((s, [3, 7]) for s in ("p.3, p.7", "p.3,7", "p.3、p.7", "p.3/p.7", "pp.3, 7")),
+        ("p.6, p.7, p.10", [6, 7, 10]),
+        ("p.2, p.11–12", [2, 11, 12]),
+        ("p.10 表1、p.12", [10, "表1", 12]),
+        ("pp.8–9 §5", [8, 9, "§5"]),
+        ("p.3,7 Table 2", [3, 7, "Table 2"]),
+        *(
+            (f"p.{p} {label}", [p, label])
+            for p, label in [
+                (10, "图7"),
+                (13, "表2"),
+                (13, "Table 2"),
+                (10, "Fig.7"),
+                (10, "Figure 7"),
+                (12, "Tab.1"),
+                (9, "§5"),
+                (9, "§6.4"),
+                (10, "Section 6.1"),
+                (18, "Appendix A"),
+                (18, "附录A"),
+            ]
+        ),
+    ],
+)
+def test_compound_citations(citation_stage, locator, expected):
+    stage = citation_stage
+    identity = stage.materials[0]["evidenceId"]
+    base = body(stage.stage.stageKey) + "\n"
+    canonical = "".join(
+        f"[材料:{identity} p.{p}]" if isinstance(p, int) else f"（{p}）" for p in expected
+    )
+    for key in ("M1", identity):
+        for colon in (":", "："):
+            assert (
+                normalize_output(stage, base + f"[材料{colon}{key} {locator}]") == base + canonical
+            )
+    assert normalize_output(stage, base + canonical) == base + canonical
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "M99 p.8–9",
+        "E p.3,7",
+        "FAKE p.10 图7",
+        "M1 p.99",
+        "M1 p.9-8",
+        "M1 p.1-50",
+        "M1 p.1-11",
+        "M1 p.1-12",
+        "M1 p.14-18",
+        "M1 p.1,15,19",
+        "M1 p.3/p.99",
+        "M1 图7",
+        "M1 Table 2",
+        "M1 p.10 任意长句",
+        "M1 p.8-9 图7 FAKE",
+        "M1 p.9 Appendix FAKE",
+        "M1 p.1,",
+        "M1 p.1,,2",
+        "M1 p.1-",
+        "M1 p.0",
+        "M1 p.999999999",
+        "M1 p.3, M2 p.4",
+    ],
+)
+def test_invalid_compound_rejects_entire_output(citation_stage, bad):
+    base = body(citation_stage.stage.stageKey) + "\n[材料:M1 p.3]"
+    for colon in (":", "："):
+        assert not validate_output(citation_stage, base + f"[材料{colon}{bad}]")
+
+
+def test_compound_citation_expansion_limit(citation_stage):
+    base = body(citation_stage.stage.stageKey) + "\n[材料：M1 pp.8–9 图7]"
+    result = normalize_output(citation_stage, base)
+    padded = base + "字" * (20000 - len(result))
+    assert len(normalize_output(citation_stage, padded)) == 20000
+    assert not validate_output(citation_stage, padded + "字")
+    assert not validate_output(citation_stage, base + "[材料:M1 p.8–9")
+
+
+@pytest.mark.parametrize("bad", [":M99 p.1", ":FAKE p.1", ":E p.1", "：M99 p.99", "：M1 p.99"])
+def test_unknown_alias_rejected_even_alongside_valid_citation(runs, env, go, bad):
+    view, _, _ = local_manifest(runs, env)
+    go.transform = lambda key, text: text + f"\n[材料:M1 p.1] [材料{bad}]"
+    initial, _ = wf.create(runs, view=view)
+    final = wf.get(runs, initial).json()
+    assert final["errorCode"] == "stage_output_invalid" and not final["artifacts"]
+    assert go.calls == ["ingest_evidence"] and attempts(runs)[0]["cost_units"] == COST
+
+
+@pytest.mark.parametrize("gap", ["", " ", "\t", "\u3000"])
+@pytest.mark.parametrize("label", ["Table 2", "Fig. 7", "图7", "§5", "Section 6.4", "附录A"])
+def test_citation_labels_cannot_disguise_duplicate_sections(citation_stage, label, gap):
+    key = citation_stage.stage.stageKey
+    inside = f"[材料:M1 p.1 {label}]"
+    outside = f"[材料:M1 p.1]（{label}）"
+    for marker in (f"[材料:M1 p.1]{gap}（{label}）", f"[材料:M1 p.1]{gap}({label})"):
+        mixed = "\n".join(
+            f"## {heading}\n各次实验均采用同一模型规模和相同硬件预算，比较端到端延迟。"
+            + (inside if index % 2 else marker)
+            for index, heading in enumerate(STAGE_PROMPTS[key].headings)
+        )
+        assert normalize_output(citation_stage, mixed) is None
+        valid = body(key) + "\n" + inside + marker
+        result = normalize_output(citation_stage, valid)
+        assert result and normalize_output(citation_stage, result) == result
+        assert result == normalize_output(citation_stage, valid.replace(inside, outside))
+
+
+@pytest.mark.parametrize("brackets", ["（）", "()"])
+@pytest.mark.parametrize("gap", ["", " ", "\t", "\u3000"])
+def test_label_only_supplement_is_empty(citation_stage, brackets, gap):
+    base = body(citation_stage.stage.stageKey) + "\n## 补充证据\n"
+    labels = "\n".join(
+        f"[材料:M1 p.1]{gap}{brackets[0]}Table {i}{brackets[1]}" for i in range(1, 5)
+    )
+    assert not validate_output(citation_stage, base + labels)
+    assert _substantive_body(labels.replace("]", "]\n")) == "table1table2table3table4"
+    note = "各组实验在相同硬件预算下复测并比较吞吐和延迟"
+    assert _substantive_body(f"[材料:M1 p.1]{gap}{brackets[0]}{note}{brackets[1]}") == note
+
+
+def test_spaced_labels_cannot_disguise_duplicate_sections_in_executor(runs, env, go):
+    view, _, _ = local_manifest(runs, env)
+    go.transform = (
+        lambda key, text: "\n".join(
+            f"## {heading}\n各次实验均采用同一模型规模和相同硬件预算，比较端到端延迟。"
+            + ("[材料:M1 p.1 Table 2]" if i % 2 else "[材料:M1 p.1] （Table 2）")
+            for i, heading in enumerate(STAGE_PROMPTS[key].headings)
+        )
+        + "\n视觉未核查。"
+    )
+    initial, _ = wf.create(runs, view=view)
+    final = wf.get(runs, initial).json()
+    assert final["errorCode"] == "stage_output_invalid" and not final["artifacts"]
+    assert go.calls == ["ingest_evidence"]
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "\n## 补充说明\n" + "".join(f"[材料:M1 p.1]（Table {i}）" for i in range(1, 5)),
+        "\n## 补充证据\n" + "\n".join(f"[材料:M1 p.1] （Table {i}）" for i in range(1, 5)),
+        "\n## 补充说明\n" + "".join(f"[材料:M1 p.1 Table {i}]" for i in range(1, 5)),
+        "".join(f"\n补充说明{i}\n--\n正文" for i in range(4)),
+    ],
+)
+def test_empty_supplement_cannot_reach_next_stage(runs, env, go, suffix):
+    view, _, _ = local_manifest(runs, env)
+    go.transform = lambda key, text: text + suffix
+    initial, _ = wf.create(runs, view=view)
+    final = wf.get(runs, initial).json()
+    assert final["errorCode"] == "stage_output_invalid" and not final["artifacts"]
+    assert go.calls == ["ingest_evidence"]
+
+
+@pytest.mark.parametrize("underline", ["-", "--", "---"])
+def test_setext_boundaries(citation_stage, underline):
+    base = body(citation_stage.stage.stageKey) + "\n[材料:M1]"
+    assert not validate_output(citation_stage, base + f"\n补充说明\n{underline}\n正文")
+    extra = [
+        f"\n补充说明{i}\n{underline}\n应补充真实请求分布与调优次数，排除负载漂移导致的替代解释。"
+        for i in range(4)
+    ]
+    assert validate_output(citation_stage, base + "".join(extra[:3]))
+    assert not validate_output(citation_stage, base + "".join(extra))
+    for line in (
+        "- item",
+        "* item",
+        "+ item",
+        "1. item",
+        "2) item",
+        "> 引用",
+        "|列|",
+        "|---|",
+        "---|---",
+        "",
+    ):
+        assert validate_output(citation_stage, base + f"\n{line}\n{underline}")
+    assert validate_output(citation_stage, base + f"\n~~~\n示例\n{underline}\n~~~")
+
+
+@pytest.mark.parametrize("extra", [1, 2, 3, 4])
+def test_ordered_required_headings_and_supplements(extra):
+    spec = WORKFLOWS["method_design"][1]
+    stage = StageInput(
+        "run", "v1", spec, 1, "query", (dict(evidenceId="abc", text="report"),), (), "method_design"
+    )
+    base = body(spec.stageKey) + "\n[材料:M1]"
+    sections = ["隐含前提与反证", "审稿意见", "材料缺口", "附加说明"]
+    supplements = [
+        f"\n## {heading}\n应补充真实请求分布与调优次数，排除负载漂移导致的替代解释。"
+        for heading in sections
+    ]
+    assert validate_output(stage, base + "".join(supplements[:extra])) == (extra <= 3)
+    setext = [s.replace("## ", "").replace("\n应", "\n---\n应") for s in supplements]
+    assert validate_output(stage, base + "".join(setext[:extra])) == (extra <= 3)
+    assert not validate_output(stage, base + supplements[0] + "".join(setext[1:]))
+    assert not validate_output(stage, base + "\n补充标题\n---\n正文")
+    assert not validate_output(stage, base + "\n##")
+    assert not validate_output(
+        stage, base + "\n##   \n这是一段有充分文字但缺少标题的补充说明内容。"
+    )
+    assert validate_output(stage, base + "\n\n---\n\n|列|\n|---|\n|值|\n~~~\n##\n标题\n---\n~~~")
+    assert validate_output(stage, base.replace("## 基线", supplements[0] + "\n## 基线"))
+    assert not validate_output(stage, base.replace("## 基线", "## 材料缺口"))
+    assert not validate_output(
+        stage,
+        base.replace("## 基线", "## 临时")
+        .replace("## 指标", "## 基线")
+        .replace("## 临时", "## 指标"),
+    )
+    assert not validate_output(stage, base + supplements[0].replace("隐含前提与反证", "基线"))
+    assert not validate_output(stage, base + "\n## 材料缺口\n[材料:M1]")
+    assert not validate_output(stage, base.replace("## 基线", "## 基线\n## 附加说明"))

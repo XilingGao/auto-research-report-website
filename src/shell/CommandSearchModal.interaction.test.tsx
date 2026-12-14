@@ -10,7 +10,7 @@ vi.mock("../pages/report-preview-data", async importOriginal => ({
   ...await importOriginal<typeof import("../pages/report-preview-data")>(),
   useJson: (path?: string) => path === "flow-index.json" ? request.flow : undefined,
 }));
-vi.mock("../features/group-mods/search", () => ({ useModSearchIndex: () => ({ data: { modSearchIndex: [] } }) }));
+vi.mock("../features/group-mods/full-mod-search", () => ({ useFullModSearchIndex: () => ({ data: { modSearchIndex: [] } }) }));
 
 function Location() {
   const location = useLocation();

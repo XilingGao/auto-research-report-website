@@ -21,11 +21,12 @@ it("combines compact report references with independent public and project sourc
   }
   const view = render(<Composer settings={{ ...DEFAULT_PROJECT_SETTINGS, use_reports: true, use_public_daily: false }} />);
   const input = screen.getByRole("textbox", { name: "消息" });
-  fireEvent.click(screen.getByRole("button", { name: "选择技能与引用" }));
+  fireEvent.change(input, { target: { value: "@检索公开资料" } });
   const publicOption = screen.getByRole("option", { name: "@检索公开资料" });
   expect(publicOption.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(publicOption);
   expect(onSelectSkill).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "@报告：" } });
   expect(screen.getByRole("option", { name: "@报告：精简报告标题" }).getAttribute("aria-disabled")).toBe("false");
 
   fireEvent.change(input, { target: { value: "@尾部关键词" } });
@@ -36,11 +37,12 @@ it("combines compact report references with independent public and project sourc
   expect(onAddReference).toHaveBeenCalledExactlyOnceWith(reference);
 
   view.rerender(<Composer settings={{ ...DEFAULT_PROJECT_SETTINGS, use_reports: false, use_public_daily: true }} />);
-  fireEvent.click(screen.getByRole("button", { name: "选择技能与引用" }));
+  fireEvent.change(input, { target: { value: "@报告：" } });
   const blockedReport = screen.getByRole("option", { name: "@报告：精简报告标题" });
   expect(blockedReport.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(blockedReport);
   expect(onAddReference).toHaveBeenCalledTimes(1);
+  fireEvent.change(input, { target: { value: "@检索公开资料" } });
   const enabledPublic = screen.getByRole("option", { name: "@检索公开资料" });
   expect(enabledPublic.getAttribute("aria-disabled")).toBe("false");
   fireEvent.click(enabledPublic);

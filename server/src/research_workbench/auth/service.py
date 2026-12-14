@@ -538,18 +538,27 @@ class AuthService:
                 return response
             return await self._local_response(token)
 
+        async def revoke_session(request, member, **options):
+            async def revoke():
+                return await asyncio.to_thread(
+                    self.store.revoke, cookie(request, self._name("session")), **options
+                )
+
+            runtime = getattr(self.store, "interactive", None)
+            if runtime is not None:
+                return await runtime.mutate(member.user_id, "logout", revoke)
+            return await revoke()
+
         @router.post("/api/session/logout", status_code=204)
         async def logout(request: Request, member: CurrentMember = Depends(require_member)):
-            await asyncio.to_thread(self.store.revoke, cookie(request, self._name("session")))
+            await revoke_session(request, member)
             response = Response(status_code=204)
             self._clear_cookie(response, "session")
             return response
 
         @router.post("/api/session/logout-all", status_code=204)
         async def logout_all(request: Request, member: CurrentMember = Depends(require_member)):
-            await asyncio.to_thread(
-                self.store.revoke, cookie(request, self._name("session")), all_sessions=True
-            )
+            await revoke_session(request, member, all_sessions=True)
             response = Response(status_code=204)
             self._clear_cookie(response, "session")
             return response

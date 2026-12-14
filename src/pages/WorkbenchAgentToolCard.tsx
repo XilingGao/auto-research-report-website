@@ -1,3 +1,4 @@
+import WorkbenchAgentUsage from "./WorkbenchAgentUsage";
 import type { LocalFileAnchor } from "./workbench-local-files-types";
 import { useState, type ReactNode } from "react";
 import WorkbenchMemoryProposal from "./WorkbenchMemoryProposal";
@@ -77,7 +78,7 @@ export function ResearchConfirmCard({ card, projects, standalone, memberRole, us
     <label>时间范围<select aria-label="研究时间范围" value={days} disabled={busy || readonly} onChange={event => setDays(Number(event.target.value) as ResearchDays)}>
       {RESEARCH_DAYS.map(value => <option key={value} value={value}>{value} 天</option>)}</select></label>
     <p className="wb-agent-confirm-eta">预计需要十几分钟。点击开始研究后会消耗 1 次研究次数。</p>
-    {(remaining === 0 || (quota && quota.remainingActive <= 0)) && <p role="status">当前请求次数较多，请稍后再试。</p>}
+    <WorkbenchAgentUsage usage={usage ?? null} confirmation={{ remaining, activeFull: !!quota && quota.remainingActive <= 0 }} />
     {readonly && <p className="wb-agent-readonly-banner">当前账号为只读权限，不能发起研究。</p>}
     {expired && <p role="status">确认已过期，开始研究时将重新核对。</p>}
     {serverCard?.lastErrorCode && <p role="status">上次请求未能执行，请核对后重试。</p>}
@@ -130,12 +131,13 @@ export function ResearchProgressCard({ card, onOpenReport, onRefresh }: { card: 
 }
 export function AgentFailureCard({ failure, onResend, onRefresh, onDismiss, onRetrySupersede, onRetryUncertainTurn, disabled }: { failure: AgentFailureRecord; onResend?: () => void; onRefresh?: () => void; onDismiss?: () => void; onRetrySupersede?: () => void; onRetryUncertainTurn?: () => void; disabled?: boolean }) {
   const titles = { not_sent: "未提交，可重试", status_unknown: "已提交，正在确认", execution_failed: "失败", quota_exceeded: "达到使用上限" };
-  const message = failure.category === "status_unknown" ? "已提交，正在确认状态。请先刷新查看结果，避免重复提交。" : failure.category === "quota_exceeded" ? "当前请求次数较多，请稍后再试。" : /[\u3400-\u9fff]/.test(failure.message) ? failure.message : "请求未能完成，请稍后重试。";
+  const message = failure.category === "status_unknown" && failure.code === "rate_limited"
+    ? "原请求已提交，回答流连接过于频繁。请稍后恢复这个请求。"
+    : failure.category === "status_unknown" ? "已提交，正在确认状态。请先刷新查看结果，避免重复提交。" : /[\u3400-\u9fff]/.test(failure.message) ? failure.message : "请求未能完成，请稍后重试。";
   return <section role="alert" className="wb-agent-failure-card" data-category={failure.category} data-failure-key={failure.key}><h3>{titles[failure.category]}</h3><p>{message}</p>
     <AgentSkillBadge skill={failure.requestedSkill} />
     {failure.category === "status_unknown" && <p>请求可能已被执行。请勿盲目重新发送，以免重复执行或重复计费；请先刷新查看状态。</p>}
     {failure.category === "not_sent" && <p>请求尚未进入执行，可明确重新发送。</p>}
-    {failure.code === "site_budget_exhausted" ? <p>全站试用额度暂不可用，请稍后重试或联系管理员</p> : failure.category === "quota_exceeded" && <p>请稍后再试，或联系管理员。</p>}
     {failure.traceId && <details className="wb-agent-meta"><summary>诊断详情</summary><p>追踪编号：{failure.traceId}</p><p>{failure.code}</p></details>}
     {failure.retryAfterSeconds !== undefined && <p>建议等待 {failure.retryAfterSeconds} 秒后再操作。</p>}
     {failure.category !== "status_unknown" && failure.canResendDraft && onResend && <button disabled={disabled} onClick={onResend}>{failure.category === "not_sent" ? "重新发送" : "明确重试"}</button>}

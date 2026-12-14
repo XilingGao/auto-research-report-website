@@ -15,6 +15,7 @@ from .report_release import (
     ENCODINGS_MANIFEST_SCHEMA,
     HEX64,
     MAX_JSON_BYTES,
+    REPORTS_V2,
     SafeDirectory,
     is_immutable_report_path,
     is_internal_path,
@@ -251,9 +252,17 @@ class WorkbenchStaticFiles:
             raise HTTPException(405)
         snapshot = (
             self.live_reports.acquire()
-            if self.live_reports is not None and name.startswith("word-reports/")
+            if self.live_reports is not None
+            and name.startswith(("word-reports/", "feedback-pages/"))
             else None
         )
+        if (
+            snapshot is not None
+            and name.startswith("feedback-pages/")
+            and snapshot.release_format != REPORTS_V2
+        ):
+            snapshot.release()
+            snapshot = None
         root = None
         descriptors = []
         try:
@@ -293,6 +302,8 @@ class WorkbenchStaticFiles:
             }:
                 media_type += "; charset=utf-8"
             headers = {"ETag": etag, "Content-Type": media_type, "Content-Length": str(size)}
+            if snapshot is not None:
+                headers["X-Reports-Snapshot-Id"] = snapshot.snapshot_id
             if encoding:
                 headers["Vary"] = "Accept-Encoding"
             if compressed:
@@ -328,7 +339,18 @@ class WorkbenchStaticFiles:
                     and scope["method"] in {"GET", "HEAD"}
                 ):
                     message[STATIC_CACHE_MARKER_KEY] = StaticCacheMarker(
-                        self.cache_token, path, cache_tier(path, self.immutable_assets)
+                        self.cache_token,
+                        path,
+                        CacheTier.NO_STORE
+                        if snapshot is not None
+                        and snapshot.release_format == REPORTS_V2
+                        and name
+                        in {
+                            "word-reports/catalog.json",
+                            "word-reports/flow-index.json",
+                            "word-reports/topics.json",
+                        }
+                        else cache_tier(path, self.immutable_assets),
                     )
                 await send(message)
 

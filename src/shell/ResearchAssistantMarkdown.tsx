@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { isSafeHttpUrl } from "../pages/WorkbenchAgentMessage";
+import { isSafeHttpUrl } from "./safe-http-url";
 
 const components: Components = {
   a: ({ href, children }) => href && isSafeHttpUrl(href)
@@ -17,8 +17,10 @@ const components: Components = {
 const remarkPlugins = [remarkGfm];
 
 export default function ResearchAssistantMarkdown({
-  text, onReady,
-}: { text: string; onReady: () => void }) {
-  useLayoutEffect(() => onReady(), [onReady]);
-  return <Markdown skipHtml components={components} remarkPlugins={remarkPlugins}>{text}</Markdown>;
+  text, onReady, literalHtml = false,
+}: { text: string; onReady?: () => void; literalHtml?: boolean }) {
+  useLayoutEffect(() => onReady?.(), [onReady]);
+  // Without a raw-HTML plugin react-markdown renders raw nodes as escaped
+  // React text. Preserve these literal examples in workbench conversations.
+  return <Markdown skipHtml={!literalHtml} components={components} remarkPlugins={remarkPlugins}>{text}</Markdown>;
 }

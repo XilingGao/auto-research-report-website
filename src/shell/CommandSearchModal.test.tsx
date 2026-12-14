@@ -19,7 +19,7 @@ vi.mock("../pages/report-preview-data", async importOriginal => {
     return path === "topics.json" && request.topics ? { path, data: request.topics } : undefined;
   } };
 });
-vi.mock("../features/group-mods/search", () => ({ useModSearchIndex: () => ({ data: { modSearchIndex: [] } }) }));
+vi.mock("../features/group-mods/full-mod-search", () => ({ useFullModSearchIndex: () => ({ data: { modSearchIndex: [] } }) }));
 
 const fixtureProblems = makeAclGraphProblems();
 const topics = (actualIndex as unknown as TopicIndex).topics;
@@ -57,6 +57,13 @@ describe("command search loaded topics and fallback", () => {
 });
 
 describe("pure command search query filtering", () => {
+  it.each(["OPset", "SwiGLU", "冗余清零", "Hydragen", "FlashAttention", "级联注意力"])("finds the operator topic for %s before and after loading", query => {
+    for (const source of [topics, undefined]) {
+      const results = computeCommandSearchResults({ ...inputs, topics: source, query, category: "topic" });
+      expect(results.find(row => row.id === "topic-operator-optimization")?.to).toBe("/topics/operator-optimization");
+    }
+  });
+
   it.each([
     ["EngineTailor", "engine-architecture", "enginetailor"],
     ["2611.37129", "engine-architecture", "enginetailor"],

@@ -1,3 +1,6 @@
+import { WorkbenchAnswerMarkdown, markdownGroups } from "./WorkbenchAnswerMarkdown";
+import { isSafeHttpUrl } from "../shell/safe-http-url";
+export { isSafeHttpUrl } from "../shell/safe-http-url";
 import { agentCitationIdentity } from "./workbench-agent-paragraphs";
 import type { LocalFileAnchor } from "./workbench-local-files-types";
 import type { AgentCitation, AgentMessage, AgentParagraph, StructuredReferenceChip } from "./workbench-agent-contracts";
@@ -16,11 +19,6 @@ function publicReferencePath(reference: StructuredReferenceChip): string | undef
   catch { return; }
 }
 
-export function isSafeHttpUrl(url: string): boolean {
-  if (typeof url !== "string" || url !== url.trim() || !/^https?:\/\//i.test(url) || /[\\\u0000-\u0020\u007f-\u009f]/.test(url)) return false;
-  try { const parsed = new URL(url); return (parsed.protocol === "http:" || parsed.protocol === "https:") && !!parsed.hostname && !parsed.username && !parsed.password; }
-  catch { return false; }
-}
 export function AgentCitations({ citations, onOpenReport, onOpenLocalFile }: { citations: AgentCitation[]; onOpenLocalFile?: (anchor: LocalFileAnchor) => void; onOpenReport?: (id: string, sectionId?: string) => void }) {
   return <ul className="wb-agent-citations" aria-label="回答引用">{citations.map((citation: AgentCitation & { jobId?: string }, index) => {
     const id = citation.jobId || citation.reportId, title = citation.title || citation.sourcePath || `来源 ${index + 1}`;
@@ -55,29 +53,31 @@ function ParagraphAnswer({ paragraphs, ...callbacks }: { paragraphs: AgentParagr
     const identity = agentCitationIdentity(citation);
     if (identity && citation.sourceDeleted) unavailable.add(identity);
   }
-  return <div className="wb-agent-paragraphs">{paragraphs.map((paragraph, index) => {
-    if (!paragraph.text.trim()) return null;
-    const seen = new Set<string>();
-    const sources = paragraph.citations.flatMap(citation => {
-      const identity = agentCitationIdentity(citation), target = paragraphCitationTarget(citation, callbacks);
-      if (!identity || !target || seen.has(identity)) return [];
-      seen.add(identity);
-      if (!numbers.has(identity)) numbers.set(identity, numbers.size + 1);
-      return [{ citation, identity, target: unavailable.has(identity) ? { kind: "deleted" as const } : target, number: numbers.get(identity)! }];
-    });
-    const key = (paragraph as AgentParagraph & { paragraphIndex?: number }).paragraphIndex ?? index;
-    return <div key={key} className="wb-agent-paragraph" data-paragraph-index={key}>
-      <div className="wb-agent-message-body" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{paragraph.text}</div>
-      {sources.length > 0 && <ul className="wb-agent-citations wb-agent-paragraph-citations" aria-label={`第 ${index + 1} 段来源`}>{sources.map(({ citation, identity, target, number }) => {
-        const label = `来源 ${number}`, title = citation.title || citation.sourcePath || undefined;
-        return <li key={identity}>{target.kind === "deleted" ? <span className="wb-agent-citation-unavailable">来源已删除</span>
-          : target.kind === "local" ? <button className="wb-agent-citation-chip" type="button" title={title} onClick={() => callbacks.onOpenLocalFile!(citation as LocalFileAnchor)}>{label}</button>
-          : target.kind === "report" ? <button className="wb-agent-citation-chip" type="button" title={title} onClick={() => callbacks.onOpenReport!(target.id, citation.sectionId)}>{label}</button>
-          : target.kind === "public" ? <Link className="wb-agent-citation-chip" to={target.href} title={title}>{label}</Link>
-          : <a className="wb-agent-citation-chip" href={target.href} title={title} rel="noopener noreferrer" target="_blank">{label}</a>}</li>;
-      })}</ul>}
-    </div>;
-  })}</div>;
+  return <div className="wb-agent-paragraphs">{markdownGroups(paragraphs).map(({ text, parts }) =>
+    <div className="wb-agent-paragraph" key={parts[0].key} data-paragraph-index={parts[0].key}>
+      <WorkbenchAnswerMarkdown text={text} />
+      {parts.map(({ paragraph, index, key }) => {
+        const seen = new Set<string>();
+        const sources = paragraph.citations.flatMap(citation => {
+          const identity = agentCitationIdentity(citation), target = paragraphCitationTarget(citation, callbacks);
+          if (!identity || !target || seen.has(identity)) return [];
+          seen.add(identity);
+          if (!numbers.has(identity)) numbers.set(identity, numbers.size + 1);
+          return [{ citation, identity, target: unavailable.has(identity) ? { kind: "deleted" as const } : target, number: numbers.get(identity)! }];
+        });
+        return <div key={key} data-paragraph-index={key === parts[0].key ? undefined : key}>
+          {sources.length > 0 && <ul className="wb-agent-citations wb-agent-paragraph-citations" aria-label={`第 ${index + 1} 段来源`}>{sources.map(({ citation, identity, target, number }) => {
+            const label = `来源 ${number}`, title = citation.title || citation.sourcePath || undefined;
+            return <li key={identity}>{target.kind === "deleted" ? <span className="wb-agent-citation-unavailable">来源已删除</span>
+              : target.kind === "local" ? <button className="wb-agent-citation-chip" type="button" title={title} onClick={() => callbacks.onOpenLocalFile!(citation as LocalFileAnchor)}>{label}</button>
+              : target.kind === "report" ? <button className="wb-agent-citation-chip" type="button" title={title} onClick={() => callbacks.onOpenReport!(target.id, citation.sectionId)}>{label}</button>
+              : target.kind === "public" ? <Link className="wb-agent-citation-chip" to={target.href} title={title}>{label}</Link>
+              : <a className="wb-agent-citation-chip" href={target.href} title={title} rel="noopener noreferrer" target="_blank">{label}</a>}</li>;
+          })}</ul>}
+        </div>;
+      })}
+    </div>
+  )}</div>;
 }
 export default function WorkbenchAgentMessage({ message, onOpenReport, onOpenLocalFile, streaming = false }: {
   message: AgentMessage; onOpenLocalFile?: (anchor: LocalFileAnchor) => void; onOpenReport?: (id: string, sectionId?: string) => void; streaming?: boolean;
@@ -87,12 +87,19 @@ export default function WorkbenchAgentMessage({ message, onOpenReport, onOpenLoc
     <div className="wb-agent-message-label">{message.role === "user" ? "你" : message.role === "system" ? "系统" : "助手"}{streaming && " · 正在回答"}
       {message.role === "user" && !message.sourceRedacted && <AgentSkillBadge skill={message.requestedSkill} />}
     </div>
-    {message.sourceRedacted ? <><p>该消息引用的原始来源已过期或删除，正文已隐藏。</p>{(message.citations?.some(citation => citation.sourceDeleted) || message.paragraphs?.some(paragraph => paragraph.citations.some(citation => citation.sourceDeleted))) && <p>来源已删除</p>}</> : paragraphAnswer ?
+    {message.sourceRedacted ? <><p>该消息引用的原始来源已过期或删除，正文已隐藏。</p>{(message.citations?.some(citation => citation.sourceDeleted) || message.paragraphs?.some(paragraph => paragraph.citations.some(citation => citation.sourceDeleted))) && <p>来源已删除</p>}</> : <>
+      {message.role === "assistant" && message.answerKind === "retrieval_only" && <aside className="wb-agent-stream-warning">
+        <strong>未生成综合回答，以下仅为检索材料。</strong>
+        <p>可查看原始来源，核对本次用量后，稍后重新提问或修改问题再发送。</p>
+      </aside>}
+      {paragraphAnswer ?
       <ParagraphAnswer paragraphs={message.paragraphs!} onOpenReport={onOpenReport} onOpenLocalFile={onOpenLocalFile} /> : <>
-      <div className="wb-agent-message-body" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.body}</div>
+      {message.role === "assistant" ? <WorkbenchAnswerMarkdown text={message.body} />
+        : <div className="wb-agent-message-body" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message.body}</div>}
       {!!message.references?.length && <AgentReferenceBadges references={message.references} onOpenReport={onOpenReport} />}
       {message.citationNotice && <p className="wb-agent-meta">{message.citationNotice}</p>}
       {!!message.citations?.length && <AgentCitations citations={message.citations} onOpenReport={onOpenReport} onOpenLocalFile={onOpenLocalFile} />}
+      </>}
     </>}
   </article>;
 }

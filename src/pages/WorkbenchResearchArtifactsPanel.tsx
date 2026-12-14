@@ -22,7 +22,10 @@ export type WorkbenchResearchArtifactsPanelProps = ResearchArtifactsScope & {
   canWrite?: boolean;
   renderReportPanel?: (context: ResearchArtifactsSlotContext) => ReactNode;
   renderMarkdown?: (markdown: string) => ReactNode;
-  renderNotesAndArtifacts?: (context: ResearchArtifactsSlotContext) => ReactNode;
+  renderProjectReports?: () => ReactNode;
+  reportFocused?: boolean;
+  onShowRun?: () => void;
+  onMatrix?: () => void;
   evidenceActions?: Pick<ProjectEvidencePanelProps, "onRemove"> & Partial<Pick<ProjectEvidencePanelProps, "onRetry" | "onLoadMore" | "hasMore" | "loading" | "error">>;
   judgmentActions?: {
     onSave: (card: FalsifiableJudgmentCard, input: WriteJudgment, expectedRevision: number) => Promise<unknown>;
@@ -35,18 +38,18 @@ export type WorkbenchResearchArtifactsPanelProps = ResearchArtifactsScope & {
   renderJudgmentTools?: () => ReactNode;
   status?: ReactNode;
 };
-const tabs = ["报告", "证据篮子", "机制矩阵与探新卡", "Skill 产物与运行"] as const;
+const tabs = ["当前成果", "项目资料"] as const;
 export type ResearchArtifactsTab = (typeof tabs)[number];
 export function WorkbenchResearchArtifactsPanel(props: WorkbenchResearchArtifactsPanelProps) {
   return <ArtifactsPanel key={JSON.stringify([props.projectId, props.authzEpoch, props.revocationEpoch ?? 0])} {...props} />;
 }
 function ArtifactsPanel({ projectId, authzEpoch, revocationEpoch = 0, data, skillRunsApi, canWrite = false,
-  renderReportPanel, renderMarkdown, renderNotesAndArtifacts, evidenceActions, judgmentActions, onInvalidated,
+  renderReportPanel, renderMarkdown, renderProjectReports, reportFocused, onShowRun, onMatrix, evidenceActions, judgmentActions, onInvalidated,
   activeTab, onTabChange, renderEvidenceTools, renderJudgmentTools, status }: WorkbenchResearchArtifactsPanelProps) {
-  const [localTab, setLocalTab] = useState<ResearchArtifactsTab>("报告");
+  const [localTab, setLocalTab] = useState<ResearchArtifactsTab>("当前成果");
   const tab = activeTab ?? localTab;
   const setTab = (next: ResearchArtifactsTab) => { setLocalTab(next); onTabChange?.(next); };
-  const [view, setView] = useState<"matrix" | "cards">("matrix");
+  const [view, setView] = useState<"matrix" | "cards">("cards");
   const [kind, setKind] = useState<ProjectEvidencePanelProps["kind"]>("all");
   const [erased, setErased] = useState(false), [guard] = useState(createProjectEpochGuard);
   const id = useId();
@@ -61,9 +64,12 @@ function ArtifactsPanel({ projectId, authzEpoch, revocationEpoch = 0, data, skil
   const context: ResearchArtifactsSlotContext = { projectId, authzEpoch, revocationEpoch, epoch: guard.capture() };
   function erase(notice: SkillRunInvalidation) { guard.advance(); setErased(true); onInvalidated?.(notice); }
   const unavailable = async () => { throw new Error("Read-only view"); };
+  const report = matches ? renderReportPanel?.(context) : null;
+  const hasRun = matches && data.runIds.length > 0;
+  const showRun = hasRun && !(report && reportFocused);
   return <aside className="wb-research-artifacts" aria-label="项目科研产物" data-project-id={projectId}>
     <div className="wb-research-tabs" role="tablist" aria-label="科研产物导航">{tabs.map((label, index) => <button
-      key={label} type="button" role="tab" id={`${id}-tab-${index}`} aria-controls={`${id}-panel-${index}`}
+      key={label} aria-label={label} type="button" role="tab" id={`${id}-tab-${index}`} aria-controls={`${id}-panel-${index}`}
       aria-selected={tab === label} tabIndex={tab === label ? 0 : -1} onClick={() => setTab(label)}
       onKeyDown={event => {
         const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
@@ -72,26 +78,44 @@ function ArtifactsPanel({ projectId, authzEpoch, revocationEpoch = 0, data, skil
       }}>{label}</button>)}</div>
     {status}
     {!matches ? <p role="status">{erased ? "访问已撤销，已清除产物正文与草稿预览。" : "正在等待当前项目的授权数据。"}</p> : tabs.map((label, index) => <div key={label}
-      className="wb-research-tabpanel" role="tabpanel" data-report-panel={index === 0} id={`${id}-panel-${index}`} aria-labelledby={`${id}-tab-${index}`} hidden={tab !== label}>
-      {label === "报告" && (renderReportPanel?.(context) ?? <p>暂无报告，请从项目中选择报告。</p>)}
-      {label === "证据篮子" && <>{renderEvidenceTools?.()}<WorkbenchProjectEvidencePanel projectId={projectId} items={evidence} kind={kind}
-        {...evidenceActions} canWrite={canWrite && !!evidenceActions} onKindChange={setKind} onRemove={evidenceActions?.onRemove ?? unavailable} /></>}
-      {label === "机制矩阵与探新卡" && <>
-        {renderJudgmentTools?.()}
-        <div className="wb-research-actions" role="group" aria-label="判断数据视图">
-          <button type="button" aria-pressed={view === "matrix"} onClick={() => setView("matrix")}>机制矩阵</button>
-          <button type="button" aria-pressed={view === "cards"} onClick={() => setView("cards")}>探新卡</button>
-        </div>
-        {view === "matrix" ? <WorkbenchMechanismMatrix entries={matrix} /> : currentJudgments.map(card => <WorkbenchFalsifiableCard key={`${card.id}:${card.revision}`}
-          card={card} evidence={evidence} history={judgments} readOnly={!canWrite || !judgmentActions}
-          onSave={(input, revision) => judgmentActions?.onSave(card, input, revision) ?? unavailable()}
-          onDelete={revision => judgmentActions?.onDelete(card, revision) ?? unavailable()} />)}
-        {view === "cards" && !judgments.length && <p>暂无当前项目的探新卡。</p>}
+      className="wb-research-tabpanel" role="tabpanel" data-report-panel={index === 0 && !showRun && !!report} id={`${id}-panel-${index}`} aria-labelledby={`${id}-tab-${index}`} hidden={tab !== label}>
+      {index === 0 && <>
+        {report && <div className="wb-active-report" hidden={showRun}>{report}</div>}
+        {!report && !hasRun && <div className="wb-artifact-guide">
+          <h3>从一个问题开始</h3>
+          <p>在对话中输入 @ 选择精读论文或深度研究，也可以从项目资料打开已有报告。</p>
+          <button type="button" onClick={() => setTab("项目资料")}>查看项目资料</button>
+        </div>}
+        {hasRun && !showRun && <button type="button" onClick={onShowRun}>查看本会话成果</button>}
+        {hasRun && <div hidden={!showRun}>
+          <WorkbenchSkillRunPanel projectId={projectId} authzEpoch={authzEpoch} revocationEpoch={revocationEpoch}
+            evidence={evidence} runIds={data.runIds} api={skillRunsApi} canWrite={canWrite} renderMarkdown={renderMarkdown} onInvalidated={erase} />
+        </div>}
       </>}
-      {label === "Skill 产物与运行" && <>
-        <WorkbenchSkillRunPanel projectId={projectId} authzEpoch={authzEpoch} revocationEpoch={revocationEpoch}
-          runIds={data.runIds} api={skillRunsApi} canWrite={canWrite} renderMarkdown={renderMarkdown} onInvalidated={erase} />
-        <section className="wb-research-notes" aria-label="笔记与产物查看">{renderNotesAndArtifacts?.(context) ?? <p>选择笔记或产物后在此查看。</p>}</section>
+      {index === 1 && <>
+        <details className="wb-originals" open={view === "cards"}>
+          <summary>我带来的原文 · {evidence.length}</summary>
+        {renderEvidenceTools?.()}
+        <WorkbenchProjectEvidencePanel projectId={projectId} items={evidence} kind={kind}
+          {...evidenceActions} canWrite={canWrite && !!evidenceActions} onKindChange={setKind} onRemove={evidenceActions?.onRemove ?? unavailable} />
+        </details>
+        <h3>项目留下的成果</h3>
+        {renderProjectReports && <details className="wb-history" open={reportFocused}><summary>历史报告与归档</summary>{renderProjectReports()}</details>}
+        <div className="wb-research-actions" role="group" aria-label="可证伪判断">
+          <button type="button" aria-expanded={view === "matrix"} onClick={() => {
+            if (view === "cards") onMatrix?.();
+            setView(view === "cards" ? "matrix" : "cards");
+          }}>对照矩阵</button>
+          {renderJudgmentTools?.()}
+        </div>
+        <div className="wb-comparison">
+          {view === "matrix" && <WorkbenchMechanismMatrix entries={matrix} evidence={evidence} />}
+          <div>{currentJudgments.map(card => <WorkbenchFalsifiableCard key={`${card.id}:${card.revision}`}
+            card={card} evidence={evidence} history={judgments} readOnly={!canWrite || !judgmentActions}
+            onSave={(input, revision) => judgmentActions?.onSave(card, input, revision) ?? unavailable()}
+            onDelete={revision => judgmentActions?.onDelete(card, revision) ?? unavailable()} />)}
+          {view === "cards" && !judgments.length && <p>暂无当前项目的探新卡。</p>}</div>
+        </div>
       </>}
     </div>)}
   </aside>;

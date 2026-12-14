@@ -25,6 +25,7 @@ from time import monotonic
 from typing import Any
 from uuid import uuid4
 
+from ..interactive_writes import fenced
 from .note_sync import MAX_NOTE_VERSION
 from .replay_scan import FIELD_KINDS, JSON_FIELDS, bounded_rows, reference_pairs, replay_projection
 from .replay_scan import references as _references
@@ -535,28 +536,46 @@ def _scrub_hot(kb_store, db, report_id, now, *, deleted):
                 kb_store._delete_nodes(db, nodes)
 
 
+def _report_candidate(db, report_id, now):
+    source = db.execute(
+        "SELECT * FROM kb_sources WHERE (source_key=? OR source_id=?) AND source_type='report'",
+        (report_id, report_id),
+    ).fetchone()
+    if source is None:
+        return None
+    report_id = source["source_key"]
+    if (
+        source["state"] == "deleted"
+        or db.execute(
+            "SELECT 1 FROM kb_tombstones WHERE source_id=? AND permanently_blocked=1",
+            (report_id,),
+        ).fetchone()
+    ):
+        return None
+    if not _report_unreadable(source, now):
+        return None
+    if source["state"] == "blocked":
+        return None  # retention must never turn a denied source into a readable one
+    return source
+
+
 def apply_report_cold_archive(kb_store, owner_user_id, report_id, *, now=None):
     now = kb_store._now(now)
+    if getattr(kb_store, "interactive", None) is not None:
+        with kb_store.existing_readonly_connection(owner_user_id) as db:
+            db.row_factory = sqlite3.Row
+            if _report_candidate(db, report_id, now) is None:
+                return False
+    return _archive_report(kb_store, owner_user_id, report_id, now=now)
+
+
+@fenced(lambda store, owner_user_id, *args, **kwargs: owner_user_id)
+def _archive_report(kb_store, owner_user_id, report_id, *, now):
     with kb_store.transaction(owner_user_id) as db:
-        source = db.execute(
-            "SELECT * FROM kb_sources WHERE (source_key=? OR source_id=?) AND source_type='report'",
-            (report_id, report_id),
-        ).fetchone()
+        source = _report_candidate(db, report_id, now)
         if source is None:
             return False
         report_id = source["source_key"]
-        if (
-            source["state"] == "deleted"
-            or db.execute(
-                "SELECT 1 FROM kb_tombstones WHERE source_id=? AND permanently_blocked=1",
-                (report_id,),
-            ).fetchone()
-        ):
-            return False
-        if not _report_unreadable(source, now):
-            return False
-        if source["state"] == "blocked":
-            return False  # retention must never turn a denied source into a readable one
         db.execute(
             "UPDATE kb_sources SET state='summary_only',title=?,updated_at=?,readable_until=? WHERE source_key=?",
             (
@@ -668,6 +687,7 @@ def _append_private_journal(kb_store, owner, report_id, now):
         os.fsync(fd)
 
 
+@fenced(lambda store, owner_user_id, *args, **kwargs: owner_user_id)
 def purge_deleted_report(
     kb_store, owner_user_id, report_id, *, now=None, write_private_journal=True
 ):
@@ -807,7 +827,7 @@ def _cold_directory(kb_store, owner, key, *, create=False):
 
 
 @contextmanager
-def _cold_operations_lock(kb_store, owner):
+def _cold_operations_lock(kb_store, owner, *, probe=False):
     """Serialize archive publication and purge across independent pools/processes."""
     identity = (str(kb_store.data_dir), owner)
     held = getattr(_COLD_LOCK_STATE, "owners", None)
@@ -817,7 +837,17 @@ def _cold_operations_lock(kb_store, owner):
         yield
         return
     with private_user_directory(kb_store.data_dir, owner) as directory:
-        fd = _regular_file(directory, ".cold-operations.lock", os.O_RDWR | os.O_CREAT)
+        try:
+            fd = _regular_file(
+                directory, ".cold-operations.lock", os.O_RDONLY if probe else os.O_RDWR | os.O_CREAT
+            )
+        except FileNotFoundError:
+            if not probe:
+                raise
+            # No publisher has initialized the lock yet. A read-only probe
+            # never creates it; the fenced writer always locks and rechecks.
+            yield
+            return
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             held.add(identity)
@@ -831,18 +861,18 @@ def _cold_operations_lock(kb_store, owner):
             os.close(fd)
 
 
-def _remove_unreferenced_archives(kb_store, owner, db):
+def _remove_unreferenced_archives(kb_store, owner, db, *, check_only=False):
     """Discard crash-left staging and uncommitted snapshots under the publication lock."""
     with private_user_directory(kb_store.data_dir, owner) as directory:
         try:
             cold = _private_child(directory, "cold")
         except FileNotFoundError:
-            return
+            return False
         try:
             try:
                 sessions = _private_child(cold, "sessions")
             except FileNotFoundError:
-                return
+                return False
             try:
                 for month in os.listdir(sessions):
                     if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month):
@@ -861,16 +891,20 @@ def _remove_unreferenced_archives(kb_store, owner, db):
                                     (key,),
                                 )
                             if valid:
+                                if check_only:
+                                    return True
                                 fd = _regular_file(month_fd, name, os.O_RDONLY)
                                 os.close(fd)
                                 os.unlink(name, dir_fd=month_fd)
-                        os.fsync(month_fd)
+                        if not check_only:
+                            os.fsync(month_fd)
                     finally:
                         os.close(month_fd)
             finally:
                 os.close(sessions)
         finally:
             os.close(cold)
+    return False
 
 
 @contextmanager
@@ -1500,7 +1534,44 @@ def _payload_records(db, session):
                 yield dict(table=table, row=row)
 
 
+_INACTIVE_SESSION = "deleted_at IS NULL AND archived_at IS NULL AND last_active_at<=? AND NOT EXISTS(SELECT 1 FROM agent_turns t WHERE t.session_id=agent_sessions.session_id AND t.state IN ('prepared','running'))"
+
+
+def _archive_work_pending(kb_store, owner, cutoff):
+    with _cold_errors(), kb_store.existing_readonly_connection(owner) as db:
+        if _one(db, f"SELECT 1 FROM agent_sessions WHERE {_INACTIVE_SESSION} LIMIT 1", (cutoff,)):
+            return True
+        # Ignore in-flight staging files. Only abandoned snapshots or pending
+        # rewrite intents require repair when no session is eligible.
+        with _cold_operations_lock(kb_store, owner, probe=True):
+            try:
+                with (
+                    _intent_directory(kb_store, owner) as directory,
+                    os.scandir(directory) as entries,
+                ):
+                    if any(entry.name.endswith(".json") for entry in entries):
+                        return True
+            except FileNotFoundError:
+                pass
+            return _remove_unreferenced_archives(kb_store, owner, db, check_only=True)
+
+
 def archive_inactive_sessions(kb_store, owner_user_id, *, now=None, inactive_seconds=180 * 86400):
+    if getattr(kb_store, "interactive", None) is not None:
+        now = kb_store._now(now)
+        if type(inactive_seconds) not in (int, float) or inactive_seconds < 0:
+            raise ValueError("invalid inactivity period")
+        if not _archive_work_pending(kb_store, owner_user_id, now - inactive_seconds):
+            return 0
+    # Release all probe handles before waiting on the gate. Re-scan under
+    # the publication lock; the probe never authorizes a mutation.
+    return _archive_pending_sessions(
+        kb_store, owner_user_id, now=now, inactive_seconds=inactive_seconds
+    )
+
+
+@fenced(lambda store, owner_user_id, *args, **kwargs: owner_user_id)
+def _archive_pending_sessions(kb_store, owner_user_id, *, now=None, inactive_seconds=180 * 86400):
     lease = _COLD_BUDGET.acquire(_scratch_bytes(_MAX_LINE_BYTES, _MAX_DECOMPRESSED_BYTES), 0)
     try:
         with (
@@ -1511,9 +1582,19 @@ def archive_inactive_sessions(kb_store, owner_user_id, *, now=None, inactive_sec
             _reconcile_rewrites(kb_store, owner_user_id)
             _remove_unreferenced_archives(kb_store, owner_user_id, db)
             try:
-                return _archive_inactive_sessions(
-                    kb_store, owner_user_id, now=now, inactive_seconds=inactive_seconds
-                )
+                # Cancelling a live turn can persist several updates during
+                # compression. Retry only on generation conflicts, inside the
+                # same fence. Never hold a write transaction over archive I/O.
+                count = 0
+                attempts = 4 if getattr(kb_store, "interactive", None) is not None else 1
+                for _ in range(attempts):
+                    archived, conflicted = _archive_inactive_sessions(
+                        kb_store, owner_user_id, now=now, inactive_seconds=inactive_seconds
+                    )
+                    count += archived
+                    if not conflicted:
+                        break
+                return count
             finally:
                 _remove_unreferenced_archives(kb_store, owner_user_id, db)
     finally:
@@ -1525,10 +1606,11 @@ def _archive_inactive_sessions(kb_store, owner_user_id, *, now, inactive_seconds
     if type(inactive_seconds) not in (int, float) or inactive_seconds < 0:
         raise ValueError("invalid inactivity period")
     count = 0
+    conflicted = False
     with kb_store.connection(owner_user_id) as db:
         candidates = _session_ids(
             db,
-            "deleted_at IS NULL AND archived_at IS NULL AND last_active_at<=? AND NOT EXISTS(SELECT 1 FROM agent_turns t WHERE t.session_id=agent_sessions.session_id AND t.state IN ('prepared','running'))",
+            _INACTIVE_SESSION,
             (now - inactive_seconds,),
         )
         for session_id in candidates:
@@ -1557,14 +1639,18 @@ def _archive_inactive_sessions(kb_store, owner_user_id, *, now, inactive_seconds
                     or current["deleted_at"] is not None
                     or current["archived_at"] is not None
                     or now - current["last_active_at"] < inactive_seconds
-                    or writer.execute("SELECT change_seq FROM agent_kb_meta").fetchone()[0]
-                    != generation
                     or writer.execute(
                         "SELECT 1 FROM agent_turns WHERE session_id=? AND state IN ('prepared','running')",
                         (session_id,),
                     ).fetchone()
                 ):
                     continue  # Unreferenced archive is never visible through the loader.
+                if (
+                    writer.execute("SELECT change_seq FROM agent_kb_meta").fetchone()[0]
+                    != generation
+                ):
+                    conflicted = True
+                    continue
                 writer.execute(
                     "UPDATE agent_sessions SET cold_storage_key=?,cold_sha256=?,archived_at=? WHERE session_id=?",
                     (key, sha, now, session_id),
@@ -1639,7 +1725,7 @@ def _archive_inactive_sessions(kb_store, owner_user_id, *, now, inactive_seconds
                 writer.execute("DELETE FROM agent_turns WHERE session_id=?", (session_id,))
                 kb_store._bump(writer)
                 count += 1
-    return count
+    return count, conflicted
 
 
 def _record_tainted(db, row, targets, now, force_source):

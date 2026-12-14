@@ -79,8 +79,13 @@ export interface AgentSession {
   consentVersion?: string | null; createdAt?: string; lastActiveAt?: string; archivedAt?: string | null; messageCount?: number;
 }
 export interface AgentSessionListPage { sessions: AgentSession[]; total?: number; limit?: number; offset?: number; hasMore?: boolean; }
+export type AnswerKind = "synthesized" | "retrieval_only";
+export function isAnswerKind(value: unknown): value is AnswerKind {
+  return value === "synthesized" || value === "retrieval_only";
+}
 export interface AgentParagraph { text: string; citations: AgentCitation[]; }
 export interface AgentMessage {
+  answerKind?: AnswerKind;
   messageId: string; turnId: string; sessionId: string; role: "user" | "assistant" | "system";
   body: string; sourceRefs: string[]; createdAt: string; sourceRedacted?: boolean;
   paragraphs?: AgentParagraph[];
@@ -107,7 +112,7 @@ export const SAFE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   authz_stale: "权限已更新，请重新登录。", forbidden: "当前无权执行此操作。", not_found: "请求或资料已不可用。",
   idempotency_conflict: "原请求正在核对，请刷新状态。", stream_conflict: "当前连接较多，请刷新状态。",
   stream_resume_unavailable: "执行状态已恢复，部分过程无法回放", stream_start_timeout: "连接未能及时建立，请重新提交请求。",
-  site_budget_exhausted: "全站试用额度暂不可用，请稍后重试或联系管理员", quota_exceeded: "当前请求次数较多，请稍后再试。",
+  site_budget_exhausted: "全站试用额度暂不可用，请稍后重试或联系管理员", quota_exceeded: "当前可用额度不足，请查看用量或联系管理员。",
   rate_limited: "请求较频繁，请稍后再试。", provider_unavailable: "回答服务暂不可用，请稍后重试。",
   answer_timeout: "回答生成超时，已停止本次请求。", answer_stream_interrupted: "回答连接中断，未能完成本次回答。",
   answer_invalid_response: "回答服务返回的数据异常，本次回答未完成。", answer_empty: "回答服务未返回可用正文。",
@@ -120,10 +125,13 @@ export function agentTurnErrorMessage(code: string | null): string {
 }
 export type AgentSkillName = "auto_retrieval" | "kb_decision_search" | "report_section_reader" | "note_lookup" | "feedback_lookup" | "public_daily_search" | "research_query" | "decompose_report" | "compare_reports";
 export type StructuredReferenceKind = "report" | "section" | "note" | "daily_report" | "public_selection" | "local_file";
+// Selection-time UI metadata. Symbol keys survive composer copies but never enter JSON requests.
+export const selectionPageCount = Symbol("selectionPageCount");
 export interface StructuredReferenceChip {
+  [selectionPageCount]?: number;
   id: string; kind: StructuredReferenceKind; label: string; reportId?: string; reportVersion?: string;
   jsonPointer?: string; sectionId?: string; sectionTitle?: string; nodeId?: string; noteId?: string;
-  dailyReportId?: string; studyId?: string; anchor?: string; fileId?: string; parseVersion?: string;
+  dailyReportId?: string; studyId?: string; anchor?: string; fileId?: string; parseVersion?: string; locationId?: string; page?: number;
 }
 export interface RetrievalTraceHit extends Partial<LocalFileAnchor> {
   resourceId: string; text: string; sourceId: string; sourceArchived: boolean; score: number | null;
@@ -152,7 +160,7 @@ export interface AgentSSEPayloads {
   "tool.called": { callId: string; tool: AgentSkillName; status: "started" | "pending_confirmation";
     confirmationHash?: string; argumentsDigest?: string; projectId?: string; query?: string; days?: ResearchDays; confirmationExpiresAt?: number };
   "tool.result": { callId: string; status: "completed" | "pending_confirmation"; result: Record<string, unknown> & { hits?: RetrievalTraceHit[]; mode?: string; sourceArchived?: boolean }; sourceArchived: boolean };
-  "message.delta": { messageId: string; text: string; sourceArchived?: boolean; paragraphIndex?: number };
+  "message.delta": { answerKind?: AnswerKind; messageId: string; text: string; sourceArchived?: boolean; paragraphIndex?: number };
   "citation.attached": AgentCitation & { paragraphIndex?: number };
   "memory.proposed": { proposalId: string; body: string; memoryType?: AgentMemoryType; sourceRefs?: string[] };
   "memory.updated": { memoryId: string; version: number; operation: "created" | "updated" | "confirmed" | "retracted" };

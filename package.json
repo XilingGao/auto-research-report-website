@@ -16,6 +16,7 @@
     "pretest": "npm run check:topic-survey && node scripts/prepare-catalog.mjs && npm run check:group-mods",
     "test:feedback-publication": "node --test scripts/tests/public-feedback-publication.node.mjs",
     "prepare:feedback": "npm run freeze:analysis && npm run freeze:pages && node scripts/check-public-pages.mjs",
+    "prepare:feedback:linux": "bash scripts/prepare-feedback-linux.sh",
     "freeze:pages": "node scripts/freeze-public-pages.mjs",
     "freeze:analysis": "node scripts/freeze-analysis-text.mjs --write",
     "prebuild": "node scripts/check-public-pages.mjs && node scripts/freeze-analysis-text.mjs && npm run check:topic-survey && node scripts/prepare-catalog.mjs && npm run check:group-mods",
@@ -32,13 +33,16 @@
     "@vitejs/plugin-react": "4.4.1",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
+    "dompurify": "3.5.1",
     "lucide-react": "0.468.0",
     "pdfjs-dist": "5.4.624",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "react-markdown": "10.1.0",
     "react-router-dom": "7.18.7",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "@testing-library/react": "16.3.0",

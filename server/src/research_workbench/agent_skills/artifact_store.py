@@ -22,7 +22,6 @@ from ..research_contracts import (
     SkillSseEnvelope,
 )
 from .material_manifest import MaterialManifestStore, revoke_manifest_records
-from .nature_skill_prompts import EXCERPT_BYTES, MATERIAL_BYTES, clip_utf8
 from .run_events import REPLAY_SECONDS, append_event, decode_event
 from .run_revocation import revoke_runs
 from .workflow_specs import workflow
@@ -151,7 +150,7 @@ class ArtifactStore(MaterialManifestStore):
             phase=row["phase"],
             heartbeatAt=iso(row["heartbeat_at"]),
             completedStages=checkpoint.get("completedStages", []),
-            nextStage=checkpoint.get("nextStage"),
+            nextStage=self._visible_next_stage(db, row["run_id"], checkpoint),
             errorCode="source_revoked"
             if row["state"] == "revoked"
             else checkpoint.get("errorCode"),
@@ -247,7 +246,7 @@ class ArtifactStore(MaterialManifestStore):
         ):
             raise fail(409, "quota_exceeded")
 
-    def create_run(self, identity, session, body):
+    def create_run(self, identity, session, body, *, confirmation=None):
         try:
             stages = workflow(body.skillKey, body.workflowVersion)
         except ValueError:
@@ -264,24 +263,54 @@ class ArtifactStore(MaterialManifestStore):
             self._session_project(db, session, manifest_row["study_id"])
             if manifest_row["session_id"] != session:
                 raise fail(404, "not_found")
-            view = self.verify_manifest_before_consume(
-                body.manifestId,
-                manifest_row["digest"],
-                manifest_row["revision"],
-                writer=writer,
-                owner=identity.owner,
-            )
-            if view.manifest.mode != "local_skill":
-                raise fail(409, "local_skill_manifest_required")
             prior = db.execute(
                 "SELECT * FROM agent_skill_runs WHERE request_key=?", (body.requestKey,)
             ).fetchone()
-            if prior:
-                if json.loads(prior["checkpoint_json"]).get("requestDigest") != digest:
-                    raise fail(409, "request_key_conflict")
-                return self._run_view(db, prior, view.manifest), False
-            if self._request_key_used(db, body.requestKey):
+            if prior and json.loads(prior["checkpoint_json"]).get("requestDigest") != digest:
                 raise fail(409, "request_key_conflict")
+            if not prior and self._request_key_used(db, body.requestKey):
+                raise fail(409, "request_key_conflict")
+            self._check_confirmation_key(
+                db,
+                body.requestKey,
+                body.manifestId,
+                confirmation=confirmation,
+                epoch=identity.epoch,
+            )
+            gate = (body.manifestId, manifest_row["digest"], manifest_row["revision"])
+            if confirmation:
+                expected = (
+                    body.manifestId,
+                    confirmation.expectedDigest,
+                    confirmation.expectedRevision,
+                )
+                if prior and expected != gate:
+                    raise fail(409, "request_key_conflict")
+                gate = expected
+            if (
+                not prior
+                and db.execute(
+                    "SELECT 1 FROM agent_skill_runs r JOIN agent_skill_stage_attempts a ON a.run_id=r.run_id "
+                    "WHERE r.manifest_id=? AND a.billing_state='unknown_pending'",
+                    (body.manifestId,),
+                ).fetchone()
+            ):
+                raise fail(409, "billing_reconciliation_required")
+            if confirmation and not prior:
+                self._confirm_explicit(
+                    body.manifestId,
+                    confirmation,
+                    writer=writer,
+                    owner=identity.owner,
+                    starting=True,
+                )
+            view = self.verify_manifest_before_consume(*gate, writer=writer, owner=identity.owner)
+            if view.manifest.mode != "local_skill":
+                raise fail(409, "local_skill_manifest_required")
+            if prior:
+                return self._run_view(db, prior, view.manifest), False
+            if not confirmation and not self._excerpts(db, view.manifest):
+                raise fail(422, "no_readable_material")
             self._quota(control, identity.owner, db)
             run_id, now = str(uuid4()), self.clock()
             checkpoint = dict(
@@ -318,14 +347,6 @@ class ArtifactStore(MaterialManifestStore):
         )
 
     @staticmethod
-    def _request_key_used(db, key):
-        return any(
-            row["request_key"] == key
-            or key in json.loads(row["checkpoint_json"]).get("resumeKeys", {})
-            for row in db.execute("SELECT request_key,checkpoint_json FROM agent_skill_runs")
-        )
-
-    @staticmethod
     def _unknown(db, run_id):
         return bool(
             db.execute(
@@ -333,6 +354,10 @@ class ArtifactStore(MaterialManifestStore):
                 (run_id,),
             ).fetchone()
         )
+
+    def _visible_next_stage(self, db, run_id, checkpoint):
+        # Keep the durable resume point intact for a later reconciled attempt.
+        return None if self._unknown(db, run_id) else checkpoint.get("nextStage")
 
     def resume_run(self, identity, run_id, body):
         with self.access(identity, run_id, write=True) as (db, control, row, manifest):
@@ -346,6 +371,7 @@ class ArtifactStore(MaterialManifestStore):
                 return self._run_view(db, row, manifest), False
             if self._request_key_used(db, body.requestKey):
                 raise fail(409, "request_key_conflict")
+            self._check_confirmation_key(db, body.requestKey)
             if row["revision"] != body.expectedRevision:
                 raise fail(409, "revision_conflict")
             if self._unknown(db, run_id):
@@ -394,7 +420,9 @@ class ArtifactStore(MaterialManifestStore):
                 run_id,
                 "run.terminal",
                 dict(
-                    state="cancelled", nextStage=checkpoint.get("nextStage"), errorCode="cancelled"
+                    state="cancelled",
+                    nextStage=self._visible_next_stage(db, run_id, checkpoint),
+                    errorCode="cancelled",
                 ),
                 self.clock(),
             )
@@ -507,67 +535,37 @@ class ArtifactStore(MaterialManifestStore):
                 (lease.run_id, row["workflow_version"], spec.stageKey, attempt, lease.epoch),
             )
 
+    def _record_excerpts(self, db, manifest, spec, materials):
+        grouped = {}
+        for item in materials:
+            grouped.setdefault(item["evidenceId"], []).append(item)
+        for receipt in manifest.receipts:
+            parts = grouped.get(receipt.evidenceId)
+            if not parts:
+                if receipt.status != "consumed":
+                    receipt.status, receipt.reason = "excluded", "not_in_stage_context"
+                    receipt.consumedDigest, receipt.consumerStage = None, None
+                continue
+            receipt.status, receipt.reason = "consumed", None
+            receipt.consumerStage = spec.stageKey
+            # Preserve the single-excerpt contract, bind every coordinate for multiple excerpts.
+            content = parts[0]["text"] if len(parts) == 1 else canonical(parts)
+            receipt.consumedDigest = hashlib.sha256(content.encode()).hexdigest()
+        body = json.loads(self._row(db, manifest.id)["body_json"])
+        body["receipts"] = [r.model_dump() for r in manifest.receipts]
+        db.execute(
+            "UPDATE agent_material_manifests SET body_json=? WHERE manifest_id=?",
+            (canonical(body), manifest.id),
+        )
+
     def read_materials(self, identity, lease, spec, *, record_consumption=True):
-        """Read only the selected local location; never claim metadata was read text."""
         with self.fenced(identity, lease) as values:
             if values is None:
                 return None
-            db, _, row, manifest = values
-            materials, receipts = [], {r.evidenceId: r for r in manifest.receipts}
-            total = 0
-            for material in manifest.materials:
-                if not material.selected or material.exclusionReason is not None:
-                    continue
-                receipt = receipts[material.evidenceId]
-                if (
-                    not material.sourceKey.startswith("local_file:")
-                    or not material.locator.locationId
-                ):
-                    if receipt.status != "consumed":
-                        receipt.status, receipt.reason = "excluded", "no_local_text_location"
-                    continue
-                location = db.execute(
-                    "SELECT substr(text,1,?) FROM local_file_locations_read WHERE location_id=? AND file_id=? AND parse_version=?",
-                    (
-                        200_001 if record_consumption else EXCERPT_BYTES + 1,
-                        material.locator.locationId,
-                        material.sourceKey[11:],
-                        material.pinnedRevision,
-                    ),
-                ).fetchone()
-                text = location[0] if location else ""
-                if not isinstance(text, str) or not text.strip():
-                    receipt.status, receipt.reason = "excluded", "local_text_empty"
-                    continue
-                original = text
-                if not record_consumption:
-                    text = clip_utf8(text, min(EXCERPT_BYTES, MATERIAL_BYTES - total))
-                    if not text.strip():
-                        continue
-                total += len(text) if record_consumption else len(text.encode())
-                if total > 200_000:
-                    raise fail(422, "material_context_too_large")
-                materials.append(
-                    dict(
-                        evidenceId=material.evidenceId,
-                        locationId=material.locator.locationId,
-                        page=material.locator.page,
-                        parseVersion=material.pinnedRevision,
-                        truncated=text != original,
-                        text=text,
-                    )
-                )
-                if record_consumption:
-                    receipt.status, receipt.reason = "consumed", None
-                    receipt.consumerStage = spec.stageKey
-                    receipt.consumedDigest = hashlib.sha256(text.encode()).hexdigest()
-            manifest.receipts = list(receipts.values())
-            old = json.loads(self._row(db, manifest.id)["body_json"])
-            old["receipts"] = [r.model_dump() for r in manifest.receipts]
-            db.execute(
-                "UPDATE agent_material_manifests SET body_json=? WHERE manifest_id=?",
-                (canonical(old), manifest.id),
-            )
+            db, _, _, manifest = values
+            materials = self._excerpts(db, manifest)
+            if record_consumption:
+                self._record_excerpts(db, manifest, spec, materials)
             return materials
 
     def model_context(self, identity, lease, spec, attempt):
@@ -612,57 +610,10 @@ class ArtifactStore(MaterialManifestStore):
             self.ledger.control_call(
                 self.control.extend_turn_reservation, call["turn_id"], db=control
             )
-            injected = {m["evidenceId"]: m for m in materials}
-            eligible = {
-                m.evidenceId: m
-                for m in manifest.materials
-                if m.selected and m.exclusionReason is None
-            }
-            if set(injected) - set(eligible):
+            if not materials or list(materials) != self._excerpts(db, manifest):
                 raise fail(409, "source_unavailable")
             previous_receipts = [r.model_dump() for r in manifest.receipts]
-            for receipt in manifest.receipts:
-                material, excerpt = (
-                    eligible.get(receipt.evidenceId),
-                    injected.get(receipt.evidenceId),
-                )
-                if excerpt is None:
-                    if receipt.status != "consumed":
-                        receipt.status, receipt.reason = "excluded", "not_in_stage_context"
-                        receipt.consumedDigest, receipt.consumerStage = None, None
-                    continue
-                if (
-                    not material.sourceKey.startswith("local_file:")
-                    or material.locator.locationId != excerpt["locationId"]
-                ):
-                    raise fail(409, "source_unavailable")
-                current = db.execute(
-                    "SELECT substr(text,1,?) FROM local_file_locations_read WHERE location_id=? AND file_id=? AND parse_version=?",
-                    (
-                        EXCERPT_BYTES + 1,
-                        material.locator.locationId,
-                        material.sourceKey[11:],
-                        material.pinnedRevision,
-                    ),
-                ).fetchone()
-                text = excerpt["text"]
-                if (
-                    not isinstance(text, str)
-                    or not text.strip()
-                    or len(text.encode()) > EXCERPT_BYTES
-                    or not current
-                    or not current[0].startswith(text)
-                ):
-                    raise fail(409, "source_unavailable")
-                receipt.status, receipt.reason = "consumed", None
-                receipt.consumerStage = spec.stageKey
-                receipt.consumedDigest = hashlib.sha256(text.encode()).hexdigest()
-            body = json.loads(self._row(db, manifest.id)["body_json"])
-            body["receipts"] = [receipt.model_dump() for receipt in manifest.receipts]
-            db.execute(
-                "UPDATE agent_material_manifests SET body_json=? WHERE manifest_id=?",
-                (canonical(body), manifest.id),
-            )
+            self._record_excerpts(db, manifest, spec, materials)
             db.execute(
                 "UPDATE agent_skill_stage_attempts SET billing_state='unknown_pending' WHERE run_id=? AND workflow_version=? AND stage=? AND attempt=? AND lease_epoch=?",
                 (lease.run_id, row["workflow_version"], spec.stageKey, attempt, lease.epoch),
@@ -872,7 +823,7 @@ class ArtifactStore(MaterialManifestStore):
             "run.terminal",
             dict(
                 state=state,
-                nextStage=checkpoint.get("nextStage"),
+                nextStage=self._visible_next_stage(db, lease.run_id, checkpoint),
                 errorCode=checkpoint.get("errorCode"),
             ),
             self.clock(),

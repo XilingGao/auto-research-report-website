@@ -9,6 +9,16 @@ import { stageDistribution } from "./selectors";
 export function External({href,children}:{href:string;children:React.ReactNode}) {
  const url=publicUrl(href);return url?<a href={url} target="_blank" rel="noopener noreferrer">{children}</a>:<span>{children}</span>;
 }
+export function PyramidKvMmluEvidence() {
+ return <section className="gm-mod-questions">
+    <h2>MMLU-Pro · 短输入未触发 PyramidKV 压缩</h2>
+    <p>Qwen3.5-35B-A3B BF16、910B2、TP2。12,032 条提示长度为 898–2,910 token，低于该配置超过 4,096 token 的准入条件。固定 70 题上，关闭与开启压缩分别答对 56 题和 55 题，两组压缩提交均为 0。</p>
+    <p>该配对用于核对未触发条件。单题答案变化的原因尚未确定。</p>
+    <a className="gm-back" href="https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/blob/a9598f74a4dad857e9cce6a55821bce2ef1347db/reports/pyramidkv-rc2-mmlu-20261201/contract.json">负载版本与运行契约</a>
+    {" · "}<a className="gm-back" href="https://github.com/vLLM-HUST/llm-workloads-and-benchmarks/tree/a9598f74a4dad857e9cce6a55821bce2ef1347db/reports/pyramidkv-rc2-mmlu-20261201">公开配对实测</a>
+    {" · "}<a className="gm-back" href="https://github.com/intellistream/llm-workload-mod-evidence/blob/0542b5783dc53e765e655606d65ce9302795b707/docs/evidence/pyramidkv-mmlu-pro-rc2.md">研究记录（需仓库权限）</a>
+   </section>;
+}
 export function Badge({children,tone=""}:{children:React.ReactNode;tone?:string}){return <span className={"gm-badge "+tone}>{children}</span>;}
 export function CommunityIdentity({source,compact=false}:{source:Source;compact?:boolean}) {
  const status=source.kind==="pr"?(source.version.merged?"已合入":source.version.state==="closed"?"已关闭，未合入":source.version.draft?"草稿，未合入":source.version.state==="open"?"开放，未合入":"合入状态未记录"):String(source.version.edition||"固定论文版本");

@@ -134,6 +134,8 @@ def test_session_dtos_rename_and_index(env):
     assert set(detail) == SESSION_FIELDS | {"messages", "turns", "turnsNextCursor"}
     assert detail["messageCount"] == len(detail["messages"]) == 2
     for message in detail["messages"]:
+        # The empty store returned no excerpts. Neither user text nor an empty
+        # lookup is a materials-only answer.
         assert set(message) == MESSAGE_FIELDS
         assert message["turnId"] == turn["turnId"] and message["sessionId"] == env.session
         assert message["createdAt"].endswith("Z") and isinstance(message["sourceRefs"], list)

@@ -117,16 +117,12 @@ describe("snapshot-based filtering and navigation",()=>{
    expect(positions).toEqual([...positions].sort((a,b)=>a-b));
   }
  });
- it("preserves filters and explicit snapshot in detail/return URLs and only clears filters on reset",()=>{
+ it("preserves the snapshot and its filters when returning from an archived detail URL",()=>{
   const data=fixture(),query=new URLSearchParams({stage:"prefill",kind:"runtime_mod",q:"Fixture",snapshot:row.snapshotId,relationStatus:"supported"});
   const href=groupHref("fixture",query,{view:"compare",relation:"rel-a"});
   const html=render(href,data);
   const back=links(html).find(a=>a.text==="返回 MOD 目录与筛选")!;
-  const backQuery=new URLSearchParams(back.href.split("?")[1]);
-  expect(backQuery.toString()).toBe(query.toString());
-  const restored=render(back.href,data);
-  expect(restored).toContain('<option value="prefill" selected="">');
-  expect(restored).toContain("共 3 次 MOD 与环节关联");
+  expect(back.href).toBe("/group-mods?" + query.toString());
   expect(resetModFilters(new URLSearchParams(href.split("?")[1])).toString()).toBe("snapshot="+row.snapshotId);
   expect(resetModFilters(new URLSearchParams({stage:"decode"})).size).toBe(0);
   expect(query.get("stage")).toBe("prefill");
@@ -296,7 +292,7 @@ describe("research body, review states and legacy routes",()=>{
   expect(filterMods(data,new URLSearchParams({relationStatus:"rejected"})).map(m=>m.id)).toEqual([mainId]);
   expect(articles(render("/group-mods",data))[0]).toContain("社区对照待整理");
  });
- it("keeps three main links, source history, old views and question deep links usable",()=>{
+ it("keeps the archive directory, source history and question deep links usable",()=>{
   const data=fixture(),directory=render("/group-mods",data);
   const nav=directory.match(/<nav class="gm-nav"[^>]*>[\s\S]*?<\/nav>/)![0];
   expect(links(nav).map(a=>a.text)).toEqual(["MOD 与社区 PR","后续研究问题","来源与口径"]);
@@ -388,7 +384,7 @@ describe("eight-stage scope and immutable legacy compatibility",()=>{
    expect(html).not.toContain("已忽略无效筛选");
    expect(stageDistribution(data).total).toBe(3);
    const href=groupHref("fixture",new URLSearchParams({stage,snapshot:row.snapshotId}),{view:"overview"});
-   expect(links(render(href,data)).find(a=>a.text==="返回 MOD 目录与筛选")!.href).toContain("stage="+stage);
+   expect(links(render(href,data)).find(a=>a.text==="返回 MOD 目录与筛选")!.href).toBe("/group-mods?stage="+stage+"&snapshot="+row.snapshotId);
   }
   expect(filterMods(data,new URLSearchParams({stage:"resource_reclaim"}))).toEqual([]);
  });

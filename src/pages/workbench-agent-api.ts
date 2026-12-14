@@ -2,7 +2,7 @@ import { normalizeAgentParagraphs } from "./workbench-agent-paragraphs";
 import { WorkbenchApi } from "./workbench-api";
 import { AGENT_SKILL_LABELS, normalizeRequestedSkill } from "./workbench-agent-skills";
 import {
-  AgentApiError, createAgentAuthProvider, isAgentAbortError,
+  isAnswerKind, AgentApiError, createAgentAuthProvider, isAgentAbortError,
   type AgentClientAuthProvider, type AgentSession, type AgentSessionDetail, type AgentSessionListPage,
   type AgentMessage, type AgentTurn, type AgentUsageSummary, type CreateAgentTurnInput, type MemoryMode,
   type ProjectKnowledgeSettings, type ResearchCard, type ResearchDays, type AgentWriteOptions,
@@ -296,6 +296,7 @@ export function normalizeAgentSessionDetail(value: unknown, expectedSessionId?: 
     const stamp = row.createdAt ?? row.created_at;
     const createdAt = typeof stamp === "number" ? new Date(stamp * 1000).toISOString() : requiredString(stamp);
     if (!Number.isFinite(Date.parse(createdAt))) throw new Error("Invalid timestamp");
+    if (row.answerKind !== undefined && !isAnswerKind(row.answerKind)) throw new Error("Invalid answer kind");
     const redacted = row.sourceRedacted ?? row.source_redacted;
     if (redacted !== undefined && typeof redacted !== "boolean") throw new Error("Invalid redaction");
     if (row.citations !== undefined && !Array.isArray(row.citations)) throw new Error("Invalid citations");
@@ -304,6 +305,7 @@ export function normalizeAgentSessionDetail(value: unknown, expectedSessionId?: 
       messageId, turnId, sessionId: owner, role: row.role as AgentMessage["role"],
       body: redacted ? "" : requiredString(row.body), sourceRefs: redacted ? [] : refs, createdAt,
       requestedSkill: !redacted && row.role === "user" ? normalizeRequestedSkill(row.requestedSkill) : null,
+      ...(!redacted && row.role === "assistant" && row.answerKind ? { answerKind: row.answerKind } : {}),
       ...(redacted !== undefined ? { sourceRedacted: redacted } : {}),
       ...(!redacted && row.paragraphs !== undefined ? { paragraphs: normalizeAgentParagraphs(row.paragraphs) } : {}),
       ...(!redacted && row.citations !== undefined ? { citations: row.citations as AgentMessage["citations"] } : {}),

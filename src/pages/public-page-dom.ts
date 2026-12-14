@@ -48,6 +48,12 @@ export function publicPageRoute(hash: string) {
     query.delete("problem");
     query.set("panel", "materials");
   }
+  const researchMod = input.get("researchMod") ?? "";
+  if (path === "/group-mods" && !query.has("snapshot") && /^[a-z0-9-]+$/.test(researchMod)) {
+    if (input.get("view") === "research-community" || input.get("view") === "research") query.delete("view");
+    query.set("researchMod", researchMod);
+    if (input.get("section") === "compare") query.set("section", "compare");
+  }
   if (path === "/topics/aclgraph" && input.get("panel") === "materials") {
     for (const name of ["panel", "q", "kind"]) {
       const value = input.get(name);

@@ -232,6 +232,8 @@ data: {"v":1,"turnId":"<turn_uuid>","seq":12,"at":"<UTC ISO8601 Z>","payload":{"
 开始流后用 error 再 turn.completed；
 授权已失效则直接关闭，不再向失效主体发送内容事件。安全 traceId 只关联无内容运维元数据。
 
+创建普通问答因额度被拒时，HTTP 429 保留 `detail.code=quota_exceeded`，并在 `detail.reason` 返回具体原因。每日次数、token 或费用预算不足时返回 `daily_quota_limit`；预算充足但执行槽已满时返回 `active_execution_limit`。执行结束并释放槽后，待核对费用仍计入预算。回答流连接触发短时频控时返回 `rate_limited`，客户端稍后可重新连接原 turn。
+
 Last-Event-ID 必须属于当前 owner/turn 且 seq 不超前；有界重放最多保留最近 10 分钟/1000 事件，
 任一上限先到即裁剪。有效游标重放后继续 live，已经 terminal 可重放到终事件再关闭；
 过旧/超前游标返回 409 `stream_resume_unavailable`，不能自动新建 turn。

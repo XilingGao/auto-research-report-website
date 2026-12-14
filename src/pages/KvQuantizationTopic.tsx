@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { createPath, Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router-dom";
 import { ArrowDown } from "lucide-react";
 import AclGraphAnalysis from "./AclGraphAnalysis";
 import KvShareLink from "./KvShareLink";
@@ -468,23 +468,54 @@ function KvQuantizationGuide({ selection, change }: { selection: GuideSelection;
   </article>;
 }
 
+type PendingGuideSelection = { location: string; selection: GuideSelection; destinations: string[] };
+
+// A burst can produce several replacements before HashRouter renders any of them.
+// Acknowledge older replacements without discarding the newer controls. A POP or
+// an unrelated navigation always restores the selection from the URL instead.
+function reconcileGuideSelection(pending: PendingGuideSelection | undefined, location: string, destination: string, action: string) {
+  if (!pending || pending.location === location) return pending;
+  const acknowledged = action === "REPLACE" ? pending.destinations.lastIndexOf(destination) : -1;
+  if (acknowledged < 0 || acknowledged === pending.destinations.length - 1) return undefined;
+  return { ...pending, location, destinations: pending.destinations.slice(acknowledged + 1) };
+}
+
 export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
   const [query] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const navigationType = useNavigationType();
+  const destination = createPath(location);
+  const locationId = location.key + ":" + destination;
+  const [pendingSelection, setPendingSelection] = useState<PendingGuideSelection>();
+  const pendingSelectionRef = useRef<PendingGuideSelection | undefined>(undefined);
+  const pending = reconcileGuideSelection(pendingSelection, locationId, destination, navigationType);
   const { section, problemId, cardId, normalizedParams } = resolveAclGraphSearch(query, kvQuantizationProblems);
-  const selection = readGuideSelection(query);
+  const urlSelection = readGuideSelection(query);
+  const selection = pending?.selection ?? urlSelection;
   const editing = useRef(false);
+  useEffect(() => {
+    pendingSelectionRef.current = reconcileGuideSelection(pendingSelectionRef.current, locationId, destination, navigationType);
+    setPendingSelection(value => reconcileGuideSelection(value, locationId, destination, navigationType));
+  }, [locationId, destination, navigationType]);
   if (section === "guide") {
-    guideParams(selection).forEach((value, name) => normalizedParams.append(name, value));
+    // Canonicalization follows the actual URL, not the optimistic controls.
+    guideParams(urlSelection).forEach((value, name) => normalizedParams.append(name, value));
   } else if (normalizedParams.has("panel") && query.get("kind") === "experiment") {
     normalizedParams.set("kind", "experiment");
   }
   const canonical = normalizedParams.toString();
   const change: ChangeSelection = (fields, anchor) => {
+    const latest = reconcileGuideSelection(pendingSelectionRef.current, locationId, destination, navigationType);
+    const base = latest?.selection ?? urlSelection;
+    const next = readGuideSelection(guideParams({ ...base, ...fields }));
     const params = new URLSearchParams();
     query.forEach((value, name) => { if (/^utm_/i.test(name)) params.append(name, value); });
-    guideParams({ ...selection, ...fields }).forEach((value, name) => params.append(name, value));
+    guideParams(next).forEach((value, name) => params.append(name, value));
+    const target = { pathname: location.pathname, search: "?" + params.toString(), hash: "#" + anchor };
+    const updated = { location: locationId, selection: next, destinations: [...(latest?.destinations ?? []), createPath(target)] };
+    pendingSelectionRef.current = updated;
+    setPendingSelection(updated);
     // Keep the control under the pointer while updating the shareable URL.
     editing.current = true;
     navigate({ search: params.toString(), hash: "#" + anchor }, { replace: true, preventScrollReset: true });
@@ -493,7 +524,7 @@ export default function KvQuantizationTopic({ topic }: { topic: Topic }) {
   const focusId = fragment === "kv-platforms" && selection.opened.length === 1
     ? "kv-" + selection.opened[0] : fragment;
   useEffect(() => {
-    if (editing.current) {
+    if (editing.current || pending || (navigationType === "REPLACE" && pendingSelection?.destinations.includes(destination))) {
       editing.current = false;
       return;
     }

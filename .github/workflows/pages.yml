@@ -101,8 +101,8 @@ jobs:
         run: |
           "$RUNNER_TEMP/backend-venv/bin/python" server/scripts/ci_backend_shard.py "$RUNNER_TEMP/backend-collections" --count 3 --workers 2
           "$RUNNER_TEMP/backend-venv/bin/python" -m pytest -c server/pyproject.toml server/scripts/test_ci_backend_shard.py
-          "$RUNNER_TEMP/backend-venv/bin/ruff" check server/src server/tests server/scripts/ci_backend_shard.py server/scripts/test_ci_backend_shard.py
-          "$RUNNER_TEMP/backend-venv/bin/ruff" format --check server/src server/tests server/scripts/ci_backend_shard.py server/scripts/test_ci_backend_shard.py
+          "$RUNNER_TEMP/backend-venv/bin/ruff" check server/src server/tests server/scripts/ci_backend_shard.py server/scripts/test_ci_backend_shard.py scripts/sync_live_reports.py server/setup.py server/scripts/build-backend.py
+          "$RUNNER_TEMP/backend-venv/bin/ruff" format --check server/src server/tests server/scripts/ci_backend_shard.py server/scripts/test_ci_backend_shard.py scripts/sync_live_reports.py server/setup.py server/scripts/build-backend.py
 
       - name: Package the standalone website backend
         run: |
@@ -268,13 +268,15 @@ jobs:
           else
             npx playwright-core install --with-deps chromium
           fi
+      - name: Verify original report navigation in Chromium
+        run: node --test scripts/tests/workbench-report-preview.node.mjs
       - name: Verify new topics, revisions and historical feedback links
         run: npm run test:feedback-publication
       - name: Archive updated reader views for a reviewed report import
         if: steps.request.outputs.publish_report == 'true'
         run: |
           if ! node scripts/check-public-pages.mjs; then
-            npm run prepare:feedback
+            npm run prepare:feedback:linux
           fi
       - run: npm run build
 

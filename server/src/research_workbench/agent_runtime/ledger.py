@@ -23,6 +23,7 @@ from ..agent_storage.control_schema import (
     UNRECONCILED_AGENT_CALL,
     UNVERIFIABLE_WRITE_OFF_ERROR,
     ControlStoreError,
+    TurnAdmissionLimit,
 )
 from ..agent_storage.optional_work import lock_scope
 from .sse import (
@@ -93,7 +94,10 @@ class AgentLedgerManager:
                     code = "forbidden"
                 if code in {"turn_state_conflict", "turn_already_started", "usage_unreconciled"}:
                     code = "idempotency_conflict"
-                raise fail(code if code in ERROR_STATUS else "internal_error") from None
+                error = fail(code if code in ERROR_STATUS else "internal_error")
+                if isinstance(exc, TurnAdmissionLimit):
+                    error.detail["reason"] = exc.reason
+                raise error from None
             except sqlite3.OperationalError as exc:
                 from ..agent_storage.optional_work import deadline as optional_deadline
 

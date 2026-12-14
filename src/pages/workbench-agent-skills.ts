@@ -1,10 +1,10 @@
 import type { AgentSkillName } from "./workbench-agent-contracts";
 
 export const NATURE_SKILLS = {
-  paper_reading: { label: "精读论文", description: "背景–问题–机制–实验因果链与组会 PPT 大纲" },
-  problem_definition: { label: "定义问题", description: "现实边界线、限制墙与六字段破局路线卡" },
-  method_design: { label: "设计方法", description: "同预算强基线与最小先否证实验计划" },
-  review_diagnosis: { label: "审稿诊断", description: "主张–证据盘点与审稿诊断" },
+  paper_reading: { label: "精读论文", description: "拆解因果链，整理组会提纲" },
+  problem_definition: { label: "定义问题", description: "找出研究缺口，形成探新卡" },
+  method_design: { label: "设计方法", description: "对齐基线，设计验证实验" },
+  review_diagnosis: { label: "审稿诊断", description: "核对证据，指出论证漏洞" },
 } as const;
 export type NatureSkillKey = keyof typeof NATURE_SKILLS;
 // Composer modes are separate from the ordinary chat tool wire contract.
@@ -13,9 +13,10 @@ export function isNatureSkill(value: unknown): value is NatureSkillKey {
   return typeof value === "string" && Object.hasOwn(NATURE_SKILLS, value);
 }
 export function natureSkillRequest(text: string, selected: ComposerSkill | null) {
-  const match = /^\s*@(精读论文|定义问题|设计方法|审稿诊断)(?=\s|$)\s*/u.exec(text);
-  const skill = match ? (Object.keys(NATURE_SKILLS) as NatureSkillKey[]).find(key => NATURE_SKILLS[key].label === match[1])! : selected;
-  return isNatureSkill(skill) ? { skill, query: (match ? text.slice(match[0].length) : text).trim() } : null;
+  const match = /^\s*@([^\s@]+)(?=\s|$)\s*/u.exec(text);
+  const typed = match ? (Object.keys(NATURE_SKILLS) as NatureSkillKey[]).find(key => NATURE_SKILLS[key].label === match[1]) : undefined;
+  const skill = typed ?? selected;
+  return isNatureSkill(skill) ? { skill, query: (typed && match ? text.slice(match[0].length) : text).trim() } : null;
 }
 
 export const AGENT_SKILL_LABELS: Record<AgentSkillName, string> = {

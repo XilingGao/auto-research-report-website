@@ -315,7 +315,7 @@ describe("report titles across the workspace", () => {
     }
     render(<Composer />);
     const input = screen.getByRole("textbox", { name: "消息" });
-    fireEvent.change(input, { target: { value: "@" } });
+    fireEvent.change(input, { target: { value: "@报告：" } });
     expect(screen.getAllByRole("option", { name: `@报告：${short}` }).map(option => option.getAttribute("aria-description")))
       .toEqual(["报告 #1", "报告 #2"]);
     fireEvent.change(input, { target: { value: "@#2" } });

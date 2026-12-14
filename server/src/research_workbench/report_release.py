@@ -7,6 +7,7 @@ No repository data files or optional JSON Schema package are needed at runtime.
 
 import gzip
 import hashlib
+import io
 import json
 import math
 import os
@@ -19,6 +20,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
+from urllib.parse import urlsplit
+
+from PIL import Image
 
 MAX_FILES = 20_000
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -27,6 +31,8 @@ MAX_JSON_BYTES = 32 * 1024 * 1024
 MAX_DEPTH = 64
 CHUNK_SIZE = 64 * 1024
 REPORTS_MANIFEST = "word-reports-release.json"
+REPORTS_V1 = "research-workbench-reports-v1"
+REPORTS_V2 = "research-workbench-reports-v2"
 ENCODINGS_MANIFEST = "static-encodings.json"
 HEX64 = r"^[0-9a-f]{64}$"
 DAY = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
@@ -134,6 +140,31 @@ REPORTS_MANIFEST_SCHEMA = _object(
         "encodings",
         "retainedFrom",
     ],
+    additionalProperties=False,
+)
+REPORTS_V2_MANIFEST_SCHEMA = {
+    **REPORTS_MANIFEST_SCHEMA,
+    "properties": {**REPORTS_MANIFEST_SCHEMA["properties"], "format": {"const": REPORTS_V2}},
+}
+FEEDBACK_DOCUMENT_SCHEMA = _object(
+    {
+        "page": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9-]{0,299}$"},
+        "route": {"type": "string", "minLength": 1},
+        "title": _STRING,
+        "blocks": _array(
+            _object(
+                {
+                    "text": _STRING,
+                    "context": _STRING,
+                    "fingerprint": _STRING,
+                    "media": _HASH,
+                    "imageUrl": _STRING,
+                },
+                ["text", "context"],
+                additionalProperties=False,
+            )
+        ),
+    },
     additionalProperties=False,
 )
 CATALOG_SCHEMA = _object(
@@ -479,6 +510,10 @@ def valid_day(value):
 
 
 def is_immutable_report_path(name):
+    if re.fullmatch(
+        r"feedback-pages/(?:documents/[0-9a-f]{64}\.json|media/[0-9a-f]{64}\.png)", name
+    ):
+        return True
     parts = name.split("/")
     if len(parts) >= 4 and parts[0] == "word-reports":
         if valid_day(parts[1]) and re.fullmatch(HEX64, parts[2]):
@@ -490,6 +525,22 @@ def is_immutable_report_path(name):
             and re.fullmatch(HEX64, parts[3]) is not None
         )
     return False
+
+
+def is_public_report_path(name, *, feedback=False):
+    safe_relative_path(name)
+    if is_internal_path(name):
+        return False
+    return bool(
+        (name.startswith("word-reports/") and PurePosixPath(name).suffix in REPORT_EXTENSIONS)
+        or (
+            feedback
+            and re.fullmatch(
+                r"feedback-pages/(?:index\.json|release\.json|documents/[0-9a-f]{64}\.json|media/[0-9a-f]{64}\.png)",
+                name,
+            )
+        )
+    )
 
 
 def _not_link(info):
@@ -620,7 +671,7 @@ class SafeDirectory:
         finally:
             os.close(parent)
 
-    def inventory(self, *, reject_empty_dirs=False):
+    def inventory(self, *, reject_empty_dirs=False, snapshot_files=False):
         result = set()
         entries = 0
 
@@ -644,6 +695,12 @@ class SafeDirectory:
                             visit(child, name + "/", depth + 1)
                     else:
                         _require(stat.S_ISREG(info.st_mode), "unsafe_file")
+                        if snapshot_files:
+                            # Windows DirEntry.stat omits nlink (reports zero).
+                            # lstat obtains the real link count; never waive it.
+                            if os.name == "nt":
+                                info = directory.stat(entry.name)
+                            _require(info.st_nlink == 1, "hardlink")
                         result.add(name)
                         _require(len(result) <= MAX_FILES, "file_count")
             _require(not (reject_empty_dirs and prefix and empty), "undeclared_file")
@@ -698,7 +755,7 @@ def validate_encodings(root, files, encodings):
             try:
                 with gzip.GzipFile(fileobj=stream) as compressed:
                     raw = compressed.read(identity["size"] + 1)
-            except (OSError, EOFError, zlib.error) as exc:
+            except (gzip.BadGzipFile, EOFError, zlib.error) as exc:
                 raise ReleaseValidationError("encoding_gzip") from exc
         _require(
             len(raw) == identity["size"] and hashlib.sha256(raw).hexdigest() == identity["sha256"],
@@ -807,6 +864,122 @@ def validate_report_indexes(root, files):
     return documents
 
 
+def searchable_topic_path(route):
+    """The shared discovery boundary for current topic pages and query aliases."""
+    if not isinstance(route, str):
+        return None
+    try:
+        parsed = urlsplit(route)
+    except (TypeError, ValueError):
+        return None
+    if (
+        parsed.scheme
+        or parsed.netloc
+        or not re.fullmatch(r"/topics/[a-z0-9-]+", parsed.path)
+        or "version=" in parsed.query
+    ):
+        return None
+    return parsed.path
+
+
+def validate_topic_page_mapping(index, route, version, canonical):
+    """A searchable alias must point back to its own registered canonical path."""
+    try:
+        valid = (
+            isinstance(canonical, str)
+            and index.get(canonical) == version
+            and urlsplit(canonical).path == searchable_topic_path(route)
+        )
+    except ValueError:
+        valid = False
+    _require(valid, "feedback_topic_mapping")
+
+
+def validate_feedback_indexes(root, files, catalog):
+    """Validate every archive, including history no longer selected by the index.
+
+    release.inputs is an upstream build receipt, not a digest of these two trees.
+    Its recomputation belongs to the frozen commit's frontend build/CI.
+    """
+
+    def read_json(name):
+        _require(name in files, "feedback_missing")
+        return strict_json_loads(root.read(name, size=files[name]["size"], limit=MAX_JSON_BYTES))
+
+    receipt = read_json("feedback-pages/release.json")
+    validate_schema(receipt, _object({"inputs": _HASH, "index": _HASH}, additionalProperties=False))
+    index = read_json("feedback-pages/index.json")
+    validate_schema(index, {"type": "object", "minProperties": 1, "additionalProperties": _HASH})
+    _require(
+        receipt["index"] == files["feedback-pages/index.json"]["sha256"], "feedback_index_hash"
+    )
+    documents = {}
+    for name, metadata in files.items():
+        if name.startswith("feedback-pages/documents/"):
+            _require(metadata["sha256"] == PurePosixPath(name).stem, "feedback_document_hash")
+            document = read_json(name)
+            validate_schema(document, FEEDBACK_DOCUMENT_SCHEMA)
+            route = document["route"]
+            _require(
+                route.startswith("/")
+                and not route.startswith("//")
+                and len(route) <= 4096
+                and not any(ord(c) < 32 or ord(c) == 127 or c in "\\#" for c in route),
+                "feedback_route",
+            )
+            for block in document["blocks"]:
+                if "media" in block:
+                    _require(
+                        f"feedback-pages/media/{block['media']}.png" in files,
+                        "feedback_media_missing",
+                    )
+            # Cross-directory checks need only identity. Do not retain every
+            # historical document's block text in validator memory.
+            documents[PurePosixPath(name).stem] = {
+                "page": document["page"],
+                "route": document["route"],
+            }
+        elif name.startswith("feedback-pages/media/"):
+            _require(metadata["sha256"] == PurePosixPath(name).stem, "feedback_media_hash")
+            raw = root.read(name, size=metadata["size"])
+            try:
+                with Image.open(io.BytesIO(raw)) as image:
+                    _require(
+                        image.format == "PNG" and 0 < image.width * image.height <= 16_000_000,
+                        "feedback_png",
+                    )
+                    image.verify()
+                with Image.open(io.BytesIO(raw)) as image:
+                    image.load()
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                raise ReleaseValidationError("feedback_png") from None
+    _require(all(value in documents for value in index.values()), "feedback_document_missing")
+    _require(
+        all(
+            isinstance(route, str) and route.startswith("/") and len(route) <= 4096
+            for route in index
+        ),
+        "feedback_route",
+    )
+    for route, version in index.items():
+        if searchable_topic_path(route) is not None:
+            validate_topic_page_mapping(index, route, version, documents[version]["route"])
+    day = max(catalog["days"])
+    route = f"/reports/{day}"
+    current_route = f"{route}?version={catalog['days'][day]['current']}"
+    _require(
+        route in index and index.get("/reports/latest") == index[route] and current_route in index,
+        "feedback_latest",
+    )
+    # The word version and the two feedback document hashes have distinct meanings.
+    for key in (route, current_route):
+        document = documents[index[key]]
+        _require(
+            document["page"] == f"reports-{day}" and document["route"] == key, "feedback_identity"
+        )
+    return index
+
+
 def validate_snapshot_retention(
     previous_files, candidate_files, *, previous_catalog=None, candidate_catalog=None
 ):
@@ -853,6 +1026,7 @@ class LiveReportSnapshot:
     source_commit: str
     files: object
     encodings: object
+    release_format: str
     _lease: _SnapshotLease
 
     @property
@@ -893,7 +1067,11 @@ def validate_snapshot(snapshot_dir, snapshot_id=None):
         actual_id = hashlib.sha256(raw).hexdigest()
         _require(snapshot_id is None or actual_id == snapshot_id, "manifest_hash")
         manifest = strict_json_loads(raw)
-        validate_schema(manifest, REPORTS_MANIFEST_SCHEMA)
+        release_format = manifest.get("format") if isinstance(manifest, dict) else None
+        validate_schema(
+            manifest,
+            REPORTS_V2_MANIFEST_SCHEMA if release_format == REPORTS_V2 else REPORTS_MANIFEST_SCHEMA,
+        )
         try:
             created = datetime.fromisoformat(manifest["createdAt"].replace("Z", "+00:00"))
             _require(
@@ -905,10 +1083,7 @@ def validate_snapshot(snapshot_dir, snapshot_id=None):
         for name in files:
             safe_relative_path(name)
             _require(
-                name.startswith("word-reports/")
-                and not is_internal_path(name)
-                and PurePosixPath(name).suffix in REPORT_EXTENSIONS,
-                "file_type",
+                is_public_report_path(name, feedback=release_format == REPORTS_V2), "file_type"
             )
         encodings = manifest["encodings"]
         # Check inventory and budgets before hashing/decompression.
@@ -922,8 +1097,13 @@ def validate_snapshot(snapshot_dir, snapshot_id=None):
             expected.add(ENCODINGS_MANIFEST)
             total += encoding_receipt["size"]
         _require(len(expected) <= MAX_FILES and total <= MAX_TOTAL_BYTES, "snapshot_budget")
-        _require(root.inventory(reject_empty_dirs=True) == expected, "undeclared_file")
+        _require(
+            root.inventory(reject_empty_dirs=True, snapshot_files=True) == expected,
+            "undeclared_file",
+        )
         for name, metadata in files.items():
+            if release_format == REPORTS_V2 and os.name == "posix":
+                _require(not root.stat(name).st_mode & 0o111, "file_mode")
             verify_file(root, name, metadata)
             if name.endswith(".html"):
                 try:
@@ -941,12 +1121,15 @@ def validate_snapshot(snapshot_dir, snapshot_id=None):
             )
             validate_schema(encoding_manifest, ENCODINGS_MANIFEST_SCHEMA)
             _require(encoding_manifest["files"] == normalized, "encoding_manifest")
-        validate_report_indexes(root, files)
+        indexes = validate_report_indexes(root, files)
+        if release_format == REPORTS_V2:
+            validate_feedback_indexes(root, files, indexes["catalog.json"])
         return LiveReportSnapshot(
             actual_id,
             manifest["sourceCommit"],
             _freeze_map(files),
             _freeze_map(normalized),
+            release_format,
             _SnapshotLease(root, lease_fd),
         )
     except BaseException:
@@ -1023,6 +1206,7 @@ class LiveReportsManager:
                 "mode": "overlay" if self._active is not None else "fallback",
                 "activeSnapshotId": self._active.snapshot_id if self._active else None,
                 "activeSourceCommit": self._active.source_commit if self._active else None,
+                "activeFormat": self._active.release_format if self._active else None,
                 "lastActivationSuccessAt": self._success_at,
                 "degraded": self._degraded,
                 "lastReloadError": self._error,

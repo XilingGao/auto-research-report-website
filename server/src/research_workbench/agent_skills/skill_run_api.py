@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -18,7 +19,13 @@ from ..research_contracts import (
     SkillRunView,
 )
 from .artifact_store import ArtifactStore
+from .material_manifest_api import ConfirmManifest
 from .workflow_runner import WorkflowRunner
+
+
+class ConfirmAndStart(ConfirmManifest):
+    skillKey: Literal["paper_reading", "problem_definition", "method_design", "review_diagnosis"]
+    workflowVersion: Literal["v1"]
 
 
 def build_skill_run_router(
@@ -62,9 +69,36 @@ def build_skill_run_router(
     ):
         actor = await identity(request, member, write=True)
         payload = await body(request, CreateSkillRun)
+        return await start(actor, sessionId, payload, background)
+
+    @router.post(
+        "/sessions/{sessionId}/material-manifests/{manifestId}/confirm-and-start",
+        status_code=202,
+        response_model=SkillRunView,
+    )
+    async def confirm_and_start(
+        sessionId: str,
+        manifestId: str,
+        request: Request,
+        background: BackgroundTasks,
+        member=Depends(member_dependency),
+    ):
+        actor = await identity(request, member, write=True)
+        confirmation = await body(request, ConfirmAndStart)
+        payload = CreateSkillRun(
+            skillKey=confirmation.skillKey,
+            workflowVersion=confirmation.workflowVersion,
+            manifestId=manifestId,
+            requestKey=confirmation.requestKey,
+        )
+        return await start(actor, sessionId, payload, background, confirmation)
+
+    async def start(actor, sessionId, payload, background, confirmation=None):
         if runner.executor is None and not defer_execution:
             raise fail(503, "stage_executor_unavailable")
-        result, created = await asyncio.to_thread(store.create_run, actor, sessionId, payload)
+        result, created = await asyncio.to_thread(
+            store.create_run, actor, sessionId, payload, confirmation=confirmation
+        )
         if created and runner.executor is not None:
             background.add_task(runner.execute, actor, result.id)
         return result

@@ -17,7 +17,7 @@ describe("mechanism matrix", () => {
     expect(screen.getAllByRole("row")).toHaveLength(4);
     expect(screen.getByText("支持").getAttribute("data-relation")).toBe("supports");
     expect(screen.getByText("反证").getAttribute("data-relation")).toBe("refutes");
-    expect(screen.getByText("No measurement yet").parentElement?.getAttribute("data-relation")).toBe("unknown");
+    expect(screen.getByText("No measurement yet").closest("tr")?.querySelector("[data-relation]")?.getAttribute("data-relation")).toBe("unknown");
     expect(screen.getAllByText("不可直接比较")).toHaveLength(3);
     expect(screen.getByText("条件差异或缺失：hardware")).toBeTruthy();
     expect(screen.getByText(/different GPU/)).toBeTruthy();
@@ -33,7 +33,7 @@ describe("mechanism matrix", () => {
       expect(getComputedStyle(region).overflowX).toBe("auto");
       expect(getComputedStyle(region).maxWidth).toBe("100%");
       expect(getComputedStyle(container.querySelector("section")!).minWidth).toBe("0");
-      expect(getComputedStyle(within(region).getByRole("table")).minWidth).toBe("900px");
+      expect(getComputedStyle(within(region).getByRole("table")).minWidth).toBe("340px");
     } finally { style.remove(); }
   });
   it("has an explicit empty state", () => {

@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from ..agent_storage.user_kb_store import SourceArchivedError, SourceDeletedError, _source_ancestors
+from ..interactive_writes import fenced
 from ..retrieval.tree_builder import build_search_text
 from .hmac_auth import read_bounded_body, reject_duplicate_headers, require_json
 from .service import query_integer, query_parameters
@@ -258,6 +259,7 @@ class MemoriesService:
             note_changed=self.notes._record,
         )
 
+    @fenced(lambda store, member, *args, **kwargs: member["user_id"])
     def transition(self, member, memory_id, action):
         owner = member["user_id"]
         self.notes.current_member(member)
@@ -294,6 +296,7 @@ class MemoriesService:
             self.notes.current_member(member, writing=action == "confirm")
             return self._payload(self._memory(db, memory_id), db)
 
+    @fenced(lambda store, member, *args, **kwargs: member["user_id"])
     def patch_memory(self, member, memory_id, body):
         fields(body, ("body", "version", "confirm", "memoryType"), ("body", "version"))
         original = string(body["body"])
@@ -391,6 +394,7 @@ class MemoriesService:
                 self.notes.current_member(member, writing=True)
                 return self._payload(updated, db)
 
+    @fenced(lambda store, member, *args, **kwargs: member["user_id"])
     def memory_mode(self, member, session_id, body):
         fields(body, ("memoryMode", "consentVersion", "memory_mode", "consent_version"))
         require(not ({"memoryMode", "memory_mode"} <= body.keys()))

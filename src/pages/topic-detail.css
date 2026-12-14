@@ -74,7 +74,7 @@
   background: var(--bg-subtle);
 }
 
-:is(.topic-detail-nav, .topic-detail-subnav) a {
+:is(.topic-detail-nav, .topic-detail-subnav) :is(a, .topic-related-mods-jump) {
   min-width: 0;
   display: grid;
   place-items: center;
@@ -91,16 +91,23 @@
     color 140ms ease;
 }
 
-.topic-detail-nav a {
+.topic-detail-nav > :is(a, .topic-related-mods-jump) {
   flex: 1 1 0;
 }
 
-:is(.topic-detail-nav, .topic-detail-subnav) a:hover {
+.topic-related-mods-jump {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+:is(.topic-detail-nav, .topic-detail-subnav) :is(a, .topic-related-mods-jump):hover {
   background: var(--bg-hover);
   color: var(--ink-primary) !important;
 }
 
-:is(.topic-detail-nav, .topic-detail-subnav) a:focus-visible,
+:is(.topic-detail-nav, .topic-detail-subnav) :is(a, .topic-related-mods-jump):focus-visible,
 .topic-detail > .topic-back:focus-visible {
   outline: 2px solid var(--brand-primary);
   outline-offset: 2px;
@@ -113,16 +120,46 @@
   box-shadow: var(--shadow-xs);
 }
 
+.topic-related-mods {
+  margin: 1.5rem 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  scroll-margin-top: calc(var(--header-height) + 20px);
+}
+
+.topic-related-mods h2 { margin: 0 0 1rem; }
+
+.topic-related-mods-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: .8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-related-mods-list > li {
+  padding: .85rem 1rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.topic-related-mods-list h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.topic-related-mods-list ul { margin: 0; padding-inline-start: 1rem; font-size: .9rem; }
+
 @media (max-width: 40rem) {
   .topic-detail-nav {
     gap: 0.35rem;
   }
 
-  .topic-detail-nav a {
+  .topic-detail-nav > :is(a, .topic-related-mods-jump) {
     padding-inline: 0.6rem;
   }
 
-  .topic-detail-nav:has(> a:nth-child(4)) a {
+  .topic-detail-nav:has(> :nth-child(4)) > :is(a, .topic-related-mods-jump) {
     flex-basis: calc((100% - 0.35rem) / 2);
   }
 }

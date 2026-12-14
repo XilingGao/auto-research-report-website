@@ -41,6 +41,7 @@ describe("material manifest transport", () => {
     expect(manifestConfirmationErrorMessage(failure)).toBe("费用待核销，请稍候或联系核销；请勿重复重建确认卡。");
   });
   it.each([
+    { code: "already_confirmed" }, { code: "confirmation_required" },
     { code: "revision_conflict" }, { code: "version_conflict" },
     { code: "manifest_rebuild_required", reason: "source_revision_changed", rebuildRequired: true },
     { code: "manifest_rebuild_required", reason: "manifest_revoked" },
@@ -49,6 +50,7 @@ describe("material manifest transport", () => {
     expect(isManifestRebuildError(await api.create("s1", input).catch(error => error))).toBe(true);
   });
   it.each([
+    { code: "request_key_conflict", reason: "already_confirmed", rebuildRequired: true },
     { code: "request_key_conflict" }, { code: "quota_exceeded" }, { code: "run_lease_conflict" }, { code: "state_conflict" },
     { code: "manifest_rebuild_required", reason: "request_key_conflict", rebuildRequired: true },
   ])("does not turn unrelated 409 business errors into material expiry: %j", async detail => {

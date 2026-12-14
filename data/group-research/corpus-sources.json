@@ -24,17 +24,26 @@
     "indexLoader": "src/pages/DocxPreview.tsx",
     "indexRequest": "topics.json",
     "staticJson": [
+      "data/group-research/research-atlas.v1.json",
       "src/pages/aclgraph-data/problems-1-2.json",
       "src/pages/aclgraph-data/problems-3-4.json",
       "src/pages/aclgraph-data/problems-5-6.json",
       "src/pages/pipeline-reordering-data.json",
       "src/pages/inference-diagnosis-data/problems.json",
+      "topics/operator-optimization/problems.json",
       "topics/slo-inference-execution/problems.json",
       "src/pages/distributed-parallel-data/problems.json"
     ],
     "globs": []
   },
   "topicSources": [
+    {
+      "id": "research-atlas-navigation",
+      "path": "data/group-research/research-atlas.v1.json",
+      "adapter": "navigation_only",
+      "include": [],
+      "boundary": "The topic reader uses this atlas to name and link related MODs. Links and evidence in the atlas are excluded from community PR intake."
+    },
     {
       "id": "distributed-parallel-analysis",
       "path": "src/pages/distributed-parallel-data/problems.json",
@@ -109,6 +118,16 @@
         "PR problem/optimization/effectsAndLimits/evidenceRefs"
       ],
       "boundary": "Only explicit PR card identities are admitted; prototype research opportunities remain labeled as unverified proposals. Papers and incidental PR links never become new identities."
+    },
+    {
+      "id": "operator-optimization-cards",
+      "path": "topics/operator-optimization/problems.json",
+      "adapter": "aclgraph_analysis",
+      "topicId": "operator-optimization",
+      "include": [
+        "problems[*].prs"
+      ],
+      "boundary": "Explicit community PR cards only. The two OPset experiments are separate benchmark sources."
     },
     {
       "id": "slo-execution-cards",

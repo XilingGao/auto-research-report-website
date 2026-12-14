@@ -1,19 +1,23 @@
-.wb-material-manifest,
-.wb-material-manifest * { box-sizing: border-box; min-width: 0; }
-.wb-material-manifest { width: 100%; max-width: 100%; padding: 16px; border: 1px solid #cbd5e1; border-radius: 12px; overflow-wrap: anywhere; color: #1e293b; background: #fff; }
-.wb-material-manifest h2 { margin-top: 0; font-size: 1.15rem; }
-.wb-material-manifest h3 { font-size: 1rem; }
-.wb-material-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.wb-material-groups > section { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; }
-.wb-material-manifest ul { margin: 0; padding-left: 20px; }
-.wb-material-manifest li + li { margin-top: 14px; }
-.wb-material-manifest li p { margin: 4px 0; }
-.wb-material-warning { padding: 12px; border-radius: 8px; color: #713f12; background: #fef9e7; }
-.wb-material-private { background: #f8fafc; }
+.wb-material-manifest, .wb-material-manifest * { box-sizing: border-box; min-width: 0; }
+.wb-material-manifest { padding: 16px; border-radius: 16px; background: #f4f8f6; overflow-wrap: anywhere; }
+.wb-material-manifest h2 { font-size: 16px; margin: 0; }
+.wb-material-manifest h2 span { color: #12604e; margin-right: 6px; }
+.wb-material-manifest p { margin: 6px 0; font-size: 13px; }
+.wb-material-manifest .wb-question { font-size: 15px; margin-bottom: 12px; }
+.wb-material-groups { padding: 0 12px; background: white; border-radius: 10px; }
+.wb-material-groups ul { margin: 0; padding: 0; list-style: none; }
+.wb-material-groups summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; }
+.wb-material-groups details[open] { padding-bottom: 10px; }
+.wb-material-manifest .wb-guard { color: #16604d; font-weight: 600; margin-top: 12px; }
+.wb-material-badge { background: #eaf4ee; color: #165444; padding: 3px 7px; border-radius: 6px; overflow-wrap: anywhere; }
+.wb-material-warning { padding: 10px; border-radius: 8px; color: #713f12; background: #fef9e7; }
 .wb-material-manifest code { white-space: normal; overflow-wrap: anywhere; }
-.wb-material-manifest button { max-width: 100%; margin-top: 12px; padding: 8px 12px; white-space: normal; cursor: pointer; }
+.wb-material-manifest button { width: 100%; margin-top: 10px; padding: 10px; cursor: pointer; }
 .wb-material-manifest button:disabled { cursor: default; opacity: .65; }
+.wb-nature-confirmation > button { margin-top: 6px; background: transparent; }
+
 @media (max-width: 600px) {
-  .wb-material-groups { grid-template-columns: minmax(0, 1fr); }
+  .wb-material-groups { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 100%; }
   .wb-material-manifest { padding: 12px; }
 }
+.wb-scope-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; overflow-wrap: anywhere; }

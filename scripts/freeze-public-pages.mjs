@@ -72,6 +72,9 @@ try {
   );
   const context = await browser.newContext({
     viewport: { width: 1366, height: 960 },
+    deviceScaleFactor: 1,
+    colorScheme: "light",
+    locale: "zh-CN",
     reducedMotion: "reduce",
     serviceWorkers: "block",
     timezoneId: "Asia/Shanghai",
@@ -138,6 +141,7 @@ try {
         .forEach((e) => e.removeAttribute("data-freeze-figure"));
       const root = publicPageRoot();
       for (const detail of root.querySelectorAll("details")) detail.open = true;
+      await document.fonts.ready;
       const rendered = pageBlocks(root);
       const blocks = await Promise.all(
         rendered.map(async (b, i) => {

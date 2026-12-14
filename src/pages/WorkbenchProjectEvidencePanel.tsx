@@ -1,3 +1,4 @@
+import { ResearchSource } from "./WorkbenchResearchSource";
 import { useState } from "react";
 import type { Conditions, ProjectEvidenceItem } from "./workbench-research-contracts";
 import "./workbench-project-evidence.css";
@@ -46,14 +47,18 @@ function EvidencePanel({ projectId, items, loading, error, canWrite = false, kin
     {(error || removeError) && <div role="alert"><p>{error || removeError}</p>{onRetry && <button type="button" onClick={onRetry}>重新读取</button>}</div>}
     {!loading && !error && visible.length === 0 && <p>还没有收藏证据。可从论文、日报、专题或本地文件加入。</p>}
     <ul>{visible.map(item => <li key={item.id}>
-      <div className="project-evidence-badges"><span>{kinds[item.kind]}</span><span>{depths[item.readDepth]}</span><span>固定版本 {item.pinnedRevision}</span>{item.evidenceLevel && <span>证据级别 {item.evidenceLevel}</span>}</div>
+      <ResearchSource item={item} source={item.sourceKey} />
+      <p>{item.locator.page && `第 ${item.locator.page} 页 · `}{item.locator.section || "未指定章节"}</p>
+      <div className="project-evidence-badges"><span>{depths[item.readDepth]}</span><span>{item.pinnedRevision.length > 12 ? "已固定版本" : item.pinnedRevision}</span></div>
+      <details><summary>实验条件与局限</summary>
       <p className="project-evidence-source">{item.paperIdentity.arxivId && <strong>arXiv:{item.paperIdentity.arxivId}{item.paperIdentity.version !== null ? `v${item.paperIdentity.version}` : "（论文版本未知）"}</strong>}
         {item.paperIdentity.prKey && <strong>{item.paperIdentity.prKey}</strong>}<small>{item.sourceKey}</small></p>
       {(item.paperIdentity.baseSha || item.paperIdentity.headSha || item.paperIdentity.checkedAt) && <p>PR 基线 {item.paperIdentity.baseSha ?? "未知"} · 提交 {item.paperIdentity.headSha ?? "未知"} · 核查 {item.paperIdentity.checkedAt ?? "未知"}</p>}
-      <p>定位：{item.locator.page ? `第 ${item.locator.page} 页 ` : ""}{item.locator.section || item.locator.locationId || "未指定"}{item.locator.parseVersion && ` · 解析版本 ${item.locator.parseVersion}`}</p>
-      <details><summary>实验条件与局限</summary><dl>{Object.entries(conditionLabels).map(([field, label]) => <div key={field}><dt>{label}</dt><dd>{item.conditions[field as keyof typeof conditionLabels] ?? "未知"}</dd></div>)}</dl>
+      <div className="project-evidence-badges"><span>{kinds[item.kind]}</span><span>固定版本 {item.pinnedRevision}</span>{item.evidenceLevel && <span>证据级别 {item.evidenceLevel}</span>}</div>
+      <dl>{Object.entries(conditionLabels).map(([field, label]) => <div key={field}><dt>{label}</dt><dd>{item.conditions[field as keyof typeof conditionLabels] ?? "未知"}</dd></div>)}</dl>
         {!!item.conditions.unknownFields?.length && <p>待核查：{item.conditions.unknownFields.join("、")}</p>}
         {item.limitations.length > 0 ? <ul>{item.limitations.map((text, i) => <li key={i}>{text}</li>)}</ul> : <p>局限尚未记录</p>}
+      <p>定位：{item.locator.locationId} {item.locator.parseVersion && ` · 解析版本 ${item.locator.parseVersion}`}</p>
       </details>
       {canWrite && <button type="button" disabled={pending.includes(item.id) || removingIds.includes(item.id)} onClick={() => void remove(item)} aria-label={`移除 ${item.paperIdentity.prKey || item.paperIdentity.arxivId || item.sourceKey}`}>
         {pending.includes(item.id) || removingIds.includes(item.id) ? "正在移除…" : "移除"}</button>}

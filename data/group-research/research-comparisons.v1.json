@@ -1,0 +1,341 @@
+[
+  {
+    "modId": "quantized-kv-cache-migration",
+    "title": "KV 缓存量化研究对照",
+    "question": "已有 KIVI INT4 宿主适配和端到端服务记录。下一步要回答的是，在计划部署的同一目标宿主上，低位历史区与近期高精度窗口能在哪些输入长度、并发和质量门槛下改善服务？",
+    "versions": "昇腾实现固定在 a04488dd；论文使用 arXiv v2；Octave 使用 vLLM 已合并的 PR #59774。",
+    "comparisons": [
+      {
+        "title": "KIVI 论文 · 量化方法来源",
+        "conclusion": "昇腾 INT4 路径借鉴近期保留全精度、历史区低位存储的思路。两边的位宽和缓存表示不同，论文实验结果只适用于论文配置。",
+        "rows": [
+          [
+            "历史区表示",
+            "昇腾 INT8 和 KIVI INT4 是两条实现。INT4 的字节缓冲包含打包数据、scale 和最小值。",
+            "论文主方案为非对称 2 bit，Key 按通道、Value 按 token 量化。"
+          ],
+          [
+            "近期状态",
+            "INT4 路径保留全精度残差窗口，并依赖宿主接合 CLI、缓存 dtype、页大小和形状。",
+            "分组量化历史，保留未凑满分组的近期残差。"
+          ],
+          [
+            "已有证据",
+            "仓库记录了昇腾 INT4 设备与服务功能验证。head 和 group 均为 128 时，历史区每 token 每头单侧由 FP16 的 256 字节变为 72 字节，布局比约 3.56×。",
+            "论文评估 Llama、Falcon 和 Mistral，并报告对应模型的显存、质量和吞吐。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "昇腾 INT4 布局与限制",
+            "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/schemes/kivi-int4.md"
+          },
+          {
+            "label": "昇腾宿主适配",
+            "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/int4-host-integration.md"
+          },
+          {
+            "label": "KIVI 论文 §3.2–3.3、§4",
+            "url": "https://arxiv.org/html/2402.02750v2"
+          }
+        ]
+      },
+      {
+        "title": "Octave · vLLM PR #59774",
+        "conclusion": "两边都压缩历史 KV。Octave 将低位读取接入 AMD 原生注意力内核，因此适合对照低位格式如何进入解码执行路径。",
+        "rows": [
+          [
+            "执行路径",
+            "昇腾 INT8 在支持 int8 的宿主上可由插件接入，INT4 需要独立的宿主适配。历史验证记录将部分 INT4 吞吐限制定位到 gather 与反量化读路径。",
+            "ROCm 后端面向 gfx1100 和 gfx942，提供 3/4 bit 模式，使用 HIP 注意力内核。"
+          ],
+          [
+            "容量口径",
+            "约 3.56× 是指定几何下历史区布局的字节比。INT8 补证保留功能和容量证据，实际 HBM 与稳定并发须分别测量。",
+            "PR 按 256 head size 报告三种模式为每槽 216、248 和 196 字节，FP16 为 1024 字节。作者分别报告 RDNA3 对 FP16、MI300X 对 AITER FP8 的结果。"
+          ],
+          [
+            "迁移条件",
+            "当前有昇腾服务记录，端到端吞吐、长上下文质量和可持续并发仍需按固定版本对照。",
+            "AMD 上的容量和速度数字依赖模型、后端、硬件和各自基线，无法与昇腾布局倍率直接横比。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "昇腾端到端服务记录",
+            "url": "https://github.com/vLLM-HUST/vllm-ascend-quantized-kv-cache-hust/blob/a04488dd1304117e40a188b3a3354ee28ec8c51b/docs/serving-verification-20261003.md"
+          },
+          {
+            "label": "动态 INT8 固定补证报告",
+            "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/80f15e175962c9b1b155815df796ba5d1daffe2d/reports/tech-outcomes-20261117/quantized-kv-cache/README.md"
+          },
+          {
+            "label": "vLLM Octave PR #59774",
+            "url": "https://github.com/vllm-project/vllm/pull/59774"
+          }
+        ]
+      }
+    ],
+    "next": "固定插件提交 a04488dd 的已有记录覆盖 vLLM-HUST ba82f2122 与 Ascend b0613602f 上的 KIVI INT4 服务（双 910B2、Qwen2.5-1.5B、TP2、eager）。下一步先锁定目标 Qwen3.5-35B-A3B TP2 宿主、插件 wheel 和 FP16／INT8／KIVI INT4 接入，核对三组实际激活与回退。再用相同长上下文负载和 KV 预算配对，分别测历史区字节、实际 HBM、稳定并发、出词时延和任务质量，找出容量收益抵消读取开销的条件。",
+    "previousQuestion": {
+      "id": "q-quant-profile",
+      "snapshot": "02168a73bd33f8eae8f307f7984c859e0ada7e9c9f32727847c8a899e5b468c7"
+    }
+  },
+  {
+    "modId": "slicegpt-migration",
+    "title": "SliceGPT 论文与昇腾适配",
+    "question": "论文说明如何剪小模型，迁移项目说明如何把裁剪后的权重交给服务引擎。",
+    "versions": "HUST 9b568cb；上游 SliceGPT 论文 arXiv:2401.15024。",
+    "comparisons": [
+      {
+        "title": "上游方法与本地工程贡献",
+        "conclusion": "把算法作者的实验结论与昇腾迁移的现有验收放在同一页，分别核对。",
+        "rows": [
+          [
+            "权重处理",
+            "复用原校准、旋转与切片流程，导出版本化 safetensors 制品。",
+            "利用正交变换后裁掉行列，使参数矩阵变小。"
+          ],
+          [
+            "验证边界",
+            "目前有离线转换、包生命周期和产物检查。当前宿主上的昇腾服务、精度及速度需补测。",
+            "论文的参数量与任务精度结果对应其 Llama、OPT 和 Phi 配置。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "HUST 贡献说明",
+            "url": "https://github.com/vLLM-HUST/vllm-hust-slicegpt/blob/9b568cb6c925d244d55761f221d78053752cb3be/PROVENANCE.md"
+          },
+          {
+            "label": "SliceGPT 原论文",
+            "url": "https://arxiv.org/abs/2401.15024"
+          }
+        ]
+      }
+    ],
+    "next": "固定模型和裁剪率，对比原始模型与实际加载的裁剪制品，记录显存、精度及服务性能。"
+  },
+  {
+    "modId": "ride-control-plane",
+    "title": "RIDE 与 Ray Serve 的缩容边界",
+    "question": "控制器缩减副本时，需要在释放资源与保护在途请求之间作出选择。",
+    "versions": "RIDE e4fb25e；Ray Serve 官方扩缩容和副本调度文档。",
+    "comparisons": [
+      {
+        "title": "副本生命周期",
+        "conclusion": "比较缩容决策与停止前置条件。RIDE 使用 Ray Job，Ray Serve 管理自身的 Deployment 副本。",
+        "rows": [
+          [
+            "缩容责任",
+            "Instance Controller 协调副本启动、就绪、排空和停止，RIDE 核对具体 Job 身份。",
+            "Serve 控制器按目标负载调整副本数，缩容时依据副本状态和节点分布选择停止对象。"
+          ],
+          [
+            "在途状态",
+            "RIDE 明确要求请求和 KV 动作均完成排空。现有原生后端只读，真实外部 KV 复制仍待验证。",
+            "官方副本调度文档说明停止对象选择，配置提供优雅退出等待与超时。这里比较控制粒度和前置条件。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "RIDE 独立控制器协议",
+            "url": "https://github.com/vLLM-HUST/ride/blob/e4fb25ec6920624c29f1ad2f261a6e8a4e55755b/docs/architecture/INDEPENDENT_CONTROLLERS.md"
+          },
+          {
+            "label": "Ray Serve 副本调度",
+            "url": "https://docs.ray.io/en/latest/serve/advanced-guides/replica-scheduling.html"
+          },
+          {
+            "label": "Ray Serve LLM 退出配置",
+            "url": "https://docs.ray.io/en/latest/serve/llm/user-guides/configuration.html"
+          }
+        ]
+      }
+    ],
+    "next": "固定请求流及副本配置，在存在在途 KV 动作时对比排空时长、请求完成情况和缓存恢复。"
+  },
+  {
+    "modId": "vllm-hust-extension-manager",
+    "title": "ECPA 与 vLLM 插件机制",
+    "question": "两边都涉及将独立包接入 vLLM，比较的是发现、执行身份和生命周期证据。",
+    "versions": "ECPA b544e54；vLLM Plugin System 官方文档。",
+    "comparisons": [
+      {
+        "title": "入口发现与启用证据",
+        "conclusion": "vLLM 的插件入口提供发现和加载机制，ECPA 的合同用于核对扩展在宿主内如何生效。",
+        "rows": [
+          [
+            "声明与执行",
+            "版本化合同声明角色、事件、能力和资源所属，再由宿主执行计划并生成回执。",
+            "通过 Python entry points 发现指定组的插件，由相应进程调用注册入口。"
+          ],
+          [
+            "故障与证据",
+            "文档给出资源归属、追加日志、回执和带保护条件的重试设计。研究架构的完整故障覆盖待验。",
+            "文档要求入口可重复调用，说明某些进程可能多次加载，并描述不同插件组的调用范围。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "ECPA 架构",
+            "url": "https://github.com/vLLM-HUST/extension-manager/blob/b544e54aa3a684d043d9d4216a1bdf10cbde4087/docs/design/ecpa-architecture.md"
+          },
+          {
+            "label": "vLLM 插件系统",
+            "url": "https://docs.vllm.ai/en/latest/design/plugin_system/"
+          }
+        ]
+      }
+    ],
+    "next": "在相同宿主下施加重复加载和部分进程启动失败，比较加载状态、真实调用轨迹和恢复后的一致性。"
+  },
+  {
+    "modId": "traceloom",
+    "title": "TraceLoom 与原生性能采集",
+    "question": "采集性能轨迹之后，研究者还需要回答每次请求实际经历了哪些调度和设备操作。",
+    "versions": "TraceLoom 论文定稿源 94f15d7；vLLM 官方 Profiling 文档。",
+    "comparisons": [
+      {
+        "title": "采集能力与执行关系恢复",
+        "conclusion": "官方工具提供原始轨迹，TraceLoom 项目的处理目标是恢复请求、调度步和执行操作的关系，便于做变更核查。",
+        "rows": [
+          [
+            "输入与处理",
+            "按调度步连接请求与设备操作，恢复图重放成员并检查成本账目，支持在明确窗口内比较。",
+            "文档提供 PyTorch Profiler、Triton Proton 和 Nsight 等采集路径，分析者据生成轨迹查看热点。"
+          ],
+          [
+            "已有证据",
+            "论文 RQ5 已对齐原始记录，比较原始 SQLite、适配 Hatchet 与论文工具在受支持问题上的答案、CPU 分析耗时及适配代码量。",
+            "vLLM 文档说明采集入口；原始 SQLite 和适配 Hatchet 的对照结果见论文 RQ5。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "TraceLoom 论文源稿",
+            "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex"
+          },
+          {
+            "label": "vLLM 性能采集指南",
+            "url": "https://docs.vllm.ai/en/latest/contributing/profiling/"
+          },
+          {
+            "label": "论文 RQ5 · 已有同题对照",
+            "url": "https://github.com/intellistream/traceloom-paper/blob/94f15d7d5a366402b825783c2f51391be5587134/submission/osdi-rewritten-main.tex#L821-L863"
+          }
+        ]
+      }
+    ],
+    "next": "论文已比较受支持问题的答案、CPU 耗时与适配代码量。下一步可让分析人员在同一组带配对记录的轨迹上，盲判一次引擎改动后首词元时延上升源于哪些调度步骤，并提交可回查的设备操作。用配对记录核查定位是否正确，分别记录人工操作时间、任务适配代码量和 CPU 分析时间。"
+  },
+  {
+    "modId": "vllm-production-stack",
+    "title": "Production Stack HUST 与上游服务栈",
+    "question": "两者都面向 Kubernetes 部署，平台组的贡献重点在运行环境和制品接入。",
+    "versions": "HUST 84d9995；vLLM Production Stack 上游 README。",
+    "comparisons": [
+      {
+        "title": "上游平台与分支增量",
+        "conclusion": "这里记录平台沿用关系，便于判断部署和恢复能力来自哪个版本。",
+        "rows": [
+          [
+            "部署层",
+            "HUST 分支基于上游服务栈补充 arm64 发布和集成入口。",
+            "上游提供 K8s 原生 vLLM 集群部署参考实现，含 Helm 入门路径。"
+          ],
+          [
+            "证据范围",
+            "登记有发布接入与有限恢复验证，适用条件见插件资料。",
+            "上游的集群部署和性能说明对应上游配置，分支验收需按实际架构测试。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "HUST 分支",
+            "url": "https://github.com/vLLM-HUST/production-stack-hust/tree/84d999532cfedd6caa9d0b95404bfecc9dc92550"
+          },
+          {
+            "label": "上游服务栈",
+            "url": "https://github.com/vllm-project/production-stack"
+          },
+          {
+            "label": "HUST 组件登记",
+            "url": "https://vllm-hust.sage.org.ai/data/ecosystem.json"
+          }
+        ]
+      }
+    ],
+    "next": "在相同模型、容器和部署拓扑上核对冷启动、路由失效和副本恢复，并记录 arm64 专属制品差异。"
+  },
+  {
+    "modId": "split-batch-full-graph-migration",
+    "title": "分批次与全图并行的执行参照",
+    "question": "拆批能创建重叠机会，是否加速取决于调度、图捕获和集合通信的实际执行路径。",
+    "versions": "昇腾交付清单；vLLM 双批次重叠设计和 PR #63483。",
+    "comparisons": [
+      {
+        "title": "拆批规划与通信重叠",
+        "conclusion": "共同问题是如何让多个微批交叠执行。昇腾条目的当前能力和上游可执行路径要按宿主各自核对。",
+        "rows": [
+          [
+            "执行责任",
+            "根规划器目前只支持 import，Core 与 Ascend 管图与模型生命周期，具体子算子有各自交付状态。",
+            "DBO 拆出微批并让通信与计算交叠，#63483 对应纯张量并行的扩展路径。"
+          ],
+          [
+            "已有结果",
+            "交付清单中的个别算子已有局部测量，端到端配对结论需逐子项查看。",
+            "官方文档与 PR 描述具体通信重叠路径，本对照只支持比较执行机制。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "昇腾交付范围",
+            "url": "https://github.com/vLLM-HUST/vllm-ascend-split-batch-hust/blob/main/docs/delivery-inventory.md"
+          },
+          {
+            "label": "vLLM DBO 设计",
+            "url": "https://github.com/vllm-project/vllm/blob/main/docs/design/dbo.md"
+          },
+          {
+            "label": "纯 TP 双批重叠 PR #63483",
+            "url": "https://github.com/vllm-project/vllm/pull/63483"
+          }
+        ]
+      }
+    ],
+    "next": "固定模型、批次、并行配置和图模式，观察实际重叠时间，并对照服务吞吐、首字及逐词时延。"
+  },
+  {
+    "modId": "request-throttling-controller",
+    "title": "程序限流与官方 ThunderAgent",
+    "question": "程序级调度在本次负载中改善了什么，HUST 适配相对官方实现保留了多少完成速率？",
+    "versions": "固定验收报告 0d8560a，官方 ThunderAgent 调度核心 7ddc861。",
+    "comparisons": [
+      {
+        "title": "同引擎同输入的三方顺序验收",
+        "conclusion": "128 个程序、3,885 轮调用、并发 32。三方均完整执行且词元一致。直接 vLLM 用于判断程序级控制方式在本负载中的整体效果，官方 ThunderAgent 用于判断适配结果。",
+        "rows": [
+          [
+            "整体方法效果",
+            "HUST：5,176.06 秒，较直接 vLLM 耗时下降 30.31%。",
+            "直接 vLLM：7,427.39 秒。"
+          ],
+          [
+            "适配结果",
+            "HUST：5,176.06 秒，完成速率达到官方的 96.49%。",
+            "官方 ThunderAgent：4,994.27 秒。"
+          ]
+        ],
+        "sources": [
+          {
+            "label": "固定三方验收报告 · 配置、完成时间与词元对照",
+            "url": "https://github.com/vLLM-HUST/request-throttling-controller/blob/0d8560a405a80c6f9cd7606e783749770a65ae55/docs/FINITE_PROGRAM_ACCEPTANCE_20261012.md#L3-L18"
+          }
+        ]
+      }
+    ]
+  }
+]

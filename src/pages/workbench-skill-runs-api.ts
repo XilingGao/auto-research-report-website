@@ -1,10 +1,11 @@
-import Ajv2020 from "ajv/dist/2020.js";
-import schema from "../../server/schemas/ResearchContracts.v1.schema.json";
+import { researchValidator as validator } from "./workbench-research-validator";
 import {
   AgentHttpClient, agentAbortable, agentAbortError, agentPathId, parseAgentApiError,
   readAgentAuthErrorBody, resolveAgentAuth, type AgentClientOptions,
 } from "./workbench-agent-api";
 import { AgentApiError, isAgentAbortError, type AgentClientAuthProvider } from "./workbench-agent-contracts";
+import { noReadableMaterial, isManifestRebuildError } from "./workbench-material-manifest-api";
+import type { NatureSkillKey } from "./workbench-agent-skills";
 import type { WorkbenchApi } from "./workbench-api";
 import type {
   CancelSkillRun, CreateSkillRun, ResumeSkillRun, SkillArtifact, SkillRunView, SkillSseEnvelope,
@@ -54,6 +55,8 @@ export function isSkillRunBillingPending(code: string | null | undefined): boole
 }
 export function skillRunErrorMessage(error: unknown): string {
   if (error instanceof AgentApiError && isSkillRunBillingPending(error.code)) return "费用待核销，已禁止自动重跑。请等待费用核销。";
+  if (error instanceof AgentApiError && error.status === 422 && error.code === "no_readable_material") return noReadableMaterial;
+  if (isManifestRebuildError(error)) return "材料或权限已更新，请重建确认卡。";
   const messages: Record<SkillRunErrorKind, string> = {
     authorization_expired: "登录授权已过期，请重新登录。", write_forbidden: "当前为只读权限，无法恢复或取消运行。",
     not_found: "运行不存在或已无权访问，已清除本地内容。", conflict: "运行版本或请求标识冲突，请重新读取状态后再操作。",
@@ -63,8 +66,6 @@ export function skillRunErrorMessage(error: unknown): string {
   return messages[classifySkillRunError(error)];
 }
 
-const ajv = new Ajv2020({ strict: false, coerceTypes: false });
-const validator = <T,>(name: string) => ajv.compile<T>({ ...schema, $ref: `#/$defs/${name}` });
 const validRun = validator<SkillRunView>("SkillRunView"), validArtifact = validator<SkillArtifact>("SkillArtifact");
 const validEvent = validator<SkillSseEnvelope>("SkillSseEnvelope");
 const validCreate = validator<CreateSkillRun>("CreateSkillRun"), validResume = validator<ResumeSkillRun>("ResumeSkillRun");
@@ -100,7 +101,7 @@ export class WorkbenchSkillRunsApi {
   cancelPending(): void { this.generation++; for (const controller of this.controllers) controller.abort(); this.controllers.clear(); }
   clear(): void { this.cancelPending(); }
 
-  private async scoped<T>(options: SkillRunRequestOptions, work: (signal: AbortSignal, check: () => void) => Promise<T>): Promise<T> {
+  private async scoped<T>(options: SkillRunRequestOptions, work: (signal: AbortSignal, check: () => void, csrf: string) => Promise<T>): Promise<T> {
     const controller = new AbortController(), generation = this.generation;
     const authEpoch = this.auth.currentAuthEpoch?.(), csrf = this.auth.getCsrfToken();
     const signals = [options.signal, options.epoch?.signal].filter((signal): signal is AbortSignal => !!signal);
@@ -111,7 +112,7 @@ export class WorkbenchSkillRunsApi {
       if (controller.signal.aborted || generation !== this.generation || options.epoch?.isCurrent() === false
         || authEpoch !== this.auth.currentAuthEpoch?.() || csrf !== this.auth.getCsrfToken()) { abort(); throw agentAbortError(); }
     };
-    try { check(); const result = await agentAbortable(work(controller.signal, check), controller.signal); check(); return result; }
+    try { check(); const result = await agentAbortable(work(controller.signal, check, csrf), controller.signal); check(); return result; }
     finally { controller.abort(); for (const signal of signals) signal.removeEventListener("abort", abort); this.controllers.delete(controller); }
   }
   private invalidate(response: Response, options: SkillRunRequestOptions, check: () => void, runId?: string) {
@@ -137,8 +138,26 @@ export class WorkbenchSkillRunsApi {
         return response;
       };
       try { return await new SkillRunTransport(this.auth, { ...this.options, fetchImpl }).send(path, method, body, signal, parse); }
+      catch (error) {
+        check();
+        if (error instanceof AgentApiError && [403, 409, 410].includes(error.status)) {
+          if ([error.code, error.details?.reason].some(code => code === "source_revoked" || code === "access_lost" || code === "manifest_revoked"))
+            options.onInvalidated?.({ reason: "source_revoked", runId });
+          else if (error.status !== 409) options.onInvalidated?.({ reason: "not_found", runId });
+        }
+        if (runId && error instanceof AgentApiError && (error.status === 0 || error.status >= 500 && error.code !== "stage_executor_unavailable"))
+          options.onInvalidated?.({ reason: "not_found", runId });
+        throw error;
+      }
       finally { network.abort(); signal.removeEventListener("abort", abortNetwork); }
     });
+  }
+  confirmAndStartSkillRun(sessionId: string, manifestId: string, payload: {
+    skillKey: NatureSkillKey; workflowVersion: "v1"; expectedDigest: string; expectedRevision: number;
+    requestKey: string; confirmExplicit: true;
+  }, options: SkillRunRequestOptions = {}): Promise<SkillRunView> {
+    return this.http(`/api/agent/sessions/${agentPathId(sessionId)}/material-manifests/${agentPathId(manifestId)}/confirm-and-start`,
+      "POST", payload, 202, options, value => runView(value, { sessionId, projectId: options.projectId, manifestId }));
   }
   createSkillRun(sessionId: string, payload: CreateSkillRun, options: SkillRunRequestOptions = {}): Promise<SkillRunView> {
     if (!validCreate(payload)) return Promise.reject(new AgentApiError("Invalid create payload.", "invalid_request", 422, { dispatched: false }));
@@ -168,15 +187,25 @@ export class WorkbenchSkillRunsApi {
     const path = `${root(runId)}/events`;
     let lastEventId = options.lastEventId ?? null;
     if (lastEventId !== null) cursor(lastEventId);
-    return this.scoped(options, async (signal, check) => {
+    return this.scoped(options, async (signal, check, csrf) => {
+      // Stream GETs require the same session token as chat, including on replay.
+      if (!csrf) {
+        options.onInvalidated?.({ reason: "authorization_expired", runId });
+        throw new AgentApiError("Authentication is required.", "unauthenticated", 401, { dispatched: false });
+      }
+      const headers: Record<string, string> = { Accept: "text/event-stream", "X-CSRF-Token": csrf };
+      if (lastEventId !== null) headers["Last-Event-ID"] = lastEventId;
       const response = await agentAbortable(this.fetchImpl(path, {
-        method: "GET", headers: { Accept: "text/event-stream", ...(lastEventId !== null ? { "Last-Event-ID": lastEventId } : {}) },
+        method: "GET", headers,
         credentials: "include", cache: "no-store", redirect: "error", signal,
       }), signal);
-      check(); this.invalidate(response, options, check, runId);
+      check();
+      // A denied subscription alone says nothing about the durable run or its sources.
+      if (response.status !== 403) this.invalidate(response, options, check, runId);
       if (!response.ok) {
         const { body } = await readAgentAuthErrorBody(response, signal, this.options); check();
         const error = parseAgentApiError(response, body);
+        if ([403, 409, 410].includes(response.status) && error.code === "source_revoked") options.onInvalidated?.({ reason: "source_revoked", runId });
         if (error.authLost) { this.auth.onAuthLost?.(error); if (this.options.onAuthLost !== this.auth.onAuthLost) this.options.onAuthLost?.(error); }
         throw error;
       }

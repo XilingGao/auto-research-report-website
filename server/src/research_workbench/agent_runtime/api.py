@@ -334,10 +334,18 @@ def build_agent_runtime_router(
 
     @router.post("/sessions", status_code=201)
     async def create_session(request: Request, member=Depends(member_dependency)):
-        owner, epoch, session_hash = authenticate(request, member, write=True)
+        if hasattr(service, "interactive"):
+            owner, epoch, session_hash = await authenticate_async(request, member)
+        else:
+            owner, epoch, session_hash = authenticate(request, member, write=True)
         body = await strict_body(
             request, {"title", "studyId", "memoryMode", "consentVersion", "reuseEmpty"}
         )
+        if hasattr(service, "interactive"):
+            return await asyncio.to_thread(insert_session, owner, epoch, session_hash, body)
+        return insert_session(owner, epoch, session_hash, body)
+
+    def insert_session(owner, epoch, session_hash, body):
         title = text_field(body.get("title", ""), maximum=200, minimum=0)
         reuse_empty = body.get("reuseEmpty", False)
         if type(reuse_empty) is not bool:
@@ -416,21 +424,48 @@ def build_agent_runtime_router(
 
     @router.patch("/sessions/{session_id}/project")
     async def move_session(session_id: str, request: Request, member=Depends(member_dependency)):
-        owner, _, _ = authenticate(request, member)
-        if request.query_params:
-            raise fail("invalid_request")
-        service.session(owner, session_id)
-        _, epoch, session_hash = authenticate(request, member, write=True)
+        if hasattr(service, "interactive"):
+            owner, epoch, session_hash = await authenticate_async(
+                request, member, session_id=session_id
+            )
+            if request.query_params:
+                raise fail("invalid_request")
+        else:
+            owner, _, _ = authenticate(request, member)
+            if request.query_params:
+                raise fail("invalid_request")
+            service.session(owner, session_id)
+            _, epoch, session_hash = authenticate(request, member, write=True)
         body = await strict_body(request, {"studyId", "expectedStudyId"}, {"studyId"})
         expected = (
             {"expected_study_id": body["expectedStudyId"]} if "expectedStudyId" in body else {}
         )
-        return service.sessions.move(
-            owner, session_id, body["studyId"], epoch, session_hash, **expected
-        )
+
+        def move():
+            return service.sessions.move(
+                owner, session_id, body["studyId"], epoch, session_hash, **expected
+            )
+
+        if hasattr(service, "interactive"):
+            return await service.interactive.mutate(
+                owner, "move_session", lambda: asyncio.to_thread(move)
+            )
+        return move()
 
     @router.delete("/sessions/{session_id}")
     async def delete_session(session_id: str, request: Request, member=Depends(member_dependency)):
+        if hasattr(service, "interactive"):
+            owner, epoch, session_hash = await authenticate_async(
+                request, member, session_id=session_id
+            )
+            if request.query_params:
+                raise fail("invalid_request")
+            await strict_body(request, set(), optional=True)
+            return await service.interactive.mutate(
+                owner,
+                "delete_session",
+                lambda: service.sessions.delete(owner, session_id, epoch, session_hash),
+            )
         owner, _, _ = authenticate(request, member)
         if request.query_params:
             raise fail("invalid_request")
@@ -465,12 +500,13 @@ def build_agent_runtime_router(
             raise fail("invalid_request")
         if "tool" in body:
             service.skills.registry.resolve(body["tool"], body.get("arguments", {}))
-        if isinstance(body.get("references"), list) and any(
+        local = isinstance(body.get("references"), list) and any(
             isinstance(chip, dict) and chip.get("kind") == "local_file"
             for chip in body["references"]
-        ):
+        )
+        if local or hasattr(service, "interactive"):
             check_budget = getattr(service.answer_generator, "check_budget", None)
-            if check_budget is not None:
+            if local and check_budget is not None:
                 check_budget(body["message"])
             from .context_work import context_work
             from .engine import SkillContext
@@ -482,9 +518,12 @@ def build_agent_runtime_router(
             def reserve_local(worker, snapshot):
                 authenticate(detached, member, write=True)
                 normalized = dict(body)
-                normalized["references"] = worker.references.resolve(
-                    owner, normalized["references"], context=SkillContext(worker.skills, snapshot)
-                )
+                if "references" in normalized:
+                    normalized["references"] = worker.references.resolve(
+                        owner,
+                        normalized["references"],
+                        context=SkillContext(worker.skills, snapshot),
+                    )
                 if "excludedFileIds" in normalized:
                     from ..local_files.retrieval import validate_exclusions
 
@@ -493,7 +532,7 @@ def build_agent_runtime_router(
                         owner,
                         session_id,
                         normalized["excludedFileIds"],
-                        normalized["references"],
+                        normalized.get("references", []),
                     )
                 try:
                     versions = worker.references.snapshot_arguments(
@@ -614,6 +653,18 @@ def build_agent_runtime_router(
 
     @router.post("/turns/{turn_id}/cancel")
     async def cancel(turn_id: str, request: Request, member=Depends(member_dependency)):
+        if hasattr(service, "interactive"):
+            owner, _, _ = await authenticate_async(request, member)
+            await service.load_state(owner, turn_id)
+            await strict_body(request, set(), optional=True)
+            detached = detached_request(request)
+            changed = await service.cancel_turn(
+                turn_id, authorize=lambda: authenticate(detached, member, write=True)
+            )
+            return JSONResponse(
+                await asyncio.to_thread(service.turn_payload, owner, turn_id),
+                status_code=202 if changed else 200,
+            )
         owner, _, _ = authenticate(request, member)
         service.state(owner, turn_id)
         authenticate(request, member, write=True)
@@ -638,12 +689,27 @@ def build_agent_runtime_router(
 
     @router.patch("/projects/{study_id}/settings")
     async def update_settings(study_id: str, request: Request, member=Depends(member_dependency)):
-        owner, _, _ = authenticate(request, member)
-        service.project_settings(owner, study_id)
-        _, epoch, session_hash = authenticate(request, member, write=True)
+        if hasattr(service, "interactive"):
+            owner, epoch, session_hash = await authenticate_async(request, member)
+            await asyncio.to_thread(service.project_settings, owner, study_id)
+        else:
+            owner, _, _ = authenticate(request, member)
+            service.project_settings(owner, study_id)
+            _, epoch, session_hash = authenticate(request, member, write=True)
         body = await strict_body(request, set(DEFAULT_SETTINGS))
         if not body or any(type(value) is not bool for value in body.values()):
             raise fail("invalid_request")
+        if hasattr(service, "interactive"):
+            return await service.interactive.mutate(
+                owner,
+                "settings",
+                lambda: asyncio.to_thread(
+                    save_settings, owner, epoch, session_hash, study_id, body
+                ),
+            )
+        return save_settings(owner, epoch, session_hash, study_id, body)
+
+    def save_settings(owner, epoch, session_hash, study_id, body):
         with control_store.transaction() as control:
             service.ledger.authorize(
                 owner, epoch, write=True, auth_session_hash=session_hash, db=control
