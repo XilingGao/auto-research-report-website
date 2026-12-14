@@ -472,6 +472,18 @@ test("real current site corpus retains the known PR sources and prerequisite wit
   assert.equal(source.mainWorkId, "github:vllm-project/vllm#65103");
   assert.equal(source.referenceKind, "prerequisite");
   assert.ok(!dependency.observations.some(row => row.role === "daily_main"));
+  const kvDataPath = "src/pages/kv-reuse-data.json";
+  for (const sourcePath of [kvDataPath, "src/pages/kv-reuse.ts"])
+    assert.ok(built.manifest.inputs.some(input => input.path === sourcePath), sourcePath);
+  const kvProblems = JSON.parse(await readFile(path.join(root, kvDataPath), "utf8"));
+  const kvObservations = built.works.works.flatMap(work => work.observations)
+    .filter(row => row.topicId === "kv-reuse");
+  assert.equal(kvObservations.length, kvProblems.reduce((sum, problem) => sum + problem.prs.length, 0));
+  for (const problem of kvProblems) for (const card of problem.prs) {
+    const work = works.get(normalizePrIdentity(card.prId).workId);
+    const href = "/topics/kv-reuse?" + new URLSearchParams({ view: "analysis", problem: problem.id, card: card.id });
+    assert.ok(work?.observations.some(row => row.topicId === "kv-reuse" && row.href === href), href);
+  }
   const publishedTopics = new Set(JSON.parse(await readFile(path.join(root, "public/word-reports/topics.json"), "utf8")).topics.map(topic => topic.id));
   assert.ok(built.diagnostics.runtimeImportGraph.staticJson.includes("src/pages/pipeline-reordering-data.json"));
   publishedTopics.add("pipeline-reordering"); // Static topic is routed directly by TopicPages.

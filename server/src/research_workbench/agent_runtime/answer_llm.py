@@ -7,11 +7,13 @@ A local fallback never resends a paid request or invents a zero-cost settlement.
 from __future__ import annotations
 
 import asyncio
+import errno
 import inspect
 import json
 import logging
 import socket
 import sqlite3
+import ssl
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -73,7 +75,18 @@ class AnswerLLMError(ValueError):
         delivery_state="sent_unknown",
         error_kind=None,
         usage=None,
+        transport_kind=None,
+        provably_unsent=False,
     ):
+        self.transportKind = (
+            transport_kind
+            if transport_kind in {"ConnectError", "ConnectTimeout", "ReadTimeout", "PoolTimeout"}
+            else None
+        )
+        self.provably_unsent = provably_unsent and self.transportKind in {
+            "ConnectError",
+            "ConnectTimeout",
+        }
         self.code = code if code in ERROR_CODES else "provider_unavailable"
         self.error_kind = error_kind if error_kind in ERROR_KINDS else self.code
         # Only validated scalar receipt fields, never raw HTTP/parser exceptions.
@@ -292,6 +305,30 @@ def _usage(value, *, require_go=False):
     return receipt
 
 
+def _transient_tcp_error(exc):
+    if type(exc) not in {httpx.ConnectError, httpx.ConnectTimeout}:
+        return False
+    transient = type(exc) is httpx.ConnectTimeout
+    for _ in range(8):
+        exc = exc.__cause__ or exc.__context__
+        if exc is None:
+            return transient
+        if isinstance(exc, (ssl.SSLError, socket.gaierror, socket.herror, PermissionError)):
+            return False
+        if isinstance(exc, OSError):
+            if isinstance(exc, TimeoutError) and exc.errno is None:
+                continue
+            if exc.errno not in {
+                errno.ECONNREFUSED,
+                errno.ENETUNREACH,
+                errno.EHOSTUNREACH,
+                errno.ETIMEDOUT,
+            }:
+                return False
+            transient = True
+    return False
+
+
 class OpenAICompatibleAnswerLLMClient:
     def __init__(self, config=None, *, transport=None, **options):
         if config is not None and options:
@@ -305,6 +342,8 @@ class OpenAICompatibleAnswerLLMClient:
                 trust_env=False,
                 retries=0,
             )
+            self._mock = isinstance(adapter, httpx.MockTransport)
+            self._single_send = self._mock or (transport is None and not self.config.proxy)
             self._http = httpx.AsyncClient(
                 transport=adapter,
                 cookies=no_cookie_jar(),
@@ -377,11 +416,25 @@ class OpenAICompatibleAnswerLLMClient:
         receipt = {}
         start = time.monotonic()
 
+        tcp = "idle"
+
+        async def trace(name, info):
+            nonlocal tcp
+            if tcp == "idle" and name == "connection.connect_tcp.started":
+                tcp = "connecting"
+            elif tcp == "connecting" and name == "connection.connect_tcp.failed":
+                tcp = "failed"
+            else:
+                # Includes successful connect, TLS, HTTP, proxy and replay.
+                tcp = "ineligible"
+
         async def produce():
             failure = None
             try:
                 async with asyncio.timeout(self.config.timeout_seconds):
-                    await self._produce(payload, queue, receipt, before_send=before_send)
+                    await self._produce(
+                        payload, queue, receipt, before_send=before_send, trace=trace
+                    )
             except AnswerLLMError as exc:
                 # A fresh exception drops parser/HTTP exception context and its
                 # raw request/response references before crossing the boundary.
@@ -392,13 +445,18 @@ class OpenAICompatibleAnswerLLMClient:
                     error_kind=exc.error_kind,
                 )
             except Exception as exc:
-                unsent = isinstance(
-                    exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+                unsent = (
+                    self._single_send
+                    and tcp in {"connecting", "failed"}
+                    and "http_status" not in receipt
+                    and _transient_tcp_error(exc)
                 )
                 timeout = isinstance(exc, (TimeoutError, httpx.TimeoutException))
                 failure = AnswerLLMError(
                     "timeout" if timeout else "provider_unavailable",
                     retryable=True,
+                    transport_kind=type(exc).__name__,
+                    provably_unsent=unsent,
                     delivery_state="not_sent" if unsent else "sent_unknown",
                     error_kind="timeout"
                     if timeout
@@ -449,7 +507,7 @@ class OpenAICompatibleAnswerLLMClient:
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _produce(self, payload, queue, receipt, *, before_send=None):
+    async def _produce(self, payload, queue, receipt, *, before_send=None, trace=None):
         start = time.monotonic()
 
         def check_deadline():
@@ -475,7 +533,11 @@ class OpenAICompatibleAnswerLLMClient:
                 # This callback runs in the actual producer, before transport entry.
                 raise AnswerLLMError("provider_unavailable", delivery_state="not_sent") from None
         async with self._http.stream(
-            "POST", self.config.base_url + "/chat/completions", json=payload, headers=headers
+            "POST",
+            self.config.base_url + "/chat/completions",
+            json=payload,
+            headers=headers,
+            extensions={"trace": trace},
         ) as response:
             check_deadline()
             status = response.status_code

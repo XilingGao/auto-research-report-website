@@ -74,7 +74,7 @@ function identifier(value: unknown): string {
   return value;
 }
 export class WorkbenchError extends Error {
-  constructor(message: string, readonly code = "unavailable", readonly status = 0, readonly uncertain = false, readonly account?: string) { super(message); }
+  constructor(message: string, readonly code = "unavailable", readonly status = 0, readonly uncertain = false, readonly account?: string, readonly diagnosticId?: string) { super(message); }
 }
 export class TimeoutError extends WorkbenchError {
   constructor(message: string, uncertain = false) { super(message, "timeout", 0, uncertain); this.name = "TimeoutError"; }
@@ -400,7 +400,9 @@ export class WorkbenchApi {
         const rejectedBeforeAcceptance = response.status === 503 && detail.code === "not_ready" && method === "POST"
           && (path.startsWith("/api/research/studies/") || path.startsWith("/api/research/conversations/")) && (path.endsWith("/jobs") || path.endsWith("/retry"));
         const error = new WorkbenchError(str(detail.message).slice(0, 500) || unavailable, str(detail.code) || "request_failed", response.status,
-          write && response.status >= 500 && !rejectedBeforeAcceptance, str(detail.github_login) || undefined);
+          write && response.status >= 500 && !rejectedBeforeAcceptance, str(detail.github_login) || undefined,
+          path === "/api/session" && response.status === 503 && detail.code === "github_unavailable"
+            && typeof detail.diagnosticId === "string" && /^[A-Za-z0-9_-]{4,32}$/.test(detail.diagnosticId) ? detail.diagnosticId : undefined);
         if (path !== "/api/session" && (response.status === 401 || (response.status === 403 && (path.startsWith("/api/admin/") || /disabled|inactive|not_approved|not_admitted|not_allowed|membership/.test(error.code))))) {
           this.onSessionRejected?.(error);
         }

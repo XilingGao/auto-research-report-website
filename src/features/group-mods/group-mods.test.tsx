@@ -8,6 +8,7 @@ import { decodeBundle,digest,validateIndex } from "./data";
 import { comparisonSelection,filterMods,searchMods,groupHref,stageDistribution,resetModFilters,relationState } from "./selectors";
 import { QuestionCard } from "./components";
 import { inferenceStageNames,modStageView,stageMappingVersion } from "./stages";
+import legacyMapping from "../../../data/group-research/inference-stage-mapping.20261126.json";
 import mappingDocument from "../../../data/group-research/inference-stage-mapping.v1.json";
 import type { Bundle,GroupIndex,Question,Relation,Source } from "./types";
 
@@ -110,7 +111,7 @@ describe("snapshot-based filtering and navigation",()=>{
    const name=data.payload.stages[stage];
    expect(html).toMatch(new RegExp('aria-pressed="true"[^>]*>[\\s\\S]*?'+name));
    expect(html).toContain("共 "+total+" 次 MOD 与环节关联");
-   expect(html).toContain("当前筛选未收录");
+   expect(html).toContain("没有符合筛选条件的已实现 MOD");
    const filters=html.match(/<div class="gm-filters">[\s\S]*?<\/div>/)![0];
    const positions=["检索 MOD","推理环节","类型","对照状态","重置筛选"].map(label=>filters.indexOf(label));
    expect(positions.every(n=>n>=0)).toBe(true);
@@ -161,7 +162,7 @@ describe("concise directory and single comparison selection",()=>{
   expect(card).not.toContain("查看社区对照");
   data.payload.relations=[];
   card=articles(render("/group-mods",data))[0];
-  expect(card).toContain("社区对照待整理");
+  expect(card).not.toContain("查看社区对照");
   expect(links(card)).toHaveLength(1);
   expect(links(card)[0].href).toContain("view=overview");
  });
@@ -194,11 +195,12 @@ describe("concise directory and single comparison selection",()=>{
   expect(comparisonIds(html)).toEqual([]);
   expect(render("/group-mods/not-real",data)).toContain("未找到所指定");
  });
- it("keeps old snapshots readable with an explained order fallback and an explicit paper-only state",()=>{
+ it("keeps old snapshots readable with a stable order fallback and an explicit paper-only state",()=>{
   const data=fixture();
   delete data.payload.coverage[0].primaryRelationId;
-  expect(comparisonSelection(data,mainId).current?.id).toBe("rel-a");
   expect(render("/group-mods/fixture?view=compare",data)).toContain("按快照保留顺序");
+  expect(comparisonSelection(data,mainId).current?.id).toBe("rel-a");
+  expect(comparisonIds(render("/group-mods/fixture?view=compare",data))).toEqual(["rel-a"]);
   data.payload.coverage[0].primaryRelationId="rel-candidate";
   expect(comparisonSelection(data,mainId).current?.id).toBe("rel-a");
   data.payload.relations=data.payload.relations.filter(r=>r.id==="rel-paper");
@@ -206,6 +208,20 @@ describe("concise directory and single comparison selection",()=>{
   expect(comparisonIds(html)).toEqual(["rel-paper"]);
   expect(html).toContain("当前仅有论文参照");
   expect(html).not.toContain('aria-label="选择社区 PR"');
+ });
+ it("describes the missing field in the historical KIVI snapshot, not the paper",()=>{
+  const relation=baselineBundle.payload.relations.find(r=>r.id==="rel-quant-kivi")!;
+  expect(relation.comparisonAxes).toBeUndefined();
+  const html=render("/group-mods?relation=rel-quant-kivi&snapshot="+baselineRow.snapshotId,baselineBundle);
+  expect(html).toContain("KIVI");
+  expect(html).toContain("此快照未收录社区测试结果，详见固定版本原文");
+  expect(html).not.toContain("原文未单列测试结果");
+ });
+ it("distinguishes measured GDN regressions from the untested checkpoint combination",()=>{
+  const html=render("/group-mods/gdn-state-codec?relation=rel-gdn-69401&snapshot="+row.snapshotId);
+  for(const fact of ["未显示稳定的端到端收益","0.60% 到慢 0.81%","2.09%–4.43%","输出哈希 0/4 一致","并发 2 时拒绝请求并退出引擎","与社区检查点优化的组合尚未测量"])
+   expect(html).toContain(fact);
+  expect(html).not.toContain("端到端效果尚未测量");
  });
  it("provides explicit legacy table rows without inventing a missing community result",()=>{
   const data=fixture(),relation=data.payload.relations.find(r=>r.id==="rel-a")!;
@@ -218,7 +234,7 @@ describe("concise directory and single comparison selection",()=>{
   expect(comparisonIds(html)).toEqual(["rel-a"]);
   expect(html).toContain("旧版 MOD 处理方法");
   expect(html).toContain("旧版社区处理方法");
-  expect(html).toContain("此版本未单列社区结果");
+  expect(html).toContain("此快照未收录社区测试结果，详见固定版本原文");
   for(const dimension of ["具体问题","处理方法","适用条件","已有结果"])expect(html).toContain('<th scope="row">'+dimension+'</th>');
  });
  it("separates internal comparison URLs from PR originals and keeps the analysis outside folded code",()=>{
@@ -290,7 +306,7 @@ describe("research body, review states and legacy routes",()=>{
   expect(relationState(data,mainId)).toBe("rejected");
   expect(filterMods(data,new URLSearchParams({relationStatus:"candidate"}))).toEqual([]);
   expect(filterMods(data,new URLSearchParams({relationStatus:"rejected"})).map(m=>m.id)).toEqual([mainId]);
-  expect(articles(render("/group-mods",data))[0]).toContain("社区对照待整理");
+  expect(articles(render("/group-mods",data))[0]).not.toContain("查看社区对照");
  });
  it("keeps the archive directory, source history and question deep links usable",()=>{
   const data=fixture(),directory=render("/group-mods",data);
@@ -333,11 +349,11 @@ describe("research body, review states and legacy routes",()=>{
     await expect(decodeBundle(raw+" ",index,alias)).rejects.toThrow("文件校验");
    }
   }
-  for(const aliases of [[row.snapshotId],["../escape"],[row.aliases![0],row.aliases![0]]]){
+  for(const aliases of [[row.snapshotId],["../escape"],[baselineRow.aliases![0],baselineRow.aliases![0]]]){
    const invalid=structuredClone(index);invalid.snapshots.find(s=>s.snapshotId===row.snapshotId)!.aliases=aliases;
    expect(()=>validateIndex(invalid)).toThrow("别名");
   }
-  const collision=structuredClone(index);collision.snapshots[0].aliases=[row.aliases![0]];
+  const collision=structuredClone(index);collision.snapshots.at(-1)!.aliases=[baselineRow.aliases![0]];
   expect(()=>validateIndex(collision)).toThrow("别名");
  });
  it("validates frozen bundle hashes and rejects traversal, nonexistent snapshots and tampering",async()=>{
@@ -366,7 +382,7 @@ describe("eight-stage scope and immutable legacy compatibility",()=>{
   data.payload.mods[0].stages=[];
   data.payload.mods[0].stageMapping={...data.payload.mods[0].stageMapping!,status:"unmapped",unmappedReason:"夹具仅披露状态生命周期",sourcePhases:["state_lifecycle"]};
   const card=articles(render("/group-mods",data))[0];
-  expect(card).toContain("八环节位置尚未明确");
+  expect(card).not.toContain("八环节位置尚未明确");
   expect(card).not.toContain("KV / 状态管理");
   expect(stageDistribution(data).mappedCount).toBe(1);
   expect(stageDistribution(data).unmappedCount).toBe(1);
@@ -395,7 +411,7 @@ describe("eight-stage scope and immutable legacy compatibility",()=>{
    const view=stageDistribution(older);
    expect(view.stages.map(s=>s.id)).toEqual(ids);
    expect(view.legacyProjectionCount).toBe(older.payload.mods.length);
-   expect(view.total).toBe(Object.values(mappingDocument.mods).reduce((n,m)=>n+m.stages.length,0));
+   expect(view.total).toBe(Object.values(legacyMapping.mods).reduce((n,m)=>n+m.stages.length,0));
    expect(render("/group-mods/sources",older)).toContain("历史快照的原始分类和下载文件保持不变");
    const pricing=older.payload.mods.find(m=>m.componentId==="llm-serving-cost-pricing-model")!;
    expect(pricing.stages).toContain("startup");
@@ -413,7 +429,7 @@ describe("eight-stage scope and immutable legacy compatibility",()=>{
   expect(html).toContain("state_lifecycle");
   expect(html).toContain("原始快照分类：KV / 状态管理");
   expect(html).toContain("/phases");
-  expect(html).toContain("八环节位置尚未明确");
+  expect(html).toContain("公开资料未标明具体执行环节");
   expect(html).toContain("映射版本与来源定位");
  });
 });
@@ -436,4 +452,54 @@ it("renders configured topic navigation and report citations",()=>{
  expect(links(html).some(a=>a.href==="https://github.com/example/runtime/pull/101")).toBe(true);
  coverage.topicContexts=[];
  expect(render("/group-mods/fixture?view=compare",data)).not.toContain("继续阅读相关专题");
+});
+
+it("separates repository declarations and pending MODs from implemented counts",()=>{
+ const page=render("/group-mods?q=hellolazy1024");
+ expect(page).toContain("昇腾 FIA 共享前缀解码");
+ expect(page).toContain("仅仓库声明");
+ expect(page).toContain("4.68%");
+ expect(render("/group-mods?q=vspec")).toContain("资格待核验");
+ expect(render("/group-mods?q=SuperLoad")).toContain("SuperLoad KV 前缀回载");
+ expect(bundle.payload.audit.filter(a=>a.preview)).toHaveLength(18);
+ expect(bundle.payload.mods.some(m=>m.componentId==="ascend-fia-decode-replay")).toBe(false);
+ expect(render("/group-mods/superload?view=overview")).toContain("打包前的连接器入口");
+});
+
+it("keeps topic selection across the directory, overview and preview links",()=>{
+ const topic="slo-inference-execution";
+ const html=render("/group-mods?topic="+topic);
+ expect(articles(html)).toHaveLength(index.modSearchIndex.filter(m=>m.topicIds?.includes(topic)).length);
+ expect(html).toContain("SuperLoad KV 前缀回载");
+ expect(html).not.toContain("昇腾 FIA 共享前缀解码");
+ expect(links(html).some(a=>a.href==="/topics/"+topic)).toBe(true);
+ const overview=render("/group-mods/superload?topic="+topic);
+ expect(overview).toContain("按请求回载量安排存储读取");
+ expect(links(overview).some(a=>a.href==="/group-mods?topic="+topic)).toBe(true);
+ expect(render("/group-mods?topic=aclgraph")).toContain("昇腾 FIA 共享前缀解码");
+});
+
+it("shows every topic and its rationale without editorial instructions in the current reader",()=>{
+ const pages=[render("/group-mods"),render("/group-mods/sources"),render("/group-mods/questions")];
+ for(const mod of bundle.payload.mods){
+  const overview=render("/group-mods/"+mod.componentId+"?view=overview");
+  const topics=bundle.payload.coverage.find(c=>c.modId===mod.id)!.topicContexts;
+  for(const t of topics){
+   expect(overview).toContain(t.basis);
+   expect(links(overview).some(l=>l.href==="/topics/"+t.topicId)).toBe(true);
+  }
+  pages.push(overview,render("/group-mods/"+mod.componentId+"?view=compare"));
+ }
+ for(const a of bundle.payload.audit.filter(a=>a.preview)){
+  const page=render("/group-mods?q="+a.id);
+  for(const t of a.preview!.topicContexts!){
+   expect(page).toContain(t.basis);
+   expect(links(page).some(l=>l.href==="/topics/"+t.topicId)).toBe(true);
+  }
+  pages.push(page);
+ }
+ for(const r of bundle.payload.relations)pages.push(render("/group-mods/"+r.modId.split(":").at(-1)+"?view=compare&relation="+r.id));
+ const editorial=/本方案来源核查|Codex|待填写|待明确|提示词|编辑提示|请使用|请勿|勿将|不硬配/;
+ const messages=pages.flatMap(page=>page.replace(/<[^>]*>/g,"\n").split("\n").filter(s=>editorial.test(s)));
+ expect([...new Set(messages)]).toEqual([]);
 });

@@ -33,7 +33,10 @@ export function PasswordField({ id, label, value, onChange, autoComplete, disabl
 export function AuthNotices({ state }: { state: WorkbenchSessionState | null }) {
   if (!state) return <p className="auth-notice" role="status">正在确认登录状态…</p>;
   return <>{state.checking && <p className="auth-notice" role="status">正在确认登录状态…</p>}
-    {state.message && <p className="auth-notice" role="status">{state.message}</p>}
+    {state.message && <div className="auth-notice" role="status"><p>{state.message}</p>
+      {state.loginDiagnosticId && <p>诊断号：{state.loginDiagnosticId}</p>}
+      {state.logoutRetry === null && <button className="auth-text-button" type="button" aria-label="关闭登录提示" onClick={state.clearLoginResult}>关闭</button>}
+    </div>}
     {state.checkError && <div className="auth-notice auth-error" role="alert"><p>{state.checkError}</p><button className="auth-text-button" type="button" disabled={state.validating} onClick={() => void state.checkSession()}>{state.validating ? "正在检查…" : "重试"}</button></div>}
     {state.logoutRetry !== null && <button className="auth-button" type="button" disabled={state.checking} onClick={() => void state.logout(state.logoutRetry!)}>重试退出</button>}
   </>;

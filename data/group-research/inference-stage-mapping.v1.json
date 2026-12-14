@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "version": "mod-eight-stages/1",
-  "reviewedOn": "2026-11-26",
+  "reviewedOn": "2026-12-13",
   "definitionSource": "首页 InferenceMap 与 OverviewPage 的现行八环节；现复用 src/inference-stages.json，保持 ID、名称及顺序。",
-  "taxonomySha256": "8a29c179de16e8667c3cdce5e3b5bbee05cd880b2e7b708ac39a7646ca8d8e76",
+  "taxonomySha256": "074a41aa408e89e84cdf0a7a557936ec7c55c88b2ae690af6d2056271f4c9159",
   "note": "只按已披露的执行位置映射；未映射项保留在目录，不计入环节关联。来源的状态生命周期、观测与服务管理分类另存，不作为额外推理环节。映射不代表运行效果或性能已验证。",
   "mods": {
     "adm": {
@@ -39,7 +39,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；摘要披露 Ascend 注意力执行边界组件，不扩展到输出或回收。",
+      "basis": "对比不同并发度下昇腾注意力执行路径的开关结果，观察吞吐变化。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -48,7 +48,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/43/summary_zh",
+          "jsonPointer": "/components/44/summary_zh",
           "identityValue": "ascend-attention-boundary",
           "valueSha256": "ed282d437b5139f670bd8fcf8f5acfd10939cad40e1231e65b1f5556bc3696bd"
         },
@@ -65,7 +65,7 @@
         "startup"
       ],
       "status": "mapped",
-      "basis": "摘要明确离线 Ascend 模型量化产物及混合精度 recipe 准备，属于模型准备；不表示在线执行或性能已验收。",
+      "basis": "W4A8 与 GDN W8A8 混合精度决定模型加载时的权重格式和执行时的数据读取量。",
       "unmappedReason": null,
       "sourcePhases": [
         "offline_preparation"
@@ -73,7 +73,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/16/summary_zh",
+          "jsonPointer": "/components/17/summary_zh",
           "identityValue": "ascend-quant-toolkit",
           "valueSha256": "f4e8acb125a083523f92ad2de1f9089987696730656c2e1813a0e765f307f5d7"
         },
@@ -100,7 +100,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/69/summary_zh",
+          "jsonPointer": "/components/71/summary_zh",
           "identityValue": "betterscale",
           "valueSha256": "5384966fcaf83b750b05ddf1965933bc38acd0ed866cf1d6e8a2ff400e562f17"
         },
@@ -117,7 +117,7 @@
         "scheduling"
       ],
       "status": "mapped",
-      "basis": "摘要明确调用 preemption-policy API 执行缓存压力下的请求选择；对应请求调度。state_lifecycle 不等于请求结束后的回收。",
+      "basis": "KV 空间紧张时由抢占策略选择暂停的请求，影响活跃请求进度和恢复成本。",
       "unmappedReason": null,
       "sourcePhases": [
         "request_admission",
@@ -126,7 +126,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/12/summary_zh",
+          "jsonPointer": "/components/13/summary_zh",
           "identityValue": "bidkv",
           "valueSha256": "ee6902d9eeb0fce7abd54d6cffa82c7900ade7e7a5a762292f4a969c5032a35b"
         },
@@ -155,7 +155,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/63/summary_zh",
+          "jsonPointer": "/components/65/summary_zh",
           "identityValue": "capacity-tuning",
           "valueSha256": "50f7fd8491c14310b2f07e9f04a81b51ac4e9bd2b2ae2139a4cb6f813e122264"
         },
@@ -173,7 +173,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；公开摘要为 Core 注意力边界搜索，归属不表示窗口级生效或因果收益已证明。",
+      "basis": "对照注意力路径的开关、激活事件和吞吐窗口，定位不同并发度下的执行差异。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -182,7 +182,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/49/summary_zh",
+          "jsonPointer": "/components/51/summary_zh",
           "identityValue": "core-attention-boundary",
           "valueSha256": "ce93f50134cb0afaf42d2e4ea608b05f08496642fc6714e956e74215f7900add"
         },
@@ -208,7 +208,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/13/summary_zh",
+          "jsonPointer": "/components/14/summary_zh",
           "identityValue": "diffspec",
           "valueSha256": "ce5e5c08b87b10f577dea0a781f86d464b3bf5e4de640a2da212519379d504e5"
         },
@@ -225,7 +225,7 @@
         "scheduling"
       ],
       "status": "mapped",
-      "basis": "摘要明确输出长度感知的请求准入与抢占，phases 为 request_admission；不因输出预算而计入输出返回。",
+      "basis": "根据输出长度预算决定请求准入、推迟和抢占，控制长请求对执行队列的影响。",
       "unmappedReason": null,
       "sourcePhases": [
         "request_admission"
@@ -233,7 +233,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/74/summary_zh",
+          "jsonPointer": "/components/76/summary_zh",
           "identityValue": "dla",
           "valueSha256": "e818f7db714bc5702114261ef9670cd5a295ca4192ec0f264a4beddb01079c89"
         },
@@ -250,7 +250,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 decode；摘要为循环状态编解码。状态生命周期只作辅助分类，不自动计为回收。",
+      "basis": "对门控增量层的循环状态编码和解码，权衡状态读写量与转换开销。",
       "unmappedReason": null,
       "sourcePhases": [
         "decode",
@@ -259,7 +259,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/44/summary_zh",
+          "jsonPointer": "/components/45/summary_zh",
           "identityValue": "gdn-state-codec",
           "valueSha256": "e80d9622daf85ddf44d1ce2a1e7b5cf0c3fd8d9bf0b44ace5bc276c8d5f16bca"
         },
@@ -288,7 +288,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/56/summary_zh",
+          "jsonPointer": "/components/58/summary_zh",
           "identityValue": "graph-coverage",
           "valueSha256": "f16de9b608b8398ad5341be9fca1fa0718c3e20fdcf541795c9d4d87d0d54f51"
         },
@@ -303,15 +303,15 @@
     "guarded-progress-async": {
       "stages": [],
       "status": "unmapped",
-      "basis": "公开摘要仅定位到 CorrectedWorker 中受保护的 H2D 进度复制及源生命周期检查，未区分具体 prefill/decode/结束回收时点。",
-      "unmappedReason": "公开摘要仅定位到 CorrectedWorker 中受保护的 H2D 进度复制及源生命周期检查，未区分具体 prefill/decode/结束回收时点。",
+      "basis": "异步拷贝请求进度时检查源数据生命周期，影响主机到设备的等待时间。登记资料未细分调用阶段。",
+      "unmappedReason": "异步拷贝请求进度时检查源数据生命周期，影响主机到设备的等待时间。登记资料未细分调用阶段。",
       "sourcePhases": [
         "state_lifecycle"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/62/summary_zh",
+          "jsonPointer": "/components/64/summary_zh",
           "identityValue": "guarded-progress-async",
           "valueSha256": "fc0cd17b0a79dae119fd2d29c0368a841f800788332690a6fa5203e9663e81ed"
         },
@@ -326,15 +326,15 @@
     "hust-joint-packed": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要仅披露每 rank 按对象与 dtype 合并锁页主机状态分配，未说明分配发生的具体推理步骤；不能将状态管理直接当作资源回收。",
-      "unmappedReason": "摘要仅披露每 rank 按对象与 dtype 合并锁页主机状态分配，未说明分配发生的具体推理步骤；不能将状态管理直接当作资源回收。",
+      "basis": "按对象和数据类型合并锁页主机内存分配，约束每个 rank 的状态存储开销。登记资料未细分调用阶段。",
+      "unmappedReason": "按对象和数据类型合并锁页主机内存分配，约束每个 rank 的状态存储开销。登记资料未细分调用阶段。",
       "sourcePhases": [
         "state_lifecycle"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/60/summary_zh",
+          "jsonPointer": "/components/62/summary_zh",
           "identityValue": "hust-joint-packed",
           "valueSha256": "33e1f43ddead4fa889a32b8e9ebe76d9c5e0fd5f7deca270c4a59c375c133f3b"
         },
@@ -357,7 +357,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/59/summary_zh",
+          "jsonPointer": "/components/61/summary_zh",
           "identityValue": "hust-m01-correction",
           "valueSha256": "57b9ce34f504a943b36f39ce2a504937f18a610473930918fd84fc773d2078ed"
         },
@@ -386,7 +386,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/65/summary_zh",
+          "jsonPointer": "/components/67/summary_zh",
           "identityValue": "intern-s2",
           "valueSha256": "bd9497a0f76725a7c424c1c08f70deed0443dd803247c73dd9934ebbcd732266"
         },
@@ -403,7 +403,7 @@
         "scheduling"
       ],
       "status": "mapped",
-      "basis": "摘要明确请求到达时选择 full-reuse、partial-reuse 或 recompute，并有真实 scheduler 决策；不把状态恢复泛化为 P/D 交接或结束回收。",
+      "basis": "请求到达时在完整复用、按块部分复用与重计算之间选择，影响首 token 等待时间。",
       "unmappedReason": null,
       "sourcePhases": [
         "request_admission",
@@ -412,7 +412,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/39/summary_zh",
+          "jsonPointer": "/components/40/summary_zh",
           "identityValue": "kv-materialization-arrival-control",
           "valueSha256": "2557258efb2ca8e9bf839fb99495e5c171b1e818eca616ebd0aa889107295cff"
         },
@@ -427,8 +427,8 @@
     "kv-transfer-observability-migration": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要为 Worker 回执与重新入队、准入、首次计算的恢复链观测；未明确属于 Prefill/Decode 分离传输，不能仅凭 KV transfer 名称映射 P/D 交接。",
-      "unmappedReason": "摘要为 Worker 回执与重新入队、准入、首次计算的恢复链观测；未明确属于 Prefill/Decode 分离传输，不能仅凭 KV transfer 名称映射 P/D 交接。",
+      "basis": "用传输回执关联重新入队、准入和首次计算，定位缓存恢复过程中的等待。登记资料未细分调用阶段。",
+      "unmappedReason": "用传输回执关联重新入队、准入和首次计算，定位缓存恢复过程中的等待。登记资料未细分调用阶段。",
       "sourcePhases": [
         "observability",
         "state_lifecycle"
@@ -436,7 +436,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/30/summary_zh",
+          "jsonPointer": "/components/31/summary_zh",
           "identityValue": "kv-transfer-observability-migration",
           "valueSha256": "af55c8d3be0eb842fbd107875613416f2275716424536caa58eb7301ca1b8d5f"
         },
@@ -464,7 +464,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/17/summary_zh",
+          "jsonPointer": "/components/18/summary_zh",
           "identityValue": "kvcompress-ascend",
           "valueSha256": "39ec827008c9637d7e226ce0318c01c09fb4915e8aabceb0ed7ee52b6e95b400"
         },
@@ -482,7 +482,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；摘要为执行时的 MoE 专家权重卸载，而非仅离线模型准备。",
+      "basis": "专家权重卸载改变了 MoE 执行时的显存驻留量和权重读取路径。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -491,7 +491,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/71/summary_zh",
+          "jsonPointer": "/components/73/summary_zh",
           "identityValue": "latchmoe",
           "valueSha256": "f103462dceca4c6a4e245e474bb8e9f3b87552983cbce3d03ee070c5a0567476"
         },
@@ -506,8 +506,8 @@
     "llm-serving-cost-pricing-model": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要与适用条件明确是用户自有离线服务成本/定价分析 CLI、inspect-only 且拒绝运行时启用；offline_preparation 不足以证明它准备模型。",
-      "unmappedReason": "摘要与适用条件明确是用户自有离线服务成本/定价分析 CLI、inspect-only 且拒绝运行时启用；offline_preparation 不足以证明它准备模型。",
+      "basis": "离线估算服务成本和定价，为不同推理配置的资源投入与服务成本比较提供依据。登记资料未细分调用阶段。",
+      "unmappedReason": "离线估算服务成本和定价，为不同推理配置的资源投入与服务成本比较提供依据。登记资料未细分调用阶段。",
       "sourcePhases": [
         "offline_preparation",
         "observability"
@@ -515,7 +515,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/37/summary_zh",
+          "jsonPointer": "/components/38/summary_zh",
           "identityValue": "llm-serving-cost-pricing-model",
           "valueSha256": "8c09fbced461826b9fe3ed029e3c0d34e434c032d2a9e4e4ac1d43870ca34d38"
         },
@@ -530,15 +530,15 @@
     "memory-tracker": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要明确采集计算图捕获显存并导出轨迹，但未明确捕获发生的准备/运行时点；观测工具不据此强行归入模型准备或其他步骤。",
-      "unmappedReason": "摘要明确采集计算图捕获显存并导出轨迹，但未明确捕获发生的准备/运行时点；观测工具不据此强行归入模型准备或其他步骤。",
+      "basis": "记录昇腾图捕获阶段的显存分配，用 Perfetto 轨迹定位图资源开销。登记资料未细分调用阶段。",
+      "unmappedReason": "记录昇腾图捕获阶段的显存分配，用 Perfetto 轨迹定位图资源开销。登记资料未细分调用阶段。",
       "sourcePhases": [
         "observability"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/79/summary_zh",
+          "jsonPointer": "/components/81/summary_zh",
           "identityValue": "memory-tracker",
           "valueSha256": "5c0d33b26b848de5eb23d94ec090ea6c37c58e839d931f3486be9eec7ff6dc10"
         },
@@ -556,7 +556,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "摘要明确按模型层推进完整 prompt 的 prefill、独立 decode runner 生成；无跨实例 KV 交接的明确依据，不因名称含 PD 就增加 P/D 交接。",
+      "basis": "按层推进预填充，同时由独立执行器持续解码，考察两阶段如何共享执行时间。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -565,7 +565,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/50/summary_zh",
+          "jsonPointer": "/components/52/summary_zh",
           "identityValue": "muxpd",
           "valueSha256": "a5cf52a67707cac871611239e2ff88075cf64235fc71ce92bfbd4c149aac7247"
         },
@@ -606,7 +606,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；摘要披露流水并行 microbatch 研究载体，跨组件不等于新增流程环节。",
+      "basis": "流水并行中按微批组织调度、通信和执行，影响各级流水的空闲时间。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -615,7 +615,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/33/summary_zh",
+          "jsonPointer": "/components/34/summary_zh",
           "identityValue": "pipeline-microbatch-migration",
           "valueSha256": "b5e84aa548c2ceb2a89aba56e78fe6a7604bb51499b9fde37f1474614aecc465"
         },
@@ -642,7 +642,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/57/summary_zh",
+          "jsonPointer": "/components/59/summary_zh",
           "identityValue": "prefill-admission",
           "valueSha256": "f05d79fafdbc323c0860bde16d39066a53345a17470d58471f98697b9976e370"
         },
@@ -659,7 +659,7 @@
         "scheduling"
       ],
       "status": "mapped",
-      "basis": "摘要明确基于 KV 事件和负载选择 backend；属于请求路由/调度，事件维护与缓存状态不自动映射为结束回收。",
+      "basis": "路由器结合前缀命中、后端负载和 KV 事件选择服务实例。",
       "unmappedReason": null,
       "sourcePhases": [
         "request_admission",
@@ -668,7 +668,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/18/summary_zh",
+          "jsonPointer": "/components/19/summary_zh",
           "identityValue": "prefix-router-migration",
           "valueSha256": "62c89c679f756666c67dd302ae4da10dbac93546fca5260aa22fd146f3fb5fb1"
         },
@@ -686,7 +686,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；摘要为 query-window 打分与逐层 KV 保留，不据保留一词推导请求结束回收。",
+      "basis": "按层选择和压缩历史 KV，控制长上下文中各层保留的缓存量。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -696,7 +696,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/21/summary_zh",
+          "jsonPointer": "/components/22/summary_zh",
           "identityValue": "pyramidkv-ascend-migration",
           "valueSha256": "0d40c4bbeb82973182e52b93671cd1bfc515361894e6d87dec58f600a7c6ccf6"
         },
@@ -724,7 +724,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/26/summary_zh",
+          "jsonPointer": "/components/27/summary_zh",
           "identityValue": "quantized-kv-cache-migration",
           "valueSha256": "a40787a23786f6a275b0c02ec18b9421b8d7ff505ce7d6729e3e69a445b39598"
         },
@@ -739,15 +739,15 @@
     "request-lifecycle-profiler": {
       "stages": [],
       "status": "unmapped",
-      "basis": "公开摘要为 finish/preemption/KV-reclaim 回调的生命周期观测，横跨多个事件且未给出流程优化位置；不把监听结束/回收事件等同于执行输出或回收步骤。",
-      "unmappedReason": "公开摘要为 finish/preemption/KV-reclaim 回调的生命周期观测，横跨多个事件且未给出流程优化位置；不把监听结束/回收事件等同于执行输出或回收步骤。",
+      "basis": "串联请求完成、抢占和调度事件，定位请求生命周期中的延迟来源。登记资料未细分调用阶段。",
+      "unmappedReason": "串联请求完成、抢占和调度事件，定位请求生命周期中的延迟来源。登记资料未细分调用阶段。",
       "sourcePhases": [
         "observability"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/35/summary_zh",
+          "jsonPointer": "/components/36/summary_zh",
           "identityValue": "request-lifecycle-profiler",
           "valueSha256": "25a8b4762ee9eeb47925f1a10120523f6d4e02561476be17c3fe1a1fd65f28bd"
         },
@@ -764,7 +764,7 @@
         "startup"
       ],
       "status": "mapped",
-      "basis": "摘要明确在服务就绪前准备规定编译形状；正式阶段编译封锁是同一预热合同的边界，不扩展到未经定位的具体请求步骤。",
+      "basis": "在服务就绪前预热指定形状，减少正式请求触发编译造成的等待。",
       "unmappedReason": null,
       "sourcePhases": [
         "service_startup"
@@ -772,7 +772,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/61/summary_zh",
+          "jsonPointer": "/components/63/summary_zh",
           "identityValue": "sealed-serving-warmup",
           "valueSha256": "c00379a4241c0e8fc9f6f3fb6b659d46280f7e79de94482057cc57e33a08e98f"
         },
@@ -797,7 +797,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/64/summary_zh",
+          "jsonPointer": "/components/66/summary_zh",
           "identityValue": "short-prefill-tail",
           "valueSha256": "1f7870e7c88c1c1b0c2cfddd238cee4244c083d9502b20a5cd8bad3cfa8048da"
         },
@@ -814,7 +814,7 @@
         "prefill"
       ],
       "status": "mapped",
-      "basis": "官网 prefill 与摘要中的任务匹配、受限 KV snapshot 和 worker 侧近似前缀复用对应输入处理；state_lifecycle 不是独立流程环节。",
+      "basis": "按任务相似度复用 KV 快照，权衡状态恢复与重新预填充的开销。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -823,7 +823,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/27/summary_zh",
+          "jsonPointer": "/components/28/summary_zh",
           "identityValue": "simllm-migration",
           "valueSha256": "9058b863f3ec93345a85221162f84a5b2deda58952c02a5a2ce419025d30bd50"
         },
@@ -849,7 +849,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/22/summary_zh",
+          "jsonPointer": "/components/23/summary_zh",
           "identityValue": "slicegpt-migration",
           "valueSha256": "54f6b18f28719bfb659f3794575460f0af5e48aa5881d55dfbafbc8370e6a7f9"
         },
@@ -864,15 +864,15 @@
     "state-page-copy": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要仅定位到 R9 worker 共有状态存储和 State FA 页复制，未披露八环节调用位置；不从 state_lifecycle 推导结束回收。",
-      "unmappedReason": "摘要仅定位到 R9 worker 共有状态存储和 State FA 页复制，未披露八环节调用位置；不从 state_lifecycle 推导结束回收。",
+      "basis": "按页复制工作进程中的注意力状态，影响状态转移时的数据搬运量。登记资料未细分调用阶段。",
+      "unmappedReason": "按页复制工作进程中的注意力状态，影响状态转移时的数据搬运量。登记资料未细分调用阶段。",
       "sourcePhases": [
         "state_lifecycle"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/66/summary_zh",
+          "jsonPointer": "/components/68/summary_zh",
           "identityValue": "state-page-copy",
           "valueSha256": "c481c4049b40543354fde5ebecd82df2e87defa34a296c0353bb914d76b08473"
         },
@@ -887,15 +887,15 @@
     "traceloom": {
       "stages": [],
       "status": "unmapped",
-      "basis": "摘要为把 profiler 事件关联到调度步骤的时间线分析工具；没有将分析执行位置限定为推理调度环节，不将被观察对象等同工具作用阶段。",
-      "unmappedReason": "摘要为把 profiler 事件关联到调度步骤的时间线分析工具；没有将分析执行位置限定为推理调度环节，不将被观察对象等同工具作用阶段。",
+      "basis": "将性能采样事件对齐到调度步骤，定位推理时间线中的等待和执行开销。登记资料未细分调用阶段。",
+      "unmappedReason": "将性能采样事件对齐到调度步骤，定位推理时间线中的等待和执行开销。登记资料未细分调用阶段。",
       "sourcePhases": [
         "observability"
       ],
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/70/summary_zh",
+          "jsonPointer": "/components/72/summary_zh",
           "identityValue": "traceloom",
           "valueSha256": "d8d96ebc878430e69c46c17b6a80f9b80d44d4c5255538f645f6b6adc914b5c3"
         },
@@ -913,7 +913,7 @@
         "decode"
       ],
       "status": "mapped",
-      "basis": "官网 phases 明确 prefill/decode；摘要为宿主 communicator 上的集合通信及原生回退，不根据通信生命周期增设服务支撑环节。",
+      "basis": "通过设备通信接口派发集合通信，连接不同设备的并行执行路径。",
       "unmappedReason": null,
       "sourcePhases": [
         "prefill",
@@ -922,7 +922,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/28/summary_zh",
+          "jsonPointer": "/components/29/summary_zh",
           "identityValue": "unified-communication-migration",
           "valueSha256": "4aabee8fd52611c211a13291eabe7a6ed9074883850feb9e4093f016f650079e"
         },
@@ -939,7 +939,7 @@
         "startup"
       ],
       "status": "mapped",
-      "basis": "摘要为 MOD 发现、兼容性检查、配置和受监管启动，官网明确 service_startup；service_lifecycle 保留作管理范围，不成为第九环节。",
+      "basis": "负责扩展发现、兼容性检查、配置生成与受监管运行，覆盖优化方案集成和上线验收。",
       "unmappedReason": null,
       "sourcePhases": [
         "service_startup",
@@ -975,7 +975,7 @@
       "sourceRefs": [
         {
           "sourceId": "public:data__ecosystem.json",
-          "jsonPointer": "/components/45/summary_zh",
+          "jsonPointer": "/components/46/summary_zh",
           "identityValue": "vllm-hust-opset",
           "valueSha256": "16cb2a3bbc8403e3d4c54d10b6f6a12dd3c93e6d775e1f57ea318b168faac0df"
         },
@@ -984,6 +984,31 @@
           "jsonPointer": "/components/vllm-hust-opset/phases",
           "identityValue": "vllm-hust-opset",
           "valueSha256": "e39fdcfd6de508b7eb5dc065f2681e4018b93939d938f5b9fe9645b2458f559b"
+        }
+      ]
+    },
+    "superload": {
+      "stages": [
+        "scheduling"
+      ],
+      "status": "mapped",
+      "basis": "按请求回载量安排存储读取和设备拷贝，影响会话续接时的首 token 等待时间。",
+      "unmappedReason": null,
+      "sourcePhases": [
+        "state_lifecycle"
+      ],
+      "sourceRefs": [
+        {
+          "sourceId": "public:data__ecosystem.json",
+          "jsonPointer": "/components/12/summary_zh",
+          "identityValue": "superload",
+          "valueSha256": "6bac58460698fc495df9d7c23f2dc6f0d77794477e8db20674dde380de573739"
+        },
+        {
+          "sourceId": "public:data__mod-taxonomy.json",
+          "jsonPointer": "/components/superload/phases",
+          "identityValue": "superload",
+          "valueSha256": "e3a64746d2cefa4196dfdd1868da22f9ea0c203654e8838e12446a588c0b99c3"
         }
       ]
     }

@@ -1,0 +1,333 @@
+name: Prepare feedback snapshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "目标 PR 编号（纯数字），与 ref 二选一"
+        required: false
+        type: string
+      ref:
+        description: "同仓分支名或完整提交 SHA，与 pr_number 二选一"
+        required: false
+        type: string
+      expected_head_sha:
+        description: "已核对的 40 位小写提交 SHA，只有 ref 本身是完整 SHA 时可省略"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feedback-snapshots-${{ inputs.pr_number && format('pr-{0}', inputs.pr_number) || format('ref-{0}', inputs.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Validate target inputs
+        id: target
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          TARGET_REF: ${{ inputs.ref }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR_NUMBER" && -z "$TARGET_REF" || -n "$PR_NUMBER" && -n "$TARGET_REF" ]]; then
+            echo '::error::请且只填写 pr_number 或 ref 其中一项'
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_HEAD_SHA" && ! "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::expected_head_sha 必须是完整 40 位小写十六进制 SHA'
+            exit 1
+          fi
+          if [[ "$TARGET_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            if [[ -n "$EXPECTED_HEAD_SHA" && "$EXPECTED_HEAD_SHA" != "$TARGET_REF" ]]; then
+              echo '::error::ref 提交与 expected_head_sha 不符'
+              exit 1
+            fi
+          elif [[ -z "$EXPECTED_HEAD_SHA" ]]; then
+            echo '::error::PR 或分支必须提供已核对的 expected_head_sha'
+            exit 1
+          fi
+          if [[ -n "$PR_NUMBER" ]]; then
+            if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+              echo '::error::pr_number 必须为纯数字'
+              exit 1
+            fi
+            echo 'target_kind=pr' >> "$GITHUB_OUTPUT"
+            echo "fetch_ref=refs/pull/$PR_NUMBER/head" >> "$GITHUB_OUTPUT"
+          else
+            if [[ ! "$TARGET_REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ || "$TARGET_REF" == *..* ]] ||
+                ! git check-ref-format --branch "$TARGET_REF" >/dev/null 2>&1; then
+              echo '::error::ref 必须是安全的同仓分支名或完整 SHA，不能包含空白、控制字符或 ..'
+              exit 1
+            fi
+            echo 'target_kind=ref' >> "$GITHUB_OUTPUT"
+            if [[ "$TARGET_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "fetch_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
+            else
+              echo "fetch_ref=refs/heads/$TARGET_REF" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Require Linux x86_64
+        run: |
+          test "$(uname -sm)" = 'Linux x86_64'
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the exact target
+        id: checkout
+        env:
+          FETCH_REF: ${{ steps.target.outputs.fetch_ref }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          git fetch --no-tags origin "+$FETCH_REF:refs/remotes/origin/feedback-target"
+          git checkout --detach refs/remotes/origin/feedback-target
+          BASE_HEAD=$(git rev-parse HEAD)
+          MAIN_SHA=$(git rev-parse origin/main)
+          if [[ "$BASE_HEAD" != "${EXPECTED_HEAD_SHA:-$FETCH_REF}" ]]; then
+            echo '::error::目标提交与 expected_head_sha 不符，请重新核对后发起任务'
+            exit 1
+          fi
+          echo "BASE_HEAD=$BASE_HEAD" >> "$GITHUB_ENV"
+          echo "MAIN_SHA=$MAIN_SHA" >> "$GITHUB_ENV"
+          echo "base_head_sha=$BASE_HEAD" >> "$GITHUB_OUTPUT"
+          printf '目标提交：%s\nmain 提交：%s\n' "$BASE_HEAD" "$MAIN_SHA"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Require the official build scaffolding
+        run: |
+          node --input-type=module <<'NODE'
+          import { access, readFile } from 'node:fs/promises';
+          for (const file of ['package-lock.json', 'vite.config.ts', 'tsconfig.json',
+            'scripts/prepare-feedback-linux.sh', 'scripts/freeze-analysis-text.mjs',
+            'scripts/freeze-public-pages.mjs', 'scripts/public-feedback-release.mjs',
+            'scripts/check-public-pages.mjs', 'scripts/check-public-reader-notes.mjs']) await access(file);
+          const { scripts } = JSON.parse(await readFile('package.json', 'utf8'));
+          if (scripts?.['prepare:feedback:linux'] !== 'bash scripts/prepare-feedback-linux.sh' ||
+              !scripts?.['test:feedback-publication'] || !scripts?.build)
+            throw Error('目标提交缺少正式快照构建脚手架，请先同步 main 中的发布工具');
+          NODE
+
+      - run: npm ci
+      - name: Install the pinned Chromium headless shell and system dependencies
+        run: npx playwright-core install --with-deps --only-shell chromium
+      - name: Generate official public snapshots
+        run: npm run prepare:feedback:linux
+      - name: Verify the generated publication and website
+        run: |
+          node scripts/check-public-pages.mjs
+          npm run test:feedback-publication
+          npx tsc -b
+          npm run build
+
+      - name: Package and verify the snapshot patch
+        id: package
+        env:
+          TARGET_KIND: ${{ steps.target.outputs.target_kind }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          TARGET_REF: ${{ inputs.ref }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+          const paths = (...args) => git(...args).split('\0').filter(Boolean);
+          const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+          const { BASE_HEAD, MAIN_SHA, RUNNER_TEMP } = process.env;
+          if (!/^[0-9a-f]{40}$/.test(BASE_HEAD ?? '') || !/^[0-9a-f]{40}$/.test(MAIN_SHA ?? '') ||
+              git('rev-parse', 'HEAD').trim() !== BASE_HEAD)
+            throw Error('目标提交记录不完整或在生成期间发生变化');
+          const archives = ['public/feedback-pages/documents', 'public/feedback-pages/media', 'public/analysis-text'];
+          const mutable = new Set(['public/feedback-pages/index.json', 'public/feedback-pages/release.json',
+            'src/pages/analysis-text-versions.ts']);
+          // Match freeze-public-pages.mjs and freeze-analysis-text.mjs, including the topic list.
+          function validate(path, status, blob) {
+            const document = /^public\/feedback-pages\/documents\/([0-9a-f]{64})\.json$/.exec(path);
+            const media = /^public\/feedback-pages\/media\/([0-9a-f]{64})\.png$/.exec(path);
+            const analysis = /^public\/analysis-text\/(aclgraph|inference-diagnosis|speculative-decoding)\/([0-9a-f]{64})\.json$/.exec(path);
+            const hash = document?.[1] ?? media?.[1] ?? analysis?.[2];
+            if (status !== 'A' && archives.some(dir => path.startsWith(dir + '/')))
+              throw Error('历史归档不得删除、修改、改名或改变类型：' + path);
+            if (!(status === 'A' && hash || status === 'M' && mutable.has(path)))
+              throw Error('非快照文件或不允许的变更：' + JSON.stringify({ status, path }));
+            if (!blob && !lstatSync(path).isFile()) throw Error('快照必须是普通文件：' + path);
+            const bytes = blob ? execFileSync('git', ['cat-file', 'blob', blob], { maxBuffer: 64 * 1024 * 1024 }) : readFileSync(path);
+            if (hash && sha256(bytes) !== hash) throw Error('文件名与内容 SHA-256 不符：' + path);
+            if (path.endsWith('.json')) {
+              const json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+              if (analysis && json?.topic !== analysis[1]) throw Error('剖析专题与路径不符：' + path);
+            }
+          }
+
+          // Compare against the target both on disk and in the index. Read staged blobs as binary.
+          function validateDiff(...options) {
+            const diff = paths('diff', ...options, '--raw', '--no-abbrev', '--no-renames', '-z', BASE_HEAD);
+            const added = [], modified = [];
+            for (let i = 0; i < diff.length; i += 2) {
+              const [, mode, , blob, status] = diff[i].split(' ');
+              const path = diff[i + 1];
+              validate(path, status, options.includes('--cached') ? blob : undefined);
+              if (mode !== '100644') throw Error('快照文件模式不合法：' + path);
+              (status === 'A' ? added : modified).push(path);
+            }
+            return { added, modified };
+          }
+          validateDiff('--cached');
+          validateDiff();
+          for (const path of paths('ls-files', '--others', '--exclude-standard', '-z')) validate(path, 'A');
+          // Include ignored copies such as .DS_Store inside snapshot directories only.
+          const ignored = paths('ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--',
+            'public/feedback-pages', 'public/analysis-text');
+          if (ignored.length) throw Error('快照目录存在忽略文件：' + JSON.stringify(ignored));
+
+          git('add', '--', 'public/feedback-pages', 'public/analysis-text', 'src/pages/analysis-text-versions.ts');
+          const { added, modified } = validateDiff('--cached');
+          // Always protect the target's history; also protect main's history when it is an ancestor.
+          const baselines = [BASE_HEAD];
+          try {
+            git('merge-base', '--is-ancestor', MAIN_SHA, BASE_HEAD);
+            if (MAIN_SHA !== BASE_HEAD) baselines.push(MAIN_SHA);
+          } catch (error) {
+            if (error.status !== 1) throw error;
+          }
+          for (const baseline of baselines) {
+            const damaged = paths('diff', '--cached', '--no-renames', '--name-only', '--diff-filter=DMRT',
+              '-z', baseline, '--', ...archives);
+            if (damaged.length) throw Error('历史归档不得删除、修改、改名或改变类型：' + JSON.stringify({ baseline, files: damaged }));
+          }
+
+          const hasChanges = added.length + modified.length > 0;
+          const output = join(RUNNER_TEMP, 'feedback-snapshots');
+          mkdirSync(output, { recursive: true });
+          const patchPath = join(output, 'feedback-snapshots.patch');
+          writeFileSync(patchPath, execFileSync('git', ['diff', '--cached', '--binary'], { maxBuffer: 64 * 1024 * 1024 }));
+
+          if (hasChanges) {
+            const verification = mkdtempSync(join(RUNNER_TEMP, 'feedback-patch-check-'));
+            try {
+              git('worktree', 'add', '--detach', verification, BASE_HEAD);
+              const run = (command, args) => execFileSync(command, args, { cwd: verification, stdio: 'inherit' });
+              run('git', ['apply', '--check', patchPath]);
+              run('git', ['apply', patchPath]);
+              run(process.execPath, ['scripts/check-public-pages.mjs']);
+            } finally {
+              git('worktree', 'remove', '--force', verification);
+              rmSync(verification, { recursive: true, force: true });
+            }
+          }
+
+          const indexPath = 'public/feedback-pages/index.json';
+          const before = JSON.parse(git('show', `${BASE_HEAD}:${indexPath}`));
+          const indexBytes = readFileSync(indexPath);
+          const after = JSON.parse(indexBytes);
+          const release = JSON.parse(readFileSync('public/feedback-pages/release.json', 'utf8'));
+          if (!/^[0-9a-f]{64}$/.test(release.inputs ?? '') || release.index !== sha256(indexBytes))
+            throw Error('发布回执与索引不匹配，拒绝输出补丁');
+          const routes = new Set([...Object.keys(before), ...Object.keys(after)]);
+          const manifest = {
+            target_kind: process.env.TARGET_KIND,
+            pr_number: process.env.PR_NUMBER || null,
+            ref: process.env.TARGET_REF || null,
+            base_head_sha: BASE_HEAD,
+            main_sha: MAIN_SHA,
+            has_changes: hasChanges,
+            patch_sha256: sha256(readFileSync(patchPath)),
+            release_inputs_sha: release.inputs,
+            release_index_sha: release.index,
+            added_files_count: added.length,
+            modified_files: modified,
+            changed_routes_count: [...routes].filter(route => before[route] !== after[route]).length,
+            workflow_run_url: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+          };
+          writeFileSync(join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+          writeFileSync(join(output, 'SHA256SUMS.txt'), ['feedback-snapshots.patch', 'manifest.json']
+            .map(file => `${sha256(readFileSync(join(output, file)))}  ${file}\n`).join(''));
+          const shortSha = BASE_HEAD.slice(0, 12);
+          const artifact = `feedback-snapshots-${process.env.TARGET_KIND === 'pr' ? `pr-${process.env.PR_NUMBER}-` : ''}${shortSha}`;
+          appendFileSync(process.env.GITHUB_OUTPUT, `artifact_name=${artifact}\nhas_changes=${hasChanges}\n`);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+            '## 公开快照补丁', '',
+            `- 目标：${process.env.TARGET_KIND === 'pr' ? `PR #${process.env.PR_NUMBER}` : process.env.TARGET_REF}`,
+            `- 基准提交：\`${BASE_HEAD}\`；main：\`${MAIN_SHA}\``,
+            `- has_changes: ${hasChanges}；新增文件 ${added.length}；修改文件 ${modified.length}；变化路由 ${manifest.changed_routes_count}`,
+            '- 已通过正式发布、测试、构建及历史归档保护检查。' + (hasChanges ? '补丁已在基准提交上干净应用并通过发布校验。' : '没有快照变化，无需应用空补丁。'),
+            '', '在原分支的干净仓库根目录运行（有变化时才应用补丁）：', '', '```bash',
+            `(
+            set -euo pipefail
+            artifact_dir="$(mktemp -d "\${TMPDIR:-/tmp}/feedback-snapshots.XXXXXXXX")"
+            trap 'rm -rf -- "$artifact_dir"' EXIT
+            gh run download '${process.env.GITHUB_RUN_ID}' --repo '${process.env.GITHUB_REPOSITORY}' --name '${artifact}' --dir "$artifact_dir"
+            (
+              cd "$artifact_dir"
+              if command -v sha256sum >/dev/null; then
+                sha256sum -c SHA256SUMS.txt
+              else
+                shasum -a 256 -c SHA256SUMS.txt
+              fi
+            )
+            changes="$(git status --porcelain)"
+            test -z "$changes" || { echo '工作区不干净，停止应用' >&2; exit 1; }
+            head="$(git rev-parse HEAD)"
+            test "$head" = '${BASE_HEAD}' || { echo 'HEAD 与摘要基准不符，停止应用' >&2; exit 1; }
+            cat "$artifact_dir/manifest.json"
+            has_changes="$(node -e '
+              const manifest = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+              if (manifest.base_head_sha !== process.argv[2] || typeof manifest.has_changes !== "boolean")
+                throw Error("清单基准或变更标记不正确");
+              console.log(manifest.has_changes);
+            ' "$artifact_dir/manifest.json" "$head")"
+            if test "$has_changes" = false; then
+              echo '没有快照变化，无需应用或提交'
+              exit 0
+            fi
+            git apply --check "$artifact_dir/feedback-snapshots.patch"
+            git apply "$artifact_dir/feedback-snapshots.patch"
+            node scripts/check-public-pages.mjs
+          )`,
+            '```', '',
+            "仅当上一步成功且有变化时，先核对清单、文件列表和差异，再暂存并检查所有新增文件：",
+            "",
+            "```bash",
+            "git status --short",
+            "git diff --stat",
+            "git add -- public/feedback-pages public/analysis-text src/pages/analysis-text-versions.ts",
+            "git diff --cached --stat",
+            "git diff --cached",
+            "```",
+            "",
+            "人工确认暂存内容和原分支无误后，另行提交并推送：",
+            "",
+            "```bash",
+            "git commit -m '更新公开阅读快照' && git push",
+            "```",
+            '', '制品保留 7 天。', '',
+          ].join('\n'));
+          NODE
+
+      - name: Upload the verified snapshot patch and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: ${{ runner.temp }}/feedback-snapshots
+          if-no-files-found: error
+          retention-days: 7

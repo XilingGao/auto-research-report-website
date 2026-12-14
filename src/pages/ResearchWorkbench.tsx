@@ -23,9 +23,12 @@ export default function ResearchWorkbench() {
     <header><span className="wb-eyebrow"><ShieldCheck size={16} />个人研究工作台</span><h1 id="wb-title">{admin ? "管理后台" : archives ? "已归档报告" : "研究查询"}</h1>
       <p>{admin ? "请先登录，只有管理员可以访问管理后台。" : "在一项研究中持续生成报告，旧报告和生成记录分别保留。"}</p></header>
     {checking ? <Notice>正在确认登录状态…</Notice> : <>
-      {message && <Notice>{message}</Notice>}
+      {message && <Notice><p>{message}</p>
+        {state.loginDiagnosticId && <p>诊断号：{state.loginDiagnosticId}</p>}
+        {logoutRetry === null && <button type="button" aria-label="关闭登录提示" onClick={state.clearLoginResult}>关闭</button>}
+      </Notice>}
       {logoutRetry !== null ? <button className="wb-primary" onClick={() => void logout(logoutRetry)}>重试退出</button>
-        : <div className="wb-actions"><Link className="wb-button wb-primary" to={loginRouteFor(location.pathname, location.search)}>前往登录</Link><Link className="wb-button" to={registerRouteFor(safeNext)}>注册新账号</Link><a className="wb-button" href={githubLoginHref(safeNext)}><Github size={17} aria-hidden="true" />使用 GitHub 账号登录</a></div>}
+        : <div className="wb-actions"><Link className="wb-button wb-primary" to={loginRouteFor(location.pathname, location.search)} onClick={state.clearLoginResult}>前往登录</Link><Link className="wb-button" to={registerRouteFor(safeNext)}>注册新账号</Link><a className="wb-button" href={githubLoginHref(safeNext)} onClick={state.clearLoginResult}><Github size={17} aria-hidden="true" />使用 GitHub 账号登录</a></div>}
       {checkError && <Notice error><p>{checkError}</p><button disabled={validating} onClick={() => void checkSession()}>{validating ? "正在检查…" : "重试"}</button></Notice>}
       <p className="wb-muted">开放注册，注册后即可开始研究。支持用户名和密码登录，也可使用 GitHub 账号登录。</p>
       {admin && <Link className="wb-button" to="/research">返回我的研究</Link>}

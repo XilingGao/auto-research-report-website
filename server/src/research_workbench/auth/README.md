@@ -245,3 +245,27 @@ member.update history is retained without guessing the old patch.
 Audit records keep the actual operator and target member, without private
 question/report content, session secrets or access tokens. This adds operation
 values only and does not migrate the auth schema or restore revoked sessions.
+
+### GitHub 登录故障诊断与安全重试
+
+登录失败只记录 `github_unavailable` 事件和七个脱敏元数据字段：
+`diag_id`、`stage`、`error_kind`、`http_status`、`oauth_error`、
+`attempts`、`duration_ms`。生产 `MetadataOnlyFormatter` 按独立白名单输出；
+不插值异常、URL、响应正文、Cookie、授权码、PKCE verifier、密钥、令牌或身份。
+短诊断号通过一次性通知返回为可选 `detail.diagnosticId`；
+原有 `detail.code` / `detail.message` 不变。
+
+数据库**不增加列或表**。历史版本对 `wb_auth_notices` 使用四列位置 INSERT，
+控制库又执行严格 schema 校验，因此加可空列仍会破坏软件回滚。
+仅对 `github_unavailable` 这个尚未获得身份、原 `github_login` 必为空的通知类型，
+复用其可空槽保存严格匹配 `gh-[0-9a-f]{8}` 的诊断号；读取时转换成
+`AuthNotice.diagnostic_id`，不作为身份返回。其他通知的登录名语义不变。
+旧记录正常读取（诊断号为空），旧软件仍能写入、消费并展示原有不可用文案。
+
+读取 `/user` 最多重试一次：仅限指定瞬时传输错误与 502/503/504。
+交换令牌的 POST 仅对发包前的 ConnectError / ConnectTimeout 重连一次，
+证书/TLS 错误、ProxyError（公共接口不保证所有实现都只发生在 CONNECT）、
+读写/协议异常、任何 HTTP 响应错误与 OAuth 错误均不重试。
+两步共用 20 秒墙钟预算（包含 0.2–0.5 秒抖动退避），单次阶段超时至多 8 秒，
+保留代理、TLS 校验及禁止重定向的设置。管理员身份查询保持单次调用契约，
+独立标记 `admin_user_lookup` 阶段。

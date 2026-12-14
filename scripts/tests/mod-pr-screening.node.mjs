@@ -49,9 +49,9 @@ function pointerValue(document, pointer) {
   return pointer.split("/").slice(1).reduce((current, key) => current[key.replace(/~1/g, "/").replace(/~0/g, "~")], document);
 }
 
-test("all 38 profiles preserve frozen public facts, source locators, aliases and disclosed interfaces", () => {
+test("all 39 profiles preserve frozen public facts, source locators, aliases and disclosed interfaces", () => {
   validateProfiles(realProfiles);
-  assert.equal(realProfiles.profiles.length, 38);
+  assert.equal(realProfiles.profiles.length, 39);
   assert.deepEqual(realProfiles.profiles.map(profile => profile.modId).sort(), frozen.mods.map(mod => mod.id).sort());
   assert.equal(createHash("sha256").update(frozenBytes).digest("hex"), realProfiles.scope.sourceSha256);
   for (const profile of realProfiles.profiles) {
@@ -111,7 +111,7 @@ test("an explicit public interface combines with the actual object instead of qu
   assert.equal(screen([work("long_prefill_token_threshold")], profiles).candidates.candidates.length, 0);
 });
 
-test("weak standalone words and stage-only matches do not recall candidates across all 38 MODs", () => {
+test("weak standalone words and stage-only matches do not recall candidates across all 39 MODs", () => {
   for (const text of ["cache attention boundary", "缓存 注意力 边界", "prefill decode startup scheduling", "worker graph state H2D"]) {
     const output = screen([work(text)], realProfiles);
     assert.equal(output.candidates.candidates.length, 0, text);
@@ -203,10 +203,10 @@ test("title-only evidence records a corpus title pointer without inventing obser
   assert.equal(output.coverage.mods[0].reviewedCount, 0);
 });
 
-test("empty corpus and no hits still cover all 38 MODs with an honest corpusId and zero reviewed counts", () => {
+test("empty corpus and no hits still cover all 39 MODs with an honest corpusId and zero reviewed counts", () => {
   for (const works of [[], [work("unrelated document formatting")]]) {
     const output = screen(works, realProfiles);
-    assert.equal(output.coverage.mods.length, 38);
+    assert.equal(output.coverage.mods.length, 39);
     assert.equal(output.coverage.corpusId, "fixture:screening-only");
     assert.equal(output.candidates.corpusId, output.coverage.corpusId);
     assert.deepEqual(output.candidates.candidates, []);
@@ -260,7 +260,7 @@ test("invalid profiles cannot make a weak term, one group, or stage context coun
     document => { document.profiles[0].rules[0].all = ["object"]; },
     document => { document.profiles[0].rules[0].all = ["object", "context"]; },
     document => { document.profiles.push(structuredClone(document.profiles[0])); },
-    document => { document.scope = { expectedModCount: 38 }; },
+    document => { document.scope = { expectedModCount: 39 }; },
   ]) {
     const profiles = smallProfiles(); mutate(profiles);
     assert.throws(() => screen([work()], profiles));

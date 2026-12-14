@@ -5,6 +5,34 @@ import logging
 import re
 from datetime import datetime, timezone
 
+GITHUB_STAGES = {"token_exchange", "user_fetch", "admin_user_lookup"}
+GITHUB_ERROR_KINDS = {
+    "proxy_connect_error",
+    "tls_error",
+    "timeout",
+    "connect_error",
+    "read_error",
+    "protocol_error",
+    "http_error",
+    "oauth_error",
+    "rate_limited",
+    "invalid_json",
+    "invalid_token_payload",
+    "invalid_identity",
+    "unknown",
+}
+GITHUB_OAUTH_ERRORS = {
+    "bad_verification_code",
+    "incorrect_client_credentials",
+    "redirect_uri_mismatch",
+    "access_denied",
+    "application_suspended",
+    "unsupported_grant_type",
+    "temporarily_unavailable",
+    "slow_down",
+    "other",
+}
+
 
 class MetadataOnlyFormatter(logging.Formatter):
     # Unrecognized third-party messages become a generic event. In particular,
@@ -20,6 +48,7 @@ class MetadataOnlyFormatter(logging.Formatter):
         "answer_llm_failure": "answer_llm_failure",
         "systemone_request": "systemone_request",
         "http_transport_event": "http_transport_event",
+        "github_unavailable": "github_unavailable",
         "Workbench request failed (%s)": "request_failed",
         "Workbench maintenance failed (%s)": "maintenance_failed",
         "Research worker stopped (%s)": "worker_stopped",
@@ -89,6 +118,36 @@ class MetadataOnlyFormatter(logging.Formatter):
             else "runtime_event"
         )
         stamp = datetime.fromtimestamp(record.created, timezone.utc).isoformat()
+        if event == "github_unavailable":
+            # This event has its own narrow schema. Never format exception text,
+            # record.args, arbitrary extras, URLs or upstream payloads.
+            metadata = {
+                "diag_id": None,
+                "stage": None,
+                "error_kind": "unknown",
+                "http_status": None,
+                "oauth_error": None,
+                "attempts": 0,
+                "duration_ms": 0,
+            }
+            diag = getattr(record, "diag_id", None)
+            if type(diag) is str and re.fullmatch(r"gh-[0-9a-f]{8}", diag):
+                metadata["diag_id"] = diag
+            for key, allowed in (("stage", GITHUB_STAGES), ("error_kind", GITHUB_ERROR_KINDS)):
+                value = getattr(record, key, None)
+                if type(value) is str and value in allowed:
+                    metadata[key] = value
+            oauth = getattr(record, "oauth_error", None)
+            if metadata["stage"] == "token_exchange" and type(oauth) is str:
+                metadata["oauth_error"] = oauth if oauth in GITHUB_OAUTH_ERRORS else "other"
+            status = getattr(record, "http_status", None)
+            if type(status) is int and 100 <= status <= 599:
+                metadata["http_status"] = status
+            for key, maximum in (("attempts", 2), ("duration_ms", 2**63 - 1)):
+                value = getattr(record, key, None)
+                if type(value) is int and 0 <= value <= maximum:
+                    metadata[key] = value
+            return f"{stamp} {record.levelname} {event} {json.dumps(metadata, sort_keys=True)}"
         metadata = {}
         for name, allowed in self.SCALAR_VALUES.items():
             value = getattr(record, name, None)

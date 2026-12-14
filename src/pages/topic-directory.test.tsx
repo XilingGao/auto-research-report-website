@@ -65,10 +65,13 @@ describe("technical topic directory", () => {
   it("appends new topics without reordering existing published topics", () => {
     const cards = renderDirectory(index.topics);
     const ids = index.topics.map(topic => topic.id);
-    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization", "pd-disaggregation", "rsi", "sparse-kv", "kv-eviction", "operator-optimization"]);
-    const order = [...ids.slice(0, -1), "pipeline-reordering", "operator-optimization"];
+    expect(ids).toEqual(["aclgraph", "speculative-decoding", "distributed-inference-control-plane", "inference-diagnosis", "slo-inference-execution", "kv-quantization", "distributed-parallel-optimization", "pd-disaggregation", "rsi", "sparse-kv", "kv-eviction", "operator-optimization", "kv-reuse"]);
+    const order = [...ids.slice(0, -2), "pipeline-reordering", "operator-optimization", "kv-reuse"];
     order.forEach((id, position) => expect(cards[position]).toContain(`href="/topics/${id}"`));
-    const operatorCard = cards.at(-1);
+    const operatorCard = cards.at(-2);
+    const kv = index.topics.at(-1)!;
+    expect(cards.at(-1)).toContain('href="/topics/kv-reuse?view=analysis"');
+    expect(renderDirectory([kv, ...index.topics.slice(0, -1)])).toEqual(cards);
     expect(operatorCard).toContain("5 个问题");
     expect(operatorCard).toContain("4 篇论文");
     expect(operatorCard).toContain("4 条工程 PR");
@@ -100,6 +103,7 @@ describe("technical topic directory", () => {
       "/topics/kv-eviction?view=analysis",
       "/topics/pipeline-reordering?view=analysis",
       "/topics/operator-optimization?view=analysis",
+      "/topics/kv-reuse?view=analysis",
     ];
     expect(cards).toHaveLength(index.topics.length + 1);
     expect(cards.join("")).not.toContain("/topics/kv-cache");

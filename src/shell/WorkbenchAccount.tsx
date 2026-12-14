@@ -23,7 +23,7 @@ export default function WorkbenchAccount() {
     const label = logoutUnconfirmed ? "退出待确认" : "登录";
     const content = <><LogIn size={16} aria-hidden="true" /><span>{label}</span></>;
     if (state?.checking || logoutUnconfirmed) return <span className="wb-header-signin wb-header-signin-pending" role="status" aria-label={state.checking ? "正在确认登录状态" : "退出尚未确认"}>{content}</span>;
-    if (import.meta.env.VITE_WORKBENCH_MODE === "enabled") return <Link className="wb-header-signin" to={loginRouteFor(location.pathname, location.search)} aria-label="登录">{content}</Link>;
+    if (import.meta.env.VITE_WORKBENCH_MODE === "enabled") return <Link className="wb-header-signin" to={loginRouteFor(location.pathname, location.search)} onClick={state?.clearLoginResult} aria-label="登录">{content}</Link>;
     if (publicLoginHref) return <a className="wb-header-signin" href={publicLoginHref} aria-label="登录">{content}</a>;
     return <details className="wb-header-account wb-header-signin-unavailable" ref={menu} onKeyDown={(event) => {
       if (event.key === "Escape") { menu.current?.removeAttribute("open"); trigger.current?.focus(); }
@@ -78,6 +78,11 @@ export function WorkbenchSessionNotice() {
   if (!notice && !checkError && logoutRetry === null) return null;
   return <section className="wb-site-session-notice" aria-label="账号状态" role={checkError || logoutRetry !== null ? "alert" : "status"}>
     {notice && <p>{notice}</p>}
+    {!session && state.loginDiagnosticId && <p>诊断号：{state.loginDiagnosticId}</p>}
+    {!session && message && logoutRetry === null && <>
+      <Link to={loginRouteFor(location.pathname, location.search)} onClick={state.clearLoginResult}>重新登录</Link>
+      <button type="button" aria-label="关闭登录提示" onClick={state.clearLoginResult}>关闭</button>
+    </>}
     {!session && checkError && <p>{checkError}</p>}
     {logoutRetry !== null ? <button type="button" onClick={() => void logout(logoutRetry)}>重试退出</button>
       : checkError && <button type="button" disabled={validating} onClick={() => void checkSession()}>{validating ? "正在检查…" : "重试"}</button>}

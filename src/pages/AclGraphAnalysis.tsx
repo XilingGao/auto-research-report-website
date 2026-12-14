@@ -21,6 +21,7 @@ import {
   type AclGraphModalEntry,
   type AclGraphProblem,
 } from "./aclgraph-analysis";
+import type { Entry } from "./TopicPages";
 import AclGraphCardModal, { AclGraphBadge, type AclGraphModalNavScope } from "./AclGraphCardModal";
 import SummaryCard from "./AclGraphSummaryCard";
 import { lifecycleBrief, type EvidenceContext } from "./aclgraph-lifecycle-brief";
@@ -103,6 +104,11 @@ export default function AclGraphAnalysis({
   renderProblemIntro,
   renderProblemFooter,
   globalScopeLabel,
+  renderCaseIndex,
+  renderPaperMatches,
+  overviewDetail,
+  exactPrSearch = false,
+  dailyEntries,
   copy = {},
   renderRelatedEvidence,
   renderProgressLinks,
@@ -118,6 +124,11 @@ export default function AclGraphAnalysis({
   problemLabels?: Partial<ProblemLabels>;
   renderProblemIntro?: (problem: AclGraphProblem) => ReactNode;
   globalScopeLabel?: string;
+  renderPaperMatches?: (keyword: string) => ReactNode;
+  renderCaseIndex?: (openCase: (problem: AclGraphProblem) => void) => ReactNode;
+  overviewDetail?: ReactNode;
+  exactPrSearch?: boolean;
+  dailyEntries?: readonly Pick<Entry, "workId" | "day" | "version" | "number">[];
   renderProblemFooter?: (problem: AclGraphProblem) => ReactNode;
   copy?: AnalysisCopy;
   renderRelatedEvidence?: (problem: AclGraphProblem) => ReactNode;
@@ -154,6 +165,8 @@ export default function AclGraphAnalysis({
   const otherRepositories = Object.entries(getAclGraphRepositoryCounts(problems)).filter(([repository]) => !["vllm-project/vllm", "vllm-project/vllm-ascend"].includes(repository));
   const cardParam = query.get("card");
   const activeEntry = cardParam ? findAclGraphCardById(cardParam, problems) : undefined;
+  const activePrId = activeEntry?.card.kind === "pr" ? activeEntry.card.prId : undefined;
+  const report = dailyEntries?.find(entry => entry.workId === activePrId);
   const problemParam = activeEntry?.problem.id ?? query.get("problem");
   const isMaterialSearch = paginateProblems && query.get("panel") === "materials";
   const selectedProblem = paginateProblems && !isMaterialSearch ? problems.find(problem => problem.id === problemParam) : undefined;
@@ -174,9 +187,10 @@ export default function AclGraphAnalysis({
   const includeExperiments = kindFilter === "all" || kindFilter === "experiment";
   const experiments = showMaterialResults && includeExperiments ? searchExperiments?.(keyword) ?? [] : [];
   const searchTitle = searchExperiments ? "搜索论文、PR 与实验" : "搜索论文与 PR";
+  const exactNumber = exactPrSearch && /^#\d+$/.test(keyword.trim());
   const filteredProblems = kindFilter === "experiment" ? [] : selectedProblem
     ? [{ problem: selectedProblem, papers: selectedProblem.papers, prs: selectedProblem.prs, totalVisible: selectedProblem.papers.length + selectedProblem.prs.length }]
-    : !paginateProblems || showMaterialResults ? filterAclGraphProblems(problems, kindFilter, keyword, isMaterialSearch, generalTopic) : [];
+    : !paginateProblems || showMaterialResults ? filterAclGraphProblems(problems, kindFilter, keyword, isMaterialSearch || exactNumber, generalTopic) : [];
   const paperCount = filteredProblems.reduce((n, row) => n + row.papers.length, 0);
   const prCount = filteredProblems.reduce((n, row) => n + row.prs.length, 0);
   const resultLabel = searchExperiments
@@ -352,7 +366,7 @@ export default function AclGraphAnalysis({
           <Link to={problemLink(problem)}>问题 {formatProblemNumber(problem.index)} · {problem.shortTitle} <ArrowUpRight size={16} aria-hidden="true" /></Link>
         </h3> : <header className="acl-problem-header">
           <div className="acl-problem-meta">
-            {!problemGroups && <><strong className="acl-problem-number">问题 {formatProblemNumber(problem.index)}</strong>
+            {!problemGroups && <><strong className="acl-problem-number">{renderCaseIndex ? "案例" : "问题"} {formatProblemNumber(problem.index)}</strong>
             <span className="acl-badge acl-tone-orange">{problem.priorityBadge}</span></>}
             {problem.assessment && <AclGraphBadge badge={ASSESSMENT_BADGES[problem.assessment.status]} />}
             <span className="acl-problem-count">{problem.papers.length} 篇论文 · {problem.prs.length} 条 PR</span>
@@ -412,6 +426,7 @@ export default function AclGraphAnalysis({
   }
 
   const content = <div className={`acl-analysis${paginateProblems ? " acl-analysis-paged" : ""}`} data-testid={testId} ref={analysisRoot}>
+    {renderCaseIndex?.(jumpToProblem)}
     {isProblemOverview && <header className="acl-problem-directory-heading">
       <h2 id="acl-problem-overview-title" tabIndex={-1}>{copy.title ?? heading}</h2>
       <Link className="acl-material-search-link" to={problemLink(undefined, "materials")}><Search size={16} aria-hidden="true" /> {searchTitle}</Link>
@@ -435,6 +450,7 @@ export default function AclGraphAnalysis({
       </div>
     </header>}
 
+    {overviewDetail}
     {selectedProblem && <nav className="acl-problem-tabs" aria-label={labels.navigation} ref={problemNav}>
       <Link className="acl-problem-tabs-overview" to={problemLink()}><ArrowLeft size={15} aria-hidden="true" /> 问题目录</Link>
       <Link className="acl-material-search-link" to={problemLink(undefined, "materials")} aria-label={searchTitle}>
@@ -477,6 +493,7 @@ export default function AclGraphAnalysis({
         {keyword && <button type="button" aria-label="清空卡片搜索" onClick={() => changeKeyword("")}><X size={15} aria-hidden="true" /></button>}
       </div>
     </div>}
+    {(kindFilter === "all" || kindFilter === "paper") && keyword.trim() && renderPaperMatches?.(keyword)}
     {showMaterialResults && <div className="acl-material-results-toolbar">
       <p role="status">{resultLabel}</p>
       {typeFilters}
@@ -523,6 +540,8 @@ export default function AclGraphAnalysis({
 
     {activeEntry && <AclGraphCardModal
       entry={activeEntry}
+      groupLabel={renderCaseIndex ? "案例" : "问题"}
+      report={report}
       generalTopic={generalTopic}
       brief={renderProblemReading ? lifecycleBrief(activeEntry.card, evidenceOrigin?.cardId === activeEntry.card.id ? evidenceOrigin.context : undefined) : undefined}
       problemCardTotal={activeEntry.problem.papers.length + activeEntry.problem.prs.length}

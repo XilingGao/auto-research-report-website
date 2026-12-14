@@ -31,17 +31,17 @@ const nativeOwners = new Set(["hust_owned_subsystem", "organization_maintained",
 export function eligibility(component, taxonomy) {
   if (component.public_surface === false) return { decision: "excluded", reason: "来源未允许公开" };
   if (!taxonomy) return { decision: component.artifact_type === "runtime_component" ? "pending" : "excluded", reason: "未取得正式 MOD 分类" };
-  if (!["runtime_mod", "connector_mod", "tool_mod"].includes(taxonomy.kind)) return { decision: "excluded", reason: "官方分类不是运行时、连接器或工具 MOD" };
+  if (!["runtime_mod", "connector_mod", "tool_mod"].includes(taxonomy.kind)) return { decision: "excluded", reason: "其他组件类别" };
   if (!["implemented", "implemented_restricted"].includes(taxonomy.lifecycle)) return {
     decision: ["pending","research","external","retired"].includes(taxonomy.lifecycle) ? "excluded" : "pending",
     reason: "官方生命周期：" + (taxonomy.lifecycle || "未明确")
   };
   const relationship = component.repository_relationship;
-  if (["upstream_owned_component", "external_reference"].includes(relationship)) return { decision: "reference_only", reason: "上游自有组件或外部参照，不计组内成果" };
+  if (["upstream_owned_component", "external_reference"].includes(relationship)) return { decision: "reference_only", reason: "上游组件或外部参照" };
   if (["organization_native", "organization_native_component"].includes(relationship) && nativeOwners.has(component.ownership))
     return { decision: "included", reason: "正式登记且已实现的组内关联 MOD" };
   if (relationship === "upstream_adaptation" && component.ownership === "hust_maintained_external_integration")
-    return { decision: "included", reason: "HUST 适配；不主张上游原创" };
+    return { decision: "included", reason: "HUST 负责上游方法的适配" };
   if (relationship === "external_subsystem" && component.ownership === "external_contributor_maintained" && (component.advisors || []).some(a => a.relationship === "internal"))
     return { decision: "included", reason: "官方登记并具有组内导师依据的外部子系统" };
   return { decision: "pending", reason: "组内归属尚需核查" };
@@ -78,6 +78,12 @@ function projection(component, taxonomy, index, sourceId, curation) {
     const profile = (component.maintainer_profiles || []).find(p => p.login === (typeof m === "string" ? m : m.login));
     return typeof m === "string" ? { login: m, name: profile?.name_zh || profile?.name || m } : { login: m.login || "", name: m.name_zh || m.name || m.login || "未登记" };
   });
+  // Use reviewed wording only for the exact source field that was checked.
+  const copy = curation.publicDescriptions?.[component.id];
+  const description = (field,value) => {
+    const entry = copy?.[field];
+    return entry && entry.sha256 === fieldHash(value ?? null) ? entry.text : value;
+  };
   const {stages,...stageMapping}=stageMappingFor(component,taxonomy,index);
   return {
     id: "mod:vllm-hust:" + component.id, componentId: component.id, displayName: names,
@@ -88,16 +94,17 @@ function projection(component, taxonomy, index, sourceId, curation) {
       problem: curation.problemSummaries?.[component.id] || null,
       problemBasis: curation.problemSummaries?.[component.id] ? (curation.problemSummaryBasis?.[component.id] || "editorial_summary") : "source_statement",
       summary: component.summary_zh || component.summary_en || "",
-      effect: component.public_effect_zh || component.public_effect_en || null,
-      compatibility: Object.fromEntries(["status", "host", "versions", "platforms", "models", "python", "requirements_zh", "requirements_en"].filter(k => component.compatibility?.[k] !== undefined).map(k => [k, component.compatibility[k]]))
+      ...(copy?.summary_zh ? {displaySummary:description("summary_zh",component.summary_zh)} : {}),
+      effect: description("public_effect_zh",component.public_effect_zh) || component.public_effect_en || null,
+      compatibility: Object.fromEntries(["status", "host", "versions", "platforms", "models", "python", "requirements_zh", "requirements_en"].filter(k => component.compatibility?.[k] !== undefined).map(k => [k, description(k,component.compatibility[k])]))
     },
-    maintainers, projectLead: null, repository: repo, codeVisibility: privateCode ? "private" : "public_or_unspecified",
+    maintainers, advisors: (component.advisors || []).map(a => a.name_zh || a.name_en).filter(Boolean), projectLead: null, repository: repo, codeVisibility: privateCode ? "private" : "public_or_unspecified",
     attribution: choice.reason, stages, stageMapping,
     canonicalPage: "https://vllm-hust.sage.org.ai/plugins.html#" + component.id,
     fieldHashes,
     sourceRefs: [{ sourceSnapshotId: sourceId, locator: "/components/" + index, identityValue: component.id, valueSha256: fieldHash(component) }],
     unknownFields: ["独立项目负责人", "本站复现实验与研究完成状态"],
-    reviewScope: "公开登记资料核查；未安装、运行或复现实验"
+    reviewScope: "官网登记资料"
   };
 }
 const canonicalWork = id => id.startsWith("paper:arxiv:") ? id.replace(/v[0-9]+$/, "") : id;
@@ -146,13 +153,16 @@ function makeChanges(previous, mods, sources, relations, questions, asOf) {
     if (!prior) add({ kind: "mod_added", title: "新增符合纳入条件的 MOD", modIds: [mod.id], detail: mod.displayName });
     else {
       const fields = ["displayName", "maintainers", "lifecycle"].filter(k => canonical(mod[k]) !== canonical(prior[k]));
-      const sourceFacts = ({problem, problemBasis, ...facts}) => facts;
-      if (canonical(sourceFacts(mod.facts)) !== canonical(sourceFacts(prior.facts))) fields.push("facts");
+      const sourceFacts = ({problem, problemBasis, displaySummary, ...facts}) => facts;
+      if (canonical(sourceFacts(mod.facts)) !== canonical(sourceFacts(prior.facts))) {
+        if (canonical(mod.fieldHashes) !== canonical(prior.fieldHashes)) fields.push("facts");
+        else add({kind:"description_revised",title:"实测与适用条件表述修订",modIds:[mod.id],detail:mod.displayName});
+      }
       if (fields.length) add({ kind: "mod_fields_changed", title: "MOD 登记事实变化", modIds: [mod.id], detail: mod.displayName + "：" + fields.join("、") });
       if (canonical(mod.stages)!==canonical(prior.stages)||canonical(stageMappingIdentity(mod.stageMapping))!==canonical(stageMappingIdentity(prior.stageMapping)))
-        add({kind:"stage_mapping_revised",title:"推理环节展示口径修正",modIds:[mod.id],detail:mod.displayName+"：按首页八环节核对作用位置，辅助分类另存；这是展示映射修订，不代表 MOD 实现、实验或性能发生变化。",before:{stages:prior.stages},after:{stages:mod.stages,basis:mod.stageMapping.basis}});
+        add({kind:"stage_mapping_revised",title:"推理环节展示口径修正",modIds:[mod.id],detail:mod.displayName+"：更新执行环节说明。",before:{stages:prior.stages},after:{stages:mod.stages,basis:mod.stageMapping.basis}});
       if (mod.facts.problem !== prior.facts.problem || mod.facts.problemBasis !== prior.facts.problemBasis)
-        add({ kind: "problem_statement_revised", title: "问题表述修订", modIds: [mod.id], detail: mod.displayName + "：本站问题表述已修订；该记录只说明文字调整，不作为技术进展。", before: {problem: prior.facts.problem, problemBasis: prior.facts.problemBasis}, after: {problem: mod.facts.problem, problemBasis: mod.facts.problemBasis} });
+        add({ kind: "problem_statement_revised", title: "问题表述修订", modIds: [mod.id], detail: mod.displayName + "：更新问题描述。", before: {problem: prior.facts.problem, problemBasis: prior.facts.problemBasis}, after: {problem: mod.facts.problem, problemBasis: mod.facts.problemBasis} });
     }
   }
   for (const prior of old.mods) if (!mods.some(m => m.id === prior.id)) add({ kind: "mod_no_longer_included", title: "MOD 退出当前纳入范围", modIds: [prior.id], detail: "完整官方投影中的资格或公开范围变化；不代表研究失败。" });
@@ -182,6 +192,8 @@ function makeChanges(previous, mods, sources, relations, questions, asOf) {
 function effectiveState(p) {
  const clean = value => {
   if (Array.isArray(value)) return value.map(clean);
+  if (value?.sourceId === "public:data__ecosystem.json" && value.identityValue && value.jsonPointer)
+    value = {...value,jsonPointer:value.jsonPointer.replace(/[/]components[/][0-9]+[/]/,"/components/@"+value.identityValue+"/")};
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([k])=>!["observedOn","updatedAt","assessedOn","lastReviewedOn","firstRecordedOn","sourceSnapshotId","generatedAt"].includes(k)).map(([k,v])=>[k,clean(v)]));
   return value;
  };
@@ -204,13 +216,36 @@ export function buildBundle({ ecosystem, taxonomy, lock, curation, previous = nu
     id: registryId, canonicalWorkId: "public:data__ecosystem.json", kind: "official_registry",
     title: "官网公开 MOD 登记", url: "https://vllm-hust.sage.org.ai/data/ecosystem.json",
     observedOn: curation.asOf, version: lock.sourceChain, contentSha256: ecoHash,
-    reviewScope: "完整公开登记及正式 taxonomy 核查；不代表实验复现",
+    reviewScope: "官网公开登记、组件分类与生命周期",
     publicExcerpt: "按正式 MOD 分类、实现生命周期、组内归属与公开范围判定。"
   };
   const audit = ecosystem.components.map(c => ({ id: c.id, name: c.public_surface === false ? "公开范围已撤回" : c.name_zh || c.name || c.id, publicAllowed:c.public_surface!==false, kind: byId[c.id]?.kind || null, lifecycle: byId[c.id]?.lifecycle || null, ...eligibility(c, byId[c.id]) }));
   const mods = ecosystem.components.map((c, i) => byId[c.id] && projection(c, byId[c.id], i, registryId, curation)).filter(m => m && m.eligibility.decision === "included").sort((a,b) => a.id.localeCompare(b.id, "en"));
+  for (const row of audit) {
+    if (!row.publicAllowed || !row.kind?.endsWith("_mod") || !["qualification_pending","pending","research"].includes(row.lifecycle)) continue;
+    const i = ecosystem.components.findIndex(c => c.id === row.id);
+    const m = projection(ecosystem.components[i], byId[row.id], i, registryId, curation);
+    row.preview = { summary:m.facts.displaySummary || m.facts.summary, effect:m.facts.effect, compatibility:m.facts.compatibility,
+      maintainers:m.maintainers, advisors:m.advisors, repository:m.repository, source:m.canonicalPage };
+  }
+  for (const row of curation.repositoryCandidates || []) {
+    if (ecosystem.components.some(c => c.id === row.id || c.canonical_repository === row.preview.repository)) continue;
+    check(safeUrl(row.preview.source) && safeUrl(row.preview.repository), "Unsafe repository candidate");
+    audit.push({...row, preview: {...row.preview}, decision:"pending", publicAllowed:true, kind:null, lifecycle:null, reason:"组织仓库已声明 MOD，官网尚未登记"});
+  }
+  for (const row of audit) {
+    if (row.preview && curation.previewTopics?.[row.id]) row.preview.topicContexts = curation.previewTopics[row.id];
+  }
   const currentSources = [registrySource, ...normalizeSources(curation, lock)];
   const prior = previous?.payload;
+  // A registry insertion moves JSON pointers without changing cited evidence.
+  function relocate(ref) {
+    if (ref.sourceId !== "public:data__ecosystem.json") return ref;
+    const index = ecosystem.components.findIndex(c => c.id === ref.identityValue);
+    const jsonPointer = ref.jsonPointer.replace(/[/]components[/][0-9]+[/]/, "/components/" + index + "/");
+    check(index >= 0 && fieldHash(pointer(ecosystem,jsonPointer)) === ref.valueSha256, "Unverified registry citation: " + ref.identityValue);
+    return {...ref,jsonPointer};
+  }
   const relations = curation.relations.filter(r => mods.some(m => m.id === r.modId)).map(raw => {
     const r = structuredClone(raw), old = prior?.relations.find(x => x.id === r.id);
     const curationHash=fieldHash(raw);
@@ -237,26 +272,41 @@ export function buildBundle({ ecosystem, taxonomy, lock, curation, previous = nu
       ...r, curationHash, reviewedAgainst, currentAgainst: current, reviewNeeded,
       reviewNeededReasons: reviewNeeded ? ["所依赖的 MOD 字段或社区版本已改变；以下为上次确认判断。"] : [],
       sourceSnapshotId: reviewNeeded && old ? old.sourceSnapshotId : community.id,
-      modEvidence: reviewNeeded && old ? old.modEvidence : r.modEvidence.map(ref => ({ ...ref, sourceSnapshotId: registryId })),
+      modEvidence: reviewNeeded && old ? old.modEvidence : r.modEvidence.map(ref => ({ ...relocate(ref), sourceSnapshotId: registryId })),
       applicability: { ...r.applicability, checks: r.applicability.checks.map(c => ({ ...c, result: c.result.startsWith("incompatible") ? "incompatible" : c.result === "not_same_protocol" ? "different" : ["matched","different","unknown","not_applicable"].includes(c.result) ? c.result : "unknown" })) }
     };
   }).sort((a,b) => a.id.localeCompare(b.id, "en"));
+  const questionRefs = q => {
+    const refs = (q.sourceRefs || []).filter(e => e.sourceId === "public:data__ecosystem.json");
+    if (q.relations.some(id => relations.find(r => r.id === id)?.reviewNeeded)) {
+      const old = prior?.questions.find(item => item.id === q.id);
+      if (old) return old.sourceRefs.filter(e => e.sourceId === "public:data__ecosystem.json");
+    }
+    return refs.map(relocate);
+  };
   const questions = curation.questions.filter(q => q.mods.every(id => mods.some(m => m.id === id))).map(q => ({
     ...q, modIds: q.mods, relationIds: q.relations,
     reviewNeeded: q.relations.some(id => (relations.find(r => r.id === id)?.reviewNeeded || relations.find(r => r.id === id)?.reviewStatus==="withdrawn")),
     minimumValidation: { prerequisites: q.prerequisite, baselines: q.baseline, controls: q.controls, metrics: q.metrics, failureCriterion: q.failure },
-    sourceRefs: [...(q.sourceRefs || []).filter(e => e.sourceId === "public:data__ecosystem.json"), ...q.relations.flatMap(id => relations.find(r => r.id === id)?.communityEvidence || [])]
+    sourceRefs: [...questionRefs(q), ...q.relations.flatMap(id => relations.find(r => r.id === id)?.communityEvidence || [])]
   })).sort((a,b) => a.id.localeCompare(b.id, "en"));
   const coverage = mods.map(m => {
     const rows = relations.filter(r => r.modId === m.id);
     const seed = curation.projectCoverage.find(c => c.modId === m.id);
     return { modId: m.id, topicContexts: seed?.topicContexts || [], officialProfile: "source_ready",
       comparisonStatus: rows.some(r => r.reviewNeeded) ? "review_needed" : rows.some(r => r.reviewStatus === "supported") ? "has_supported_comparison" : rows.some(r => r.reviewStatus === "candidate") ? "candidate_only" : rows.length ? "assessed_without_supported_comparison" : "not_yet_assessed",
-      missingEvidenceMessage: seed?.screening ? seed.screening.note : rows.length && rows.every(r=>["unsupported","withdrawn"].includes(r.reviewStatus)) ? "本轮已核查的线索未构成方法对照；其判断记录另列，不作为待跟进候选。" : "本轮尚未完成该 MOD 的社区方法对照；不表示社区没有相关工作。",
-      searchScope: curation.scopeNotice, assessedOn: curation.asOf,
+      missingEvidenceMessage: seed?.screening ? seed.screening.note : rows.length && rows.every(r=>["unsupported","withdrawn"].includes(r.reviewStatus)) ? "本轮已核查的线索未构成方法对照；其判断记录另列，不作为待跟进候选。" : "暂无已核查的社区方法对照。",
+      searchScope: seed?.searchScope || curation.scopeNotice, assessedOn: seed?.assessedOn || curation.asOf,
       ...(seed?.primaryRelationId ? {primaryRelationId:seed.primaryRelationId} : {}),
       ...(seed?.screening ? {screening:seed.screening} : {}) };
   });
+  if (curation.previewTopics) {
+    for (const item of [...coverage,...audit.filter(a=>a.preview).map(a=>a.preview)]) {
+      const links=item.topicContexts;
+      check(links?.length && links.every(t=>t.topicId && t.title?.trim() && t.basis?.trim()) &&
+        new Set(links.map(t=>t.topicId)).size===links.length, "Missing or duplicate MOD topic mapping");
+    }
+  }
   const sources = new Map((prior?.sourceSnapshots || []).map(s => [s.id,s]));
   currentSources.forEach(s => sources.set(s.id,s));
   const reviews = new Map((prior?.reviews || []).map(r => [r.id,r]));
@@ -436,6 +486,9 @@ export async function publishLocal(bundle, rootDir, previous, auditDir) {
   const row = { snapshotId: bundle.payloadSha256, previousSnapshotId: p.previousSnapshotId, bundlePath: "versions/" + bundle.payloadSha256 + "/bundle.json", bundleSha256: sha(bytes), asOf: p.asOf, isBaseline: !previous, counts: { mods:p.mods.length, supportedMods:supported.size, relations:p.relations.length, questions:p.questions.length, reviewNeeded:p.relations.filter(r=>r.reviewNeeded).length } };
   const result = {
     schemaVersion:1, currentSnapshotId:bundle.payloadSha256, snapshots:[...snapshots,row],
+    previewTopics:p.audit.filter(a=>a.preview?.topicContexts).map(a=>({
+      componentId:a.id,displayName:a.name,topicIds:a.preview.topicContexts.map(t=>t.topicId)
+    })),
     modSearchIndex:p.mods.map(m=>({componentId:m.componentId,displayName:m.displayName,aliases:m.aliases,problemSummary:m.facts.problem || m.facts.summary,relatedWorks:p.relations.filter(r=>r.modId===m.id).flatMap(r=>{const s=p.sourceSnapshots.find(s=>s.id===r.sourceSnapshotId);return [r.communityWorkId,s?.title,s?.titleZh].filter(Boolean);}),maintainerNames:m.maintainers.map(v=>v.name),stageIds:m.stages,topicIds:p.coverage.find(c=>c.modId===m.id)?.topicContexts.map(t=>t.topicId)||[],eligibilityLabel:m.lifecycle==="implemented_restricted"?"已实现，条件受限":"已实现并登记"}))
   };
   await writeFile(path.join(rootDir,"index.json.tmp"),JSON.stringify(result,null,2)+"\n");

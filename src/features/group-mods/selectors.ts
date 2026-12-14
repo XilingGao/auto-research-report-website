@@ -16,13 +16,20 @@ export function relationState(bundle:Bundle,modId:string) {
  const active=rows.filter(r=>r.reviewStatus==="supported"||r.reviewStatus==="candidate");
  return active.some(r=>r.reviewNeeded)?"review_needed":active.some(r=>r.reviewStatus==="supported")?"supported":active.length?"candidate":rows.length?"rejected":"unassessed";
 }
+export function groupTopics(bundle:Bundle) {
+ const entries=[...bundle.payload.coverage.flatMap(c=>c.topicContexts),...bundle.payload.audit.flatMap(a=>a.preview?.topicContexts||[])];
+ return new Map(entries.map(t=>[t.topicId,t]));
+}
 export function filterMods(bundle:Bundle,query:URLSearchParams):Mod[] {
  const q=normalize(query.get("q")||""),stage=query.get("stage"),kind=query.get("kind"),state=query.get("relationStatus");
+ const topic=query.get("topic");
+ const selected=topic&&groupTopics(bundle).has(topic)?topic:null;
  const stageMatches=(m:Mod)=>!stage||(isInferenceStage(stage)?modStageView(bundle,m).stages.includes(stage):Object.hasOwn(legacyStageLabels,stage)?hasLegacyStage(m,stage):true);
  return bundle.payload.mods.filter(m=>
+  (!selected||bundle.payload.coverage.some(c=>c.modId===m.id&&c.topicContexts.some(t=>t.topicId===selected)))&&
   stageMatches(m)&&(!kind||!Object.hasOwn(kindLabels,kind)||m.kind===kind)&&
   (!state||!Object.hasOwn(relationStateLabels,state)||relationState(bundle,m.id)===state)&&
-  (!q||normalize([m.displayName,m.sourceName,m.facts.problem,m.facts.summary,...m.aliases,...m.maintainers.map(v=>v.name+" "+v.login),...bundle.payload.relations.filter(r=>r.modId===m.id).flatMap(r=>{const source=bundle.payload.sourceSnapshots.find(s=>s.id===r.sourceSnapshotId);return [r.communityWorkId,source?.title,source?.titleZh];})].join(" ")).includes(q))
+  (!q||normalize([m.componentId,m.displayName,m.sourceName,m.repository,m.facts.effect,...(m.advisors||[]),m.facts.problem,m.facts.summary,...m.aliases,...m.maintainers.map(v=>v.name+" "+v.login),...bundle.payload.relations.filter(r=>r.modId===m.id).flatMap(r=>{const source=bundle.payload.sourceSnapshots.find(s=>s.id===r.sourceSnapshotId);return [r.communityWorkId,source?.title,source?.titleZh];})].join(" ")).includes(q))
  );
 }
 // The denominator always covers all valid eight-stage associations in this snapshot.
@@ -36,15 +43,10 @@ export function stageDistribution(bundle:Bundle) {
  return {total,mappedCount,unmappedCount:views.length-mappedCount,legacyProjectionCount:views.filter(v=>v.compatibilityProjection).length,stages:stages.map(stage=>({...stage,share:total?stage.count/total*100:0}))};
 }
 export function invalidFilters(bundle:Bundle,query:URLSearchParams) {
- const definitions:[string,Record<string,unknown>][]=[["stage",{...inferenceStageNames,...legacyStageLabels}],["kind",kindLabels],["relationStatus",relationStateLabels]];
+ const definitions:[string,Record<string,unknown>][]=[["topic",Object.fromEntries(groupTopics(bundle))],["stage",{...inferenceStageNames,...legacyStageLabels}],["kind",kindLabels],["relationStatus",relationStateLabels]];
  return definitions.filter(([key,values])=>query.has(key)&&!Object.hasOwn(values,query.get(key)!)).map(([key])=>key);
 }
-export function groupHref(componentId:string|null,query:URLSearchParams,changes:Record<string,string|null>={}) {
- const next=new URLSearchParams(query);
- for(const [key,value] of Object.entries(changes)){if(value===null)next.delete(key);else next.set(key,value);}
- const suffix=next.toString();
- return "/group-mods"+(componentId?"/"+encodeURIComponent(componentId):"")+(suffix?"?"+suffix:"");
-}
+export { groupHref } from "./links";
 export function resetModFilters(query:URLSearchParams) {
  const next=new URLSearchParams();
  if(query.has("snapshot"))next.set("snapshot",query.get("snapshot")!);

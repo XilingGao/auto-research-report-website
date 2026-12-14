@@ -43,3 +43,4 @@ stateaxis-pipelined-weight-loading|weight loading,model loading,权重加载|pip
 cuda-mtp|mtp,multi token prediction,多词预测|pipeline parallel,speculative decoding,kv capacity,流水线并行
 ascend-mapped-kv-offload|kv offload,kv offloading,kv 卸载|mapped host memory,pinned memory,mapped buffer,主机映射
 scheduler-policy-lab|scheduler policy,admission policy,调度策略|simulation,policy interface,trace replay,离线回放
+ascend-fia-decode-replay|shared prefix,共享前缀,common prefix|fia,cascade attention,paged attention,graph replay,图回放,级联注意力

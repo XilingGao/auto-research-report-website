@@ -219,11 +219,16 @@ def test_history_failure_releases_only_provably_unsent_calls(env, monkeypatch, f
 
         monkeypatch.setattr(runtime.ledger, "mark_call_sent_unknown", after_intent)
 
-        def model(request):
+        async def model(request):
             requests.append(json.loads(request.content)["messages"])
             assert len(requests[-1]) == 4
             if failure == "connect":
-                raise httpx.ConnectError("mock connection failure", request=request)
+                import errno
+
+                await request.extensions["trace"]("connection.connect_tcp.started", {})
+                raise httpx.ConnectError(
+                    "mock connection failure", request=request
+                ) from ConnectionRefusedError(errno.ECONNREFUSED, "refused")
             raise httpx.ReadError("mock unknown delivery", request=request)
 
         async with OpenAICompatibleAnswerLLMClient(

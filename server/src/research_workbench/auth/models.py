@@ -8,6 +8,18 @@ from fastapi import HTTPException
 
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
 SECRET = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+DIAGNOSTIC_ID = re.compile(r"gh-[0-9a-f]{8}\Z")
+
+
+def safe_diagnostic_id(value):
+    return value if isinstance(value, str) and DIAGNOSTIC_ID.fullmatch(value) else None
+
+
+@dataclass(frozen=True)
+class AuthNotice:
+    code: str
+    github_login: str | None = None
+    diagnostic_id: str | None = None
 
 
 class AuthError(HTTPException):

@@ -139,6 +139,7 @@ class GoMock:
         self.configs = []
 
     async def handle(self, request):
+        await request.extensions["trace"]("connection.connect_tcp.started", {})
         assert request.url == "https://opencode.ai/inference/go/openai/v1/chat/completions"
         payload = json.loads(request.content)
         key = payload["messages"][0]["content"].split("当前阶段：")[1].splitlines()[0]

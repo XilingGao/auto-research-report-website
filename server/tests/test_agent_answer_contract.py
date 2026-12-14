@@ -457,9 +457,14 @@ def test_planning_receipt_settles_without_marking_main_answer_complete(env):
 @pytest.mark.parametrize("failure", [401, 429, 503, "connect"])
 def test_failure_category_survives_public_error_mapping(env, failure):
     async def scenario():
-        def upstream(_):
+        async def upstream(request):
             if failure == "connect":
-                raise httpx.ConnectError("https://example.test?key=" + SECRET)
+                import errno
+
+                await request.extensions["trace"]("connection.connect_tcp.started", {})
+                raise httpx.ConnectError(
+                    "https://example.test?key=" + SECRET
+                ) from ConnectionRefusedError(errno.ECONNREFUSED, "offline")
             return httpx.Response(failure, text=SECRET + THOUGHT)
 
         async with OpenAICompatibleAnswerLLMClient(

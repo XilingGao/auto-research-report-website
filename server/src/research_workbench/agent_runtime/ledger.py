@@ -776,7 +776,7 @@ class AgentLedgerManager:
                 call_id, tokens=tokens, cost_nusd=cost_nusd, not_sent=not_sent, track="agent", db=db
             )
 
-    def mark_call_provably_unsent(self, call_id):
+    def mark_call_provably_unsent(self, call_id, *, finish_nature=False):
         """Only a trusted transport's explicit not_sent result permits this."""
 
         def mark():
@@ -795,6 +795,13 @@ class AgentLedgerManager:
                 )
                 self._settle_site(call_id, 0, 0, not_sent=True, db=db)
                 self._release_optional(db, call_id)
+                if call_id.startswith("nature-skill:"):
+                    db.execute(
+                        "INSERT OR IGNORE INTO wb_runtime_meta(key,value) VALUES(?,'true')",
+                        ("nature_unsent:" + call_id,),
+                    )
+                if finish_nature:
+                    self.control_store.release_unsent_nature(db, call_id)
 
         with lock_scope(_LEDGER_LOCK):
             self.control_call(mark)

@@ -25,7 +25,7 @@
     "test:group-mods": "node --test scripts/tests/group-research-*.node.mjs scripts/tests/community-corpus.node.mjs scripts/tests/mod-pr-screening.node.mjs",
     "test:workbench-release": "node --test scripts/tests/workbench-release.node.mjs",
     "test:composer-layout": "node --test scripts/tests/composer-layout.node.mjs",
-    "test:scripts": "npm run test:group-mods && npm run test:workbench-release && npm run test:composer-layout && node --test scripts/tests/public-reader-notes.node.mjs",
+    "test:scripts": "npm run test:group-mods && npm run test:workbench-release && npm run test:composer-layout && node --test scripts/tests/public-reader-notes.node.mjs scripts/tests/prepare-feedback-snapshots.node.mjs",
     "build:community-corpus": "node scripts/build-community-corpus.mjs",
     "screen:mod-prs": "node scripts/screen-mod-prs.mjs"
   },

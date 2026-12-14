@@ -25,6 +25,10 @@ def revoke_runs(db, identities, *, reason, source_key="authorization", now=None)
             + " WHERE run_id=?",
             (int(changed), now, identity),
         )
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_stage_record'"
+        ).fetchone():
+            db.execute("DELETE FROM research_stage_record WHERE run_id=?", (identity,))
         for artifact in db.execute(
             "SELECT * FROM agent_skill_artifacts WHERE run_id=?", (identity,)
         ).fetchall():

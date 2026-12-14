@@ -507,6 +507,10 @@
         {
           "label": "四配置同预算对照结果",
           "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/evidence.md"
+        },
+        {
+          "label": "四配置实测入口与适用边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/de1931ebd96859b84ef6b87c3d42bbdf13604827/reports/superload-sharegpt-20261130/README.md"
         }
       ],
       "sources": [
@@ -2695,6 +2699,29 @@
           "decisive": true
         }
       ]
+    },
+    {
+      "modId": "ascend-fia-decode-replay",
+      "kind": "context",
+      "axis": "共享前缀注意力的调用方式与后端支持范围",
+      "reason": "FIA 仓库描述了分页调用和后缀掩码。vLLM 的变更记录说明另一条共享前缀路径的启用限制与维护成本。两者的后端、模型和验证任务不同，不能据此比较吞吐。",
+      "localSources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-fia-shared-prefix/blob/e4488783eb1150f030094058feec8feae5337082/MOD_METADATA.json",
+          "label": "固定版本 MOD_METADATA.json（仓库声明与实验范围）"
+        }
+      ],
+      "sources": [
+        {
+          "label": "vLLM #61126 移除级联注意力",
+          "url": "https://github.com/vllm-project/vllm/pull/61126",
+          "kind": "社区 PR",
+          "version": "已合并，评审版本 26de2342c8c65bc75218d9f2b7d97512ce8636da",
+          "condition": "原级联注意力默认关闭，受后端与执行模式限制。移除时在 GB200 上用 Qwen2.5-1.5B-Instruct 做 GSM8K 5-shot 正确性验证，未测试昇腾 FIA。",
+          "decisive": true
+        }
+      ],
+      "reviewedOn": "2026-12-14"
     }
   ]
 }

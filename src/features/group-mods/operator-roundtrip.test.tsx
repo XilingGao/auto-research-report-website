@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import GroupMods from "../../pages/GroupMods";
 import TopicPages, { type TopicIndex } from "../../pages/TopicPages";
 import index from "../../../public/word-reports/topics.json";
@@ -19,6 +19,23 @@ function mount(path: string) {
 }
 
 describe("operator topic and current OPset routing", () => {
+  it("round-trips through the specific fusion problem and its related MOD", ({ onTestFinished }) => {
+    const previous = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+      else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    mount("/group-mods?researchMod=vllm-hust-opset");
+    const problem = "/topics/operator-optimization?view=analysis&problem=fusion-intermediate-traffic";
+    fireEvent.click(screen.getAllByRole("link").find(link => link.getAttribute("href") === problem)!);
+    expect(screen.getByTestId("route").textContent).toBe(problem);
+    expect(scroll).toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("link").find(link => link.getAttribute("href") === "/group-mods?researchMod=vllm-hust-opset")!);
+    expect(screen.getByTestId("route").textContent).toBe("/group-mods?researchMod=vllm-hust-opset");
+  });
+
   it("opens the new detail from the actual topic and returns from overview and comparison", async () => {
     mount("/topics/operator-optimization");
     const link = screen.getAllByRole("link").find(link => link.getAttribute("href") === "/group-mods?researchMod=vllm-hust-opset")!;

@@ -33,6 +33,7 @@ function server(input: { run?: SkillRunView; artifacts?: SkillArtifact[]; resume
   const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (path, init) => {
     const url = String(path);
     if (url.endsWith("/events")) { const stream = openStream(); streams.push(stream); return stream.response; }
+    if (url.includes("/verification")) return json(null);
     if (url.includes("/artifacts/")) return json(artifacts.find(item => url.endsWith(`/${item.id}`)));
     if (url.endsWith("/resume")) {
       if (input.resumeStatus) return json({ detail: { code: input.errorCode ?? "stage_executor_unavailable" } }, input.resumeStatus);

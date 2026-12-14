@@ -92,6 +92,13 @@
   text-wrap: pretty;
 }
 
+.acl-analysis-introduction {
+  max-width: 48rem;
+  margin: .65rem 0 0;
+  color: var(--ink-secondary);
+  line-height: 1.8;
+}
+
 .acl-analysis-stats {
   display: flex;
   flex-wrap: wrap;

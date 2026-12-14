@@ -12,3 +12,4 @@ public/word-reports/topic-reports/**/*.pdf binary
 public/word-reports/topic-papers/**/*.pdf binary
 
 public/feedback-pages/** -text
+public/group-research/**/*.json text eol=lf

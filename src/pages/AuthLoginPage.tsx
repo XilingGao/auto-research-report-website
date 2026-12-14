@@ -26,7 +26,7 @@ function LoginForm() {
       <button className="auth-button auth-primary" type="submit" disabled={disabled}>{submitting ? "正在登录…" : "登录"}</button>
     </form>
     <div className="auth-divider"><span>或</span></div>
-    <a className="auth-button auth-github" href={githubLoginHref(safeNext)}><Github size={18} aria-hidden="true" />使用 GitHub 账号登录</a>
+    <a className="auth-button auth-github" href={githubLoginHref(safeNext)} onClick={state?.clearLoginResult}><Github size={18} aria-hidden="true" />使用 GitHub 账号登录</a>
     <p className="auth-footer">还没有账号？ <Link to={registerRouteFor(safeNext)}>立即注册</Link></p>
   </AuthCard>;
 }

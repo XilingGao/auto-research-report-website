@@ -16,7 +16,7 @@ export const comparisonDescriptions: Record<ComparisonStatus, string> = {
   no: "现有材料还无法确认关键规则或实际实现，可查看已核对的来源和缺项。",
 };
 export const comparisonTypes = Object.keys(comparisonLabels) as ComparisonStatus[];
-export const comparisonReviewedOn = audit.reviewedOn;
+export const comparisonReviewedOn = [...new Set(audit.items.map(item => item.reviewedOn ?? audit.reviewedOn))].sort().join("、");
 
 type Reference = { label: string; url: string };
 type DetailedComparison = {

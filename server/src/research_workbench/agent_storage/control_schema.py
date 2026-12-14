@@ -1948,6 +1948,22 @@ class ControlPlaneStore:
                 ).fetchone()
             )
 
+    def release_unsent_nature(self, db, call_id):
+        # Same writer as the trusted proof and site refund. Keep calls for audit.
+        db.execute(
+            """UPDATE wb_agent_usage_ledger SET charged_turn=0,state='released',
+            actual_tokens=0,actual_cost_nusd=0,settled_at=?
+            WHERE state='running' AND turn_id='nature-skill:'||idempotency_digest
+            AND length(idempotency_digest)=64
+            AND turn_id=(SELECT turn_id FROM wb_agent_calls WHERE call_id=?)
+            AND NOT EXISTS (SELECT 1 FROM wb_agent_calls c
+                WHERE c.turn_id=wb_agent_usage_ledger.turn_id AND
+                (state!='not_started' OR input_tokens OR output_tokens OR cached_tokens OR cost_nusd
+                OR NOT EXISTS (SELECT 1 FROM wb_runtime_meta WHERE key='nature_unsent:'||c.call_id)))
+            AND COALESCE(actual_tokens,0)=0 AND COALESCE(actual_cost_nusd,0)=0""",
+            (self.clock(), call_id),
+        )
+
     def release_unstarted_turn(self, turn_id):
         with self.transaction() as db:
             row = db.execute(

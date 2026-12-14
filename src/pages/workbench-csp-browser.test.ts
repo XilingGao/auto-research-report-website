@@ -98,6 +98,7 @@ describe.skipIf(process.env.WORKBENCH_CSP_BROWSER !== "1")("production CSP / rea
             response.write(wire.slice(0, 23)); response.end(wire.slice(23));
             return;
           }
+          if (pathname.includes("/verification")) return json(response, null);
           if (pathname.includes("/artifacts/")) return json(response, skillRunArtifactFixture);
           if (pathname.includes("/skill-runs/")) return json(response, run);
           unexpected.push(`${method} ${pathname}`); return json(response, { error: "unmocked route" }, 500);
@@ -270,6 +271,7 @@ describe.skipIf(process.env.WORKBENCH_CSP_BROWSER !== "1")("production CSP / rea
         const url = route.request().url();
         if (url.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream",
           body: encodeSkillRunEvent(skillRunEventFixture("run.terminal", { state: "completed", nextStage: null, errorCode: null }, 10, 10)) });
+        if (url.includes("/verification")) return route.fulfill({ contentType: "application/json", body: "null" });
         const index = artifacts.find(item => url.endsWith("/artifacts/" + item.id));
         return route.fulfill({ json: index ? { ...skillRunArtifactFixture, ...index,
           markdown: index.kind === kind && index.revision === revision ? report : "# " + index.id } : redacted ? { ...snapshot, sourceRedacted: true } : snapshot });

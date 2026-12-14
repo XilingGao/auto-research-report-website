@@ -76,6 +76,7 @@ beforeEach(() => {
     if (path.endsWith("/research-materials/preview")) return previewResponse(body);
     if (path.endsWith("/confirm-and-start") && method === "POST") { run = { ...run, skillKey: body.skillKey, manifestId: readableManifestFixture.id }; return json(run, 202); }
     if (path.endsWith("/events")) { const stream = openStream(); streams.push(stream); return stream.response; }
+    if (path.includes("/verification")) return json(null);
     if (path.includes("/artifacts/")) return json(skillRunArtifactFixture);
     if (path.endsWith("/resume")) { run = { ...run, revision: run.revision + 1, state: "completed", nextStage: null, errorCode: null }; return json(run, 202); }
     if (path.endsWith("/cancel")) { run = { ...run, revision: run.revision + 1, state: "cancelled" }; return json(run); }

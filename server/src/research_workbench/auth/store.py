@@ -11,7 +11,7 @@ from time import time
 from uuid import uuid4
 
 from ..interactive_writes import fenced
-from .models import AuthError, CurrentMember
+from .models import AuthError, AuthNotice, CurrentMember, safe_diagnostic_id
 from .security import fingerprint
 
 Pathish = str | os.PathLike[str]
@@ -955,7 +955,7 @@ class AuthStore:
                 ).fetchone()
             )
 
-    def notice(self, code, login, seconds):
+    def notice(self, code, login, seconds, *, diagnostic_id=None):
         if code not in {
             "oauth_failed",
             "member_not_allowed",
@@ -963,6 +963,13 @@ class AuthStore:
             "github_unavailable",
         }:
             code, login = "oauth_failed", None
+        # The nullable payload slot is unused for github_unavailable (no identity
+        # was obtained). Tag it by code, keeping ALL FOUR columns unchanged:
+        # older releases use INSERT ... VALUES(?,?,?,?) and strict schema checks.
+        # They can still read/write these notices on rollback; their GitHub
+        # unavailable message ignores github_login. Never put identity data here.
+        if code == "github_unavailable":
+            login = safe_diagnostic_id(diagnostic_id)
         token = secrets.token_urlsafe(32)
         with self.transaction() as connection:
             connection.execute("DELETE FROM wb_auth_notices WHERE expires_at<=?", (self.clock(),))
@@ -982,7 +989,12 @@ class AuthStore:
             connection.execute(
                 "DELETE FROM wb_auth_notices WHERE token_hash=?", (fingerprint(token),)
             )
-            return row
+            if row is None:
+                return None
+            code, payload = row
+            if code == "github_unavailable":
+                return AuthNotice(code, diagnostic_id=safe_diagnostic_id(payload))
+            return AuthNotice(code, github_login=payload)
 
 
 class _RecoveryAuthStore(AuthStore):

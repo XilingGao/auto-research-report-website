@@ -21,9 +21,12 @@ from ..research_contracts import (
     SkillRunView,
     SkillSseEnvelope,
 )
+from . import stage_record
 from .material_manifest import MaterialManifestStore, revoke_manifest_records
+from .output_verification import CAPACITY, LIMIT
 from .run_events import REPLAY_SECONDS, append_event, decode_event
 from .run_revocation import revoke_runs
+from .workflow_runner import StageExecutionError
 from .workflow_specs import workflow
 
 
@@ -89,6 +92,14 @@ class ArtifactStore(MaterialManifestStore):
                     if manifest_row["state"] != "confirmed":
                         raise fail(409, "confirmation_required")
                     self._verify_dependencies(db, row, manifest)
+                    if stage_record.reconcile(self, db, control, row, identity.owner):
+                        manifest = self._valid(
+                            self._row(db, row["manifest_id"]),
+                            db,
+                            control,
+                            identity.owner,
+                            identity.epoch,
+                        )
                 except HTTPException as caught:
                     if caught.status_code != 409:
                         raise
@@ -129,6 +140,11 @@ class ArtifactStore(MaterialManifestStore):
             }
             if actual != expected:
                 raise fail(409, "dependencies_changed")
+        if db.execute(
+            "SELECT 1 FROM research_stage_record WHERE run_id=? AND readable_until<=?",
+            (row["run_id"], self.clock()),
+        ).fetchone():
+            raise fail(409, "source_unavailable")
         if db.execute(
             "SELECT 1 FROM agent_skill_artifacts WHERE run_id=? AND state!='revoked' AND retention_class='source_excerpt' "
             "AND readable_until IS NOT NULL AND readable_until<=?",
@@ -180,7 +196,11 @@ class ArtifactStore(MaterialManifestStore):
         ).fetchone():
             revoke_runs(db, [row["run_id"]], reason="source_excerpt_expired", now=self.clock())
 
-    def get_artifact(self, identity, run_id, artifact_id):
+    def get_verification(self, identity, run_id, artifact, attempt, stage, content):
+        with self.access(identity, run_id) as (db, _, row, _):
+            return stage_record.read(db, row, self.clock(), artifact, attempt, stage, content)
+
+    def get_artifact(self, identity, run_id, artifact_id, *, with_length=False):
         with self.access(identity, run_id) as (db, _, row, _):
             self._expire_artifacts(db, row)
             artifact = db.execute(
@@ -189,7 +209,25 @@ class ArtifactStore(MaterialManifestStore):
             ).fetchone()
             if artifact is None:
                 raise fail(404, "not_found")
-            return SkillArtifact.model_validate_json(artifact["body_json"])
+            body = SkillArtifact.model_validate_json(artifact["body_json"])
+            if not with_length:
+                return body
+            first = len(body.markdown)
+            if body.state == "revoked":
+                return body, first
+            # Written with the primary artifact, independent of the expendable
+            # verification/continuation rows. Old full pages need a diagnostic.
+            expected = json.loads(row["checkpoint_json"]).get("artifactChars", {}).get(artifact_id)
+            if expected is None and first < CAPACITY:
+                return body, first
+            if expected is None:
+                diagnostic = stage_record.read(
+                    db, row, self.clock(), artifact_id, None, None, False
+                )
+                expected = diagnostic.get("charsStored") if diagnostic else None
+            if type(expected) is not int or not first <= expected <= LIMIT:
+                raise fail(409, "artifact_incomplete")
+            return body, expected
 
     @staticmethod
     def model_call_key(owner, run_id, version, stage_key, attempt):
@@ -376,6 +414,8 @@ class ArtifactStore(MaterialManifestStore):
                 raise fail(409, "revision_conflict")
             if self._unknown(db, run_id):
                 raise fail(409, "billing_reconciliation_required")
+            if checkpoint.get("errorCode") == "store_failed":
+                raise fail(409, "run_not_resumable")
             if row["state"] not in {"queued", "partial", "failed", "running"} or not checkpoint.get(
                 "nextStage"
             ):
@@ -613,6 +653,15 @@ class ArtifactStore(MaterialManifestStore):
             if not materials or list(materials) != self._excerpts(db, manifest):
                 raise fail(409, "source_unavailable")
             previous_receipts = [r.model_dump() for r in manifest.receipts]
+            if call.get("verification"):
+                stage_record.remember(
+                    db,
+                    lease.run_id,
+                    spec,
+                    attempt,
+                    previous_receipts,
+                    stage_record.cutoff(db, manifest, self.clock(), lease.run_id),
+                )
             self._record_excerpts(db, manifest, spec, materials)
             db.execute(
                 "UPDATE agent_skill_stage_attempts SET billing_state='unknown_pending' WHERE run_id=? AND workflow_version=? AND stage=? AND attempt=? AND lease_epoch=?",
@@ -621,7 +670,16 @@ class ArtifactStore(MaterialManifestStore):
             return previous_receipts
 
     def record_model_billing(
-        self, identity, lease, spec, attempt, *, cost=None, not_sent=False, previous_receipts=()
+        self,
+        identity,
+        lease,
+        spec,
+        attempt,
+        *,
+        cost=None,
+        not_sent=False,
+        previous_receipts=(),
+        interim=False,
     ):
         """A late receipt settles billing even after cancel/revoke; never saves text.
 
@@ -641,6 +699,8 @@ class ArtifactStore(MaterialManifestStore):
                     lease.epoch,
                 ),
             )
+            if not interim and cost is not None:
+                stage_record.forget(db, lease.run_id, spec.stageKey, attempt)
             if not_sent:
                 row = db.execute(
                     "SELECT m.manifest_id,m.body_json FROM agent_material_manifests m "
@@ -671,20 +731,25 @@ class ArtifactStore(MaterialManifestStore):
         with self.fenced(identity, lease) as values:
             if values is None:
                 return False
-            db, _, row, manifest = values
+            db, control, row, manifest = values
             billing_state = self._attempt(db, row, lease, spec, attempt)
             if (
                 not isinstance(result.markdown, str)
                 or not result.markdown.strip()
                 or result.kind != spec.requiredOutputKind
-                or len(result.markdown) > spec.maxOutputChars
+                or len(result.markdown) > (LIMIT if result.verification else spec.maxOutputChars)
             ):
-                raise ValueError("stage_output_invalid")
+                raise StageExecutionError(
+                    "stage_output_invalid",
+                    cost_units=result.cost_units
+                    if type(result.cost_units) is int and 0 <= result.cost_units <= 2**63 - 1
+                    else None,
+                )
             if (
                 type(result.cost_units) is not int
                 or not 0 <= result.cost_units <= 9_223_372_036_854_775_807
             ):
-                raise ValueError("stage_cost_invalid")
+                raise StageExecutionError("stage_cost_invalid", billing_unknown=True)
             revision = db.execute(
                 "SELECT COALESCE(MAX(revision),0)+1 FROM agent_skill_artifacts WHERE run_id=? AND kind=?",
                 (lease.run_id, result.kind),
@@ -697,13 +762,22 @@ class ArtifactStore(MaterialManifestStore):
                     (m.sourceKey,),
                 )
             ]
+            recovering = billing_state == "unknown_pending" and result.verification is not None
+            if result.verification:
+                if recovering:
+                    if stage_record.settlement(
+                        self, control, row, identity.owner, spec.stageKey, attempt
+                    ) != ("settled", result.cost_units):
+                        raise StageExecutionError("billing_unknown", billing_unknown=True)
+                    stage_record.forget(db, lease.run_id, spec.stageKey, attempt)
+                cutoffs.append(stage_record.cutoff(db, manifest, self.clock(), lease.run_id))
             artifact = SkillArtifact(
                 id=str(uuid4()),
                 runId=lease.run_id,
                 revision=revision,
                 schemaVersion=1,
                 kind=result.kind,
-                markdown=result.markdown,
+                markdown=result.markdown[:CAPACITY],
                 evidenceIds=[m.evidenceId for m in manifest.materials],
                 judgmentIds=[],
                 state="ready" if next_stage is None else "partial",
@@ -726,8 +800,19 @@ class ArtifactStore(MaterialManifestStore):
                     lease.token,
                 ),
             )
+            if result.verification:
+                stage_record.save(
+                    db,
+                    lease.run_id,
+                    result.verification,
+                    result.markdown,
+                    min(cutoffs),
+                    artifact.id,
+                )
             self._dependencies(db, manifest, "artifact", artifact.id, revision)
             checkpoint = json.loads(row["checkpoint_json"])
+            if len(result.markdown) >= CAPACITY:
+                checkpoint.setdefault("artifactChars", {})[artifact.id] = len(result.markdown)
             checkpoint["completedStages"].append(spec.stageKey)
             checkpoint.update(nextStage=next_stage, errorCode=None)
             db.execute(
@@ -754,6 +839,9 @@ class ArtifactStore(MaterialManifestStore):
                 dict(artifactId=artifact.id, artifactRevision=revision, state=artifact.state),
                 self.clock(),
             )
+            if recovering and next_stage:
+                self._terminal(db, lease, "partial", checkpoint)
+                return False
             if next_stage is None:
                 self._terminal(db, lease, "completed", checkpoint)
             return True
@@ -779,11 +867,21 @@ class ArtifactStore(MaterialManifestStore):
         error_code,
         billing_unknown=False,
         known_cost_units=None,
+        verification=None,
+        draft="",
     ):
         with self.fenced(identity, lease) as values:
             if values is None:
                 return False
-            db, _, row, _ = values
+            db, _, row, manifest = values
+            if verification and attempt is not None:
+                stage_record.save(
+                    db,
+                    lease.run_id,
+                    verification,
+                    draft,
+                    stage_record.cutoff(db, manifest, self.clock(), lease.run_id),
+                )
             if attempt is not None:
                 self._attempt(db, row, lease, spec, attempt)
                 db.execute(

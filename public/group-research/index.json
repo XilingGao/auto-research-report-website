@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "currentSnapshotId": "02168a73bd33f8eae8f307f7984c859e0ada7e9c9f32727847c8a899e5b468c7",
+  "currentSnapshotId": "3f06c13694ded86749c913cbada7cdf89b59fa0f376d4d5345ad65ac08ebf5da",
   "snapshots": [
     {
       "snapshotId": "fc1cb39cb5ef63bf289b135887335076f32c34c29a35674659097bd60fab7305",
@@ -109,6 +109,200 @@
       "aliases": [
         "a4645920954e135dac253f68226f1959b1ce602c94925e66167b7ad685635f88"
       ]
+    },
+    {
+      "snapshotId": "d8f88b60b80e9f40670be0b3d6e04004372f4e34da51156268c062efc2538c9b",
+      "previousSnapshotId": "02168a73bd33f8eae8f307f7984c859e0ada7e9c9f32727847c8a899e5b468c7",
+      "bundlePath": "versions/d8f88b60b80e9f40670be0b3d6e04004372f4e34da51156268c062efc2538c9b/bundle.json",
+      "bundleSha256": "6753798e8b44775067016af5519f40b854054f6daf6c35add5984bf45d00c0f6",
+      "asOf": "2026-12-13",
+      "isBaseline": false,
+      "counts": {
+        "mods": 39,
+        "supportedMods": 8,
+        "relations": 14,
+        "questions": 9,
+        "reviewNeeded": 0
+      }
+    },
+    {
+      "snapshotId": "c90a9d32f42dd1e3d94b8093c3d90fef8d68c69ffbe069f3d9f31a40863c9046",
+      "previousSnapshotId": "d8f88b60b80e9f40670be0b3d6e04004372f4e34da51156268c062efc2538c9b",
+      "bundlePath": "versions/c90a9d32f42dd1e3d94b8093c3d90fef8d68c69ffbe069f3d9f31a40863c9046/bundle.json",
+      "bundleSha256": "4743ef1415e0ba7a53d69b4f720c98f762b8bcfa2415cc751be29aed035424fe",
+      "asOf": "2026-12-13",
+      "isBaseline": false,
+      "counts": {
+        "mods": 39,
+        "supportedMods": 8,
+        "relations": 14,
+        "questions": 9,
+        "reviewNeeded": 0
+      }
+    },
+    {
+      "snapshotId": "855bbf30dcae4a202b5af758b731244e8710a1b222a90421b46153d28c8bba9a",
+      "previousSnapshotId": "c90a9d32f42dd1e3d94b8093c3d90fef8d68c69ffbe069f3d9f31a40863c9046",
+      "bundlePath": "versions/855bbf30dcae4a202b5af758b731244e8710a1b222a90421b46153d28c8bba9a/bundle.json",
+      "bundleSha256": "c89091d0d3cd87e65653f6a059d1fd4567c32c0e23792903e526fab5f76bcd41",
+      "asOf": "2026-12-13",
+      "isBaseline": false,
+      "counts": {
+        "mods": 39,
+        "supportedMods": 8,
+        "relations": 14,
+        "questions": 9,
+        "reviewNeeded": 0
+      }
+    },
+    {
+      "snapshotId": "3f06c13694ded86749c913cbada7cdf89b59fa0f376d4d5345ad65ac08ebf5da",
+      "previousSnapshotId": "855bbf30dcae4a202b5af758b731244e8710a1b222a90421b46153d28c8bba9a",
+      "bundlePath": "versions/3f06c13694ded86749c913cbada7cdf89b59fa0f376d4d5345ad65ac08ebf5da/bundle.json",
+      "bundleSha256": "024acf4972336c2dad656a2761c30e5fc72be541fa1021328e80aa26600ca850",
+      "asOf": "2026-12-13",
+      "isBaseline": false,
+      "counts": {
+        "mods": 39,
+        "supportedMods": 8,
+        "relations": 14,
+        "questions": 9,
+        "reviewNeeded": 0
+      }
+    }
+  ],
+  "previewTopics": [
+    {
+      "componentId": "accepted-state-fusion",
+      "displayName": "已接受 Token 状态写回融合",
+      "topicIds": [
+        "operator-optimization",
+        "speculative-decoding"
+      ]
+    },
+    {
+      "componentId": "ascend-adaptive-quantized-kv",
+      "displayName": "昇腾自适应 KV 量化",
+      "topicIds": [
+        "kv-quantization"
+      ]
+    },
+    {
+      "componentId": "ascend-attention-optimizations",
+      "displayName": "Ascend 注意力优化集",
+      "topicIds": [
+        "operator-optimization"
+      ]
+    },
+    {
+      "componentId": "ascend-fia-decode-replay",
+      "displayName": "昇腾 FIA 共享前缀解码",
+      "topicIds": [
+        "operator-optimization",
+        "aclgraph"
+      ]
+    },
+    {
+      "componentId": "ascend-mapped-kv-offload",
+      "displayName": "昇腾映射主机内存 KV 卸载",
+      "topicIds": [
+        "slo-inference-execution"
+      ]
+    },
+    {
+      "componentId": "cuda-mtp",
+      "displayName": "CUDA 多词元预测（MTP）",
+      "topicIds": [
+        "speculative-decoding"
+      ]
+    },
+    {
+      "componentId": "gdn-optimizations",
+      "displayName": "GDN 执行优化集",
+      "topicIds": [
+        "operator-optimization"
+      ]
+    },
+    {
+      "componentId": "greedy-bf16-native",
+      "displayName": "BF16 直接贪心采样",
+      "topicIds": [
+        "speculative-decoding",
+        "operator-optimization"
+      ]
+    },
+    {
+      "componentId": "hybrid-spec",
+      "displayName": "Hybrid Spec 混合状态投机解码",
+      "topicIds": [
+        "speculative-decoding"
+      ]
+    },
+    {
+      "componentId": "knorm-migration",
+      "displayName": "KNorm KV 压缩",
+      "topicIds": [
+        "sparse-kv"
+      ]
+    },
+    {
+      "componentId": "kv-tiering-migration",
+      "displayName": "KV 缓存分层管理",
+      "topicIds": [
+        "sparse-kv",
+        "slo-inference-execution"
+      ]
+    },
+    {
+      "componentId": "opfuse",
+      "displayName": "OpFuse 算子融合",
+      "topicIds": [
+        "operator-optimization"
+      ]
+    },
+    {
+      "componentId": "prefill-microflow",
+      "displayName": "Microflow 预填充流水线",
+      "topicIds": [
+        "operator-optimization",
+        "slo-inference-execution"
+      ]
+    },
+    {
+      "componentId": "runtime-micro-optimizations",
+      "displayName": "推理运行时开销优化",
+      "topicIds": [
+        "slo-inference-execution"
+      ]
+    },
+    {
+      "componentId": "scheduler-policy-lab",
+      "displayName": "调度策略研究与测试",
+      "topicIds": [
+        "slo-inference-execution"
+      ]
+    },
+    {
+      "componentId": "sglang-prepared-dispatch",
+      "displayName": "SGLang 注意力调用预封装",
+      "topicIds": [
+        "aclgraph",
+        "operator-optimization"
+      ]
+    },
+    {
+      "componentId": "split-batch-full-graph-migration",
+      "displayName": "分批次与全图并行",
+      "topicIds": [
+        "aclgraph"
+      ]
+    },
+    {
+      "componentId": "vspec",
+      "displayName": "vSpec 投机解码",
+      "topicIds": [
+        "speculative-decoding"
+      ]
     }
   ],
   "modSearchIndex": [
@@ -128,7 +322,10 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-parallel-optimization",
+        "distributed-inference-control-plane"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -147,7 +344,8 @@
         "decode"
       ],
       "topicIds": [
-        "aclgraph"
+        "operator-optimization",
+        "inference-diagnosis"
       ],
       "eligibilityLabel": "已实现，条件受限"
     },
@@ -165,7 +363,9 @@
       "stageIds": [
         "startup"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -183,7 +383,10 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-parallel-optimization",
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -201,7 +404,10 @@
       "stageIds": [
         "scheduling"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "kv-eviction",
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -220,7 +426,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -243,7 +451,8 @@
         "decode"
       ],
       "topicIds": [
-        "aclgraph"
+        "inference-diagnosis",
+        "operator-optimization"
       ],
       "eligibilityLabel": "已实现，条件受限"
     },
@@ -285,7 +494,10 @@
       "stageIds": [
         "scheduling"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution",
+        "kv-eviction"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -306,7 +518,9 @@
       "stageIds": [
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -350,7 +564,9 @@
         "张书豪"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -369,7 +585,9 @@
         "张书豪"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -384,7 +602,9 @@
         "张书豪"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -403,7 +623,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -429,7 +651,10 @@
       "stageIds": [
         "scheduling"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution",
+        "kv-eviction"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -445,7 +670,10 @@
         "刘世峰"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "inference-diagnosis",
+        "distributed-inference-control-plane"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -465,7 +693,10 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "sparse-kv",
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -484,7 +715,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -499,7 +732,9 @@
         "张书豪"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "inference-diagnosis"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -515,7 +750,8 @@
       ],
       "stageIds": [],
       "topicIds": [
-        "aclgraph"
+        "aclgraph",
+        "inference-diagnosis"
       ],
       "eligibilityLabel": "已实现，条件受限"
     },
@@ -534,7 +770,10 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "pd-disaggregation",
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -550,7 +789,9 @@
         "张盛翔"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-inference-control-plane"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -568,7 +809,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-parallel-optimization"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -586,7 +829,9 @@
         "scheduling",
         "prefill"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -595,7 +840,7 @@
       "aliases": [
         "Prefix-Aware Request Router"
       ],
-      "problemSummary": "前缀缓存分布在不同后端，单纯随机路由不能保证请求命中已有缓存。",
+      "problemSummary": "前缀缓存分布在不同后端，随机路由可能把请求发往缺少对应前缀的实例。",
       "relatedWorks": [
         "github:vllm-project/vllm-ascend#19708",
         "[Feature][Proxy] Add opt-in prefill session affinity",
@@ -611,7 +856,9 @@
       "stageIds": [
         "scheduling"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-inference-control-plane"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -629,7 +876,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "sparse-kv"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -654,7 +903,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "kv-quantization"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -669,7 +920,9 @@
         "刘世峰"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "inference-diagnosis"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -691,7 +944,8 @@
         "startup"
       ],
       "topicIds": [
-        "aclgraph"
+        "aclgraph",
+        "slo-inference-execution"
       ],
       "eligibilityLabel": "已实现，条件受限"
     },
@@ -709,7 +963,9 @@
       "stageIds": [
         "prefill"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -718,7 +974,7 @@
       "aliases": [
         "SimLLM Approximate Prefix Reuse"
       ],
-      "problemSummary": "任务相似不等于推理状态完全相同，近似复用 KV 时还需要恢复混合状态并检查输出质量。",
+      "problemSummary": "任务相似时推理状态仍可能不同，近似复用 KV 需要恢复混合状态并检查输出质量。",
       "relatedWorks": [],
       "maintainerNames": [
         "谷昌伟"
@@ -726,7 +982,9 @@
       "stageIds": [
         "prefill"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -743,7 +1001,9 @@
       "stageIds": [
         "startup"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -758,7 +1018,30 @@
         "张书豪"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
+      "eligibilityLabel": "已实现，条件受限"
+    },
+    {
+      "componentId": "superload",
+      "displayName": "SuperLoad KV 前缀回载",
+      "aliases": [
+        "SuperLoad KV Prefix Reload",
+        "SuperLoad"
+      ],
+      "problemSummary": "前缀 KV 从存储回载到昇腾显存时，如何避免低回载量请求长时间等待大块读取与拷贝？",
+      "relatedWorks": [],
+      "maintainerNames": [
+        "黄振业",
+        "张睿诚"
+      ],
+      "stageIds": [
+        "scheduling"
+      ],
+      "topicIds": [
+        "slo-inference-execution"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -773,7 +1056,9 @@
         "田景远"
       ],
       "stageIds": [],
-      "topicIds": [],
+      "topicIds": [
+        "inference-diagnosis"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -791,7 +1076,9 @@
         "prefill",
         "decode"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "distributed-parallel-optimization"
+      ],
       "eligibilityLabel": "已实现，条件受限"
     },
     {
@@ -800,7 +1087,7 @@
       "aliases": [
         "Extension Manager"
       ],
-      "problemSummary": "MOD 安装完成不等于能够在当前宿主生效，启用前还需核对发现、兼容性、配置和受管运行条件。",
+      "problemSummary": "宿主启用 MOD 需要完成扩展发现、兼容性检查、配置解析和受管启动。",
       "relatedWorks": [],
       "maintainerNames": [
         "张书豪"
@@ -808,7 +1095,9 @@
       "stageIds": [
         "startup"
       ],
-      "topicIds": [],
+      "topicIds": [
+        "rsi"
+      ],
       "eligibilityLabel": "已实现并登记"
     },
     {
@@ -827,6 +1116,7 @@
         "decode"
       ],
       "topicIds": [
+        "operator-optimization",
         "aclgraph"
       ],
       "eligibilityLabel": "已实现，条件受限"

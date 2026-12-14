@@ -1,7 +1,7 @@
 import { BookOpen } from "lucide-react";
 import type { TopicIndex } from "./TopicPages";
 import type { DirectoryIndex } from "./topic-directory-model";
-import { OperatorOptimizationCard, PipelineReorderingTopicCard, AclGraphTopicCard, SpecDecTopicCard, ControlPlaneCard, SloExecutionCard, KvQuantizationTopicCard, KvEvictionTopicCard, PdDisaggregationTopicCard, SparseKvTopicCard, DistributedParallelTopicCard, InferenceDiagnosisTopicCard, RsiTopicCard, EngineeringTopicCard, TopicReportCard, AcademicPaperCard } from "./TopicDirectoryCards";
+import { KvReuseTopicCard, OperatorOptimizationCard, PipelineReorderingTopicCard, AclGraphTopicCard, SpecDecTopicCard, ControlPlaneCard, SloExecutionCard, KvQuantizationTopicCard, KvEvictionTopicCard, PdDisaggregationTopicCard, SparseKvTopicCard, DistributedParallelTopicCard, InferenceDiagnosisTopicCard, RsiTopicCard, EngineeringTopicCard, TopicReportCard, AcademicPaperCard } from "./TopicDirectoryCards";
 import data from "virtual:topic-directory-stats";
 import "./topics.css";
 
@@ -11,6 +11,7 @@ export default function TopicDirectory({ index, error }: { index?: TopicIndex | 
   if (!index) return <div className="overview-status-card" role="status">正在加载专题…</div>;
   if (![1, 2].includes(index.schemaVersion) || !Array.isArray(index.topics)) return <div className="overview-status-card error" role="alert">专题索引格式不受支持。</div>;
   const publishedTopics = index.topics;
+  const kvReuse = publishedTopics.find(row => row.id === "kv-reuse");
   const operator = publishedTopics.find(row => row.id === "operator-optimization");
   const totalTopicPRs = publishedTopics.reduce((sum, t) => {
     if (t.id === "operator-optimization") return sum + data.operator.prs;
@@ -45,7 +46,7 @@ export default function TopicDirectory({ index, error }: { index?: TopicIndex | 
       </header>
 
       <ul className="topic-directory">
-        {publishedTopics.filter(row => row !== operator).map((row) =>
+        {publishedTopics.filter(row => row !== operator && row !== kvReuse).map((row) =>
           row.id === "distributed-parallel-optimization" ? (
             <DistributedParallelTopicCard key={row.id} />
           ) : row.id === "inference-diagnosis" ? (
@@ -78,6 +79,7 @@ export default function TopicDirectory({ index, error }: { index?: TopicIndex | 
         )}
         <PipelineReorderingTopicCard />
         {operator && <OperatorOptimizationCard topic={operator} />}
+        {kvReuse && <KvReuseTopicCard topic={kvReuse} />}
       </ul>
     </div>
   );

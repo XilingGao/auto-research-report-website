@@ -1,3 +1,4 @@
+import KvReuseTopic from "./KvReuseTopic";
 import TopicDirectory from "./TopicDirectory";
 import PipelineReorderingTopic from "./PipelineReorderingTopic";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -110,6 +111,8 @@ export default function TopicPages({ index, error }: { index?: TopicIndex; error
           <RsiTopic topic={topic} />
         ) : topic.id === "sparse-kv" ? (
           <SparseKvTopic topic={topic} />
+        ) : topic.id === "kv-reuse" ? (
+          <KvReuseTopic entries={topic.entries} />
         ) : topic.id === "operator-optimization" ? (
           <OperatorOptimizationTopic topic={topic} />
         ) : topic.academicPaper && (view !== "report" || !topic.report) ? (

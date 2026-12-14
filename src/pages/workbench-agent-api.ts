@@ -100,7 +100,7 @@ export async function readAgentAuthErrorBody(response: Response, signal: AbortSi
 interface RequestOptions<T> {
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; signal?: AbortSignal;
   idempotencyKey?: string; headers?: Record<string, string>; parse?: (value: unknown) => T;
-  rawBody?: Blob; responseType?: "blob" | "none"; priority?: "auto" | "low"; onUploadProgress?: (loaded: number, total: number) => void;
+  rawBody?: Blob; responseType?: "blob" | "none" | "nullable-json"; priority?: "auto" | "low"; onUploadProgress?: (loaded: number, total: number) => void;
 }
 /** Shared in-memory transport for the three private SDKs. It never retries writes. */
 export class AgentHttpClient {
@@ -197,7 +197,7 @@ export class AgentHttpClient {
       check();
       if (!response.ok) throw parseAgentApiError(response, data, { dispatched, write });
       try {
-        if (!agentObject(data)) throw new Error("Expected object");
+        if (!agentObject(data) && !(options.responseType === "nullable-json" && data === null)) throw new Error("Expected object");
         return options.parse ? options.parse(data) : data as T;
       } catch (cause) {
         if (cause instanceof AgentApiError) throw cause;

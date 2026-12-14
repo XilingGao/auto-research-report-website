@@ -11,6 +11,10 @@ import { ACLGRAPH_PROBLEMS, formatRepositoryLabel, getAclGraphAnalysisStats, get
 import { rsiAnalysisPath, rsiProblems } from "../pages/rsi-analysis";
 import { DISTRIBUTED_PARALLEL_PROBLEMS, DISTRIBUTED_PARALLEL_PATH } from "../pages/distributed-parallel";
 
+import { topicsInDisplayOrder } from "../pages/topic-order";
+import { matchingReadings, researchCategories, researchOrder } from "../pages/kv-research-reading";
+import { KV_DESCRIPTION, KV_PATH, KV_PROBLEMS, kvAnalysisLink, kvReadingPath } from "../pages/kv-reuse";
+
 const normalizePRSearch = (value: string) => value.toLowerCase().replace(/[-_\u2010-\u2015]+/g, " ").replace(/\s+/g, " ").trim();
 
 const pipelineTopicSearchEntry = {
@@ -26,6 +30,7 @@ const topicKeywords: Record<string, string> = {
   "distributed-parallel-optimization": "distributed parallel optimization data parallelism tensor parallelism pipeline parallelism expert parallelism context parallelism sequence parallelism DP TP PP EP CP PCP DCP AllReduce AllGather ReduceScatter AllToAll 数据并行 专家并行 专家热点 分布式并行计算优化 跨卡 跨节点 拓扑 通信",
   "kv-quantization": "KV 量化 KV 缓存量化 KV cache quantization",
   "kv-eviction": "KV驱逐 KV 驱逐 KV eviction prefix cache preemption retraction 前缀驱逐 抢占 回撤",
+  "kv-reuse": "KV cache prefix caching APC KV复用 前缀复用 片段复用",
   "operator-optimization": "kernel optimization 算子融合 访存 OPset Persistent MatMul GEMM SwiGLU Triton Ascend 矩阵乘 冗余清零 Hydragen FlashAttention Flash Attention 共享前缀 级联注意力 HBM",
   rsi: "recursive self-improvement self-evolving inference systems 推理引擎 递归自优化 热更新 算子优化 kernel optimization",
   "pd-disaggregation": "PD分离 P/D 分离 PD混部 Prefill Decode Disaggregation 解耦 多轮增量 轮中交接 跨D接力 Memory Plane AMPD PPD FluidPD Libra Cronus DepthPivot FlowPrefill TaiChi STAR",
@@ -94,11 +99,12 @@ export function computeCommandSearchResults({ query, category, topics, days, cat
         description: "大模型推理多设备协同：并行配置、集合通信、流水线与专家负载、长上下文分片。",
       },
       { id: "rsi", title: "推理引擎自进化（RSI）", description: "算子搜索、引擎演化、在线更新与独立验收。" },
+      { id: "kv-reuse", title: "KV 复用", description: KV_DESCRIPTION },
       { id: "operator-optimization", title: "算子优化", description: "OPset 的矩阵清零与门控融合、Hydragen 的共享前缀和 FlashAttention 的分块计算。" },
     ];
     const topicsWithPipeline = searchTopics.some(t => t.id === pipelineTopicSearchEntry.id)
       ? searchTopics : [...searchTopics, pipelineTopicSearchEntry];
-    for (const t of topicsWithPipeline) {
+    for (const t of topicsInDisplayOrder(topicsWithPipeline)) {
       if (t.id === "rsi" && needle) {
         for (const { problem, card } of rsiCards) {
           if (card.kind !== "paper") continue;
@@ -185,6 +191,37 @@ export function computeCommandSearchResults({ query, category, topics, days, cat
               badgeTone: "topic",
               to: `/topics/aclgraph?${params.toString()}`,
             });
+          }
+        }
+        continue;
+      }
+      if (t.id === "kv-reuse" && needle) {
+        const matchTopic = `${t.title} ${t.description} ${topicKeywords[t.id]}`.toLowerCase().includes(needle);
+        for (const [view, label] of [["guide", "导引"], ["analysis", "专题剖析"]] as const) {
+          if (!matchTopic && !("kv复用" + label).includes(needle.replace(/\s+/g, ""))) continue;
+          list.push({ id: "topic-kv-" + view, kind: "topic", title: t.title + " · " + label,
+            subtitle: view === "guide" ? t.description : "四类研究问题、六个案例与论文和工程证据",
+            badge: label, badgeTone: "topic", to: KV_PATH + (view === "analysis" ? "?view=analysis" : "") });
+        }
+        for (const key of researchOrder) {
+          const chapter = researchCategories[key];
+          if (chapter.category.includes(needle)) {
+            list.push({ id: "topic-kv-category-" + key, kind: "topic", title: t.title + " · " + chapter.category,
+              subtitle: chapter.question, badge: "研究问题", badgeTone: "topic",
+              to: KV_PATH + "?view=analysis&category=" + key });
+          }
+        }
+        for (const { paper: [name, venue, year, focus] } of matchingReadings(needle)) {
+          list.push({ id: "kv-reading-" + name, kind: "topic", title: name + " · " + venue + " " + year,
+            subtitle: focus, badge: "代表论文", badgeTone: "topic", to: kvReadingPath(name) });
+        }
+        for (const problem of KV_PROBLEMS) {
+          const terms = [problem.title, problem.shortTitle, problem.id, ...problem.papers.map(p => p.title),
+            ...problem.prs.flatMap(pr => [String(pr.number), pr.displayTitle])];
+          if (terms.join(" ").toLowerCase().includes(needle)) {
+            list.push({ id: "topic-kv-" + problem.id, kind: "topic", title: t.title + " · " + problem.shortTitle,
+              subtitle: problem.title, badge: "核心问题", badgeTone: "topic",
+              to: kvAnalysisLink(problem.id) });
           }
         }
         continue;

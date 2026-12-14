@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "asOf": "2026-12-04",
+  "asOf": "2026-12-14",
   "categories": [
     {
       "id": "请求路由与调度",
@@ -549,7 +549,7 @@
       "problem": "按完整请求 FIFO 推进回载时，低回载量请求会等待高回载量请求占用的通路，使 KV 就绪时间和首 token 尾延迟增加。",
       "idea": "把读取和设备拷贝组织为两个有界阶段，在两阶段分别优先推进已到达的低回载量请求，并调整传输块大小，在小请求等待与大块传输效率之间取舍。",
       "effect": "单张 910B2、Qwen2.5-3B BF16、ShareGPT 续接、相同 378 MiB 主机缓冲预算下，四个配置各运行六轮。固定 2 页时，从 FIFO 改为两阶段优先级，低回载量 TTFT P95 从 1,678.01 降到 563.46 ms，生成吞吐从 44.43 增至 47.23 token/s。保留优先级改用固定 8 页时，低／高回载量 P95 为 585.20／1,379.53 ms，吞吐为 52.07 token/s。相对固定 8 页，变块 2／8／28 页将低回载量 P95 再降 10.6% 至 523.45 ms，高回载量 P95 增 16.6%，生成吞吐降 4.8%。192 个计时请求的输出词元与完整预填充一致。",
-      "scope": "单卡、标准连续 K/V、同请求计划与 378 MiB 主机缓冲预算。",
+      "scope": "单卡、标准连续 K/V、同请求计划与 378 MiB 主机缓冲预算。实验使用打包前的连接器入口，未覆盖新打包入口、图模式或多卡。",
       "caveats": "收益对象是低回载量请求，块大小选择存在吞吐和高回载量请求延迟代价。",
       "team": "ours",
       "displayName": "SuperLoad KV 前缀回载",
@@ -571,15 +571,20 @@
           "url": "https://github.com/vLLM-HUST/SuperLoad/blob/1584a3d3baeefd6aa7cdec4b127e83f2241f87ab/docs/evidence.md",
           "role": "四配置同预算对照结果",
           "availability": "repository"
+        },
+        {
+          "role": "四配置实测入口与适用边界",
+          "url": "https://github.com/vLLM-HUST/vllm-hust-benchmark/blob/de1931ebd96859b84ef6b87c3d42bbdf13604827/reports/superload-sharegpt-20261130/README.md",
+          "availability": "repository"
         }
       ],
-      "legacyAvailable": false,
+      "legacyAvailable": true,
       "summary": {
         "problem": "多轮会话恢复缓存时，小请求排在大请求后面，也要等很久才出首字。",
         "idea": "把回载分成存储读取和设备拷贝两段，两段都优先处理回载量小的请求。",
         "result": "523.45 ms",
         "interpretation": "低回载量请求的首字时延 P95，基线为 1678.01 ms。",
-        "conditions": "单卡 910B2、Qwen2.5-3B BF16、ShareGPT 续接，每配置六轮。固定 2 页的调度与变块的额外收益在详情分别列出。"
+        "conditions": "单卡 910B2、Qwen2.5-3B BF16、ShareGPT 续接，每配置六轮。固定 2 页的调度与变块的额外收益在详情分别列出。测量使用打包前的连接器入口。"
       }
     },
     {
@@ -3484,6 +3489,42 @@
         "result": "CPU 策略测试",
         "interpretation": "策略代码可安装并测试。",
         "conditions": "当前 vLLM 接入和配对服务结果待补。"
+      }
+    },
+    {
+      "id": "ascend-fia-decode-replay",
+      "classification": "算子与运行时优化",
+      "subcategory": "共享前缀注意力与解码图回放",
+      "background": "多条请求共用同一段上下文，但各自生成的后缀不同。",
+      "problem": "如何在一次分页注意力调用中处理共享前缀，同时让每条请求只看到自己的有效后缀？",
+      "idea": "每层用一次分页 CANN FIA 调用处理多条请求，在解码图回放中使用动态后缀掩码。",
+      "effect": "仓库报告，在 QASPER 共享前缀配对回放中，固定 32 token 生成预算时输出词元吞吐提升 4.68%。",
+      "scope": "仅覆盖单卡 910B2、Qwen3 BF16 离线解码，默认关闭。",
+      "caveats": "仅为仓库声明，本站未复现实验。未覆盖多卡图、推测解码或在线部署。",
+      "team": "unknown",
+      "displayName": "昇腾 FIA 共享前缀解码",
+      "englishName": "Ascend 910B2 CANN FIA Shared Prefix",
+      "contribution": "仓库列出的维护者为 hellolazy（hellolazy1024），导师和团队归属未确认。",
+      "people": "维护 hellolazy1024",
+      "reviewDepth": "固定提交的项目元数据，未取得官网实现登记。",
+      "sourceDifference": "",
+      "primaryMaterial": true,
+      "registryStatus": "repository_claimed",
+      "effectHighlight": "仓库报告固定 32 token 共享前缀回放输出吞吐提升 4.68%。",
+      "sources": [
+        {
+          "url": "https://github.com/vLLM-HUST/vllm-ascend-fia-shared-prefix/blob/e4488783eb1150f030094058feec8feae5337082/MOD_METADATA.json",
+          "role": "固定版本 MOD_METADATA.json（仓库声明与实验范围）",
+          "availability": "repository"
+        }
+      ],
+      "legacyAvailable": false,
+      "summary": {
+        "problem": "不同请求共享前缀时，各自的后缀长度和可见范围仍会变化。",
+        "idea": "每层用一次分页 FIA 调用和动态后缀掩码完成解码图回放。",
+        "result": "仓库报告 +4.68%",
+        "interpretation": "QASPER 共享前缀配对回放的输出词元吞吐变化。",
+        "conditions": "单卡 910B2、Qwen3 BF16 离线解码，固定 32 token 生成预算，默认关闭。"
       }
     }
   ]

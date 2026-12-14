@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "sourceChain": {
     "officialRepository": "vLLM-HUST/vllm-hust-website",
-    "presentationCommit": "1a4dd5a8959627bb4d74f14fb51599a32314e2a9",
+    "presentationCommit": "9d89cadb80643adf82ac2f1f130f80e5e21d645d",
     "publicationRepository": "vLLM-HUST/vllm-hust-benchmark",
-    "publicationCommit": "5b536e91f2e864bc0235832bd6c58ed8cd771d5e",
-    "visibilityPolicyCommit": "9574380a21e9d62eb157da16be755692ce60b24a",
+    "publicationCommit": "397275dba6f1b19c58b5e548de4e79dd67a88469",
+    "visibilityPolicyCommit": "397275dba6f1b19c58b5e548de4e79dd67a88469",
     "servedProjectionHashes": {
-      "data/ecosystem.json": "b0753c90fffe008a1e327cbff95e247e533f5a0f451e3cf957f88bea72e8dc48",
-      "data/mod-taxonomy.json": "8a29c179de16e8667c3cdce5e3b5bbee05cd880b2e7b708ac39a7646ca8d8e76",
-      "data/plugin-workshop-metadata.json": "97f7a59f5d5fcfca75b3a5d1273a092dc174259be59bf7d9195066d894a69418"
+      "data/ecosystem.json": "93c11151cd3511f8518beeecaab76f4eb93ebca87d0ebff396cac153f4f8494d",
+      "data/mod-taxonomy.json": "074a41aa408e89e84cdf0a7a557936ec7c55c88b2ae690af6d2056271f4c9159",
+      "data/plugin-workshop-metadata.json": "a98dafa537b2d1a70010cec58835334ae666aaef10c1cf6423d7a877ad167211"
     },
     "deploymentProvenanceBeforeAfterEqual": true
   },

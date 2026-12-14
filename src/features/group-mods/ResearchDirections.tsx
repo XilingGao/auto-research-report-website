@@ -7,8 +7,9 @@ const total = researchAtlas.mods.length;
 const directions = researchAtlas.categories.map((category, index) => {
   const mods = researchAtlas.mods.filter(mod => mod.classification === category.id);
   const ours = mods.filter(mod => mod.team === "ours").length;
+  const other = mods.filter(mod => mod.team === "other").length;
   const comparisons = countResearchComparisons(mods.map(mod => mod.id));
-  return { ...category, count: mods.length, ours, other: mods.length - ours, color: colors[index], share: 100 * mods.length / total, comparisons };
+  return { ...category, count: mods.length, ours, other, unknown: mods.length - ours - other, color: colors[index], share: 100 * mods.length / total, comparisons };
 });
 
 export function ResearchDirections({ selected, onSelect, showComparisons }: { selected: string | null; onSelect: (id: string) => void; showComparisons: boolean }) {
@@ -33,7 +34,7 @@ export function ResearchDirections({ selected, onSelect, showComparisons }: { se
       <div className="gm-stages" role="group" aria-label="按研究方向筛选 MOD">
         {directions.map(item => <button key={item.id} type="button" aria-pressed={item.id === selected} onClick={() => onSelect(item.id === selected ? "" : item.id)}>
           <i className="gm-stage-swatch" aria-hidden="true" style={{ background: item.color }} />
-          <span className="gm-stage-name">{item.name}<small>{item.count} 项 · 张书豪组 {item.ours} · 其他老师组 {item.other}</small>
+          <span className="gm-stage-name">{item.name}<small>{item.count} 项 · 张书豪组 {item.ours} · 其他老师组 {item.other}{item.unknown > 0 && ` · 归属未确认 ${item.unknown}`}</small>
             {showComparisons && <small>{comparisonTypes.filter(kind => item.comparisons[kind] > 0)
               .map(kind => comparisonLabels[kind] + " " + item.comparisons[kind] + " 项").join(" · ")}</small>}</span>
           <strong>{item.share.toFixed(1)}%</strong>

@@ -20,11 +20,11 @@ function fixture(){
  const lock={sourceChain:{servedProjectionHashes:{"data/ecosystem.json":"c".repeat(64)}},evidenceFiles:{[source.id]:{sha256:"d".repeat(64)}}};
  return {ecosystem:eco,taxonomy,lock,curation};
 }
-test("frozen official qualification yields 38 group MODs; adjacent objects and external references remain separate",()=>{
+test("frozen official qualification yields 39 group MODs; adjacent objects and external references remain separate",()=>{
  const counts={};for(const r of qualification.records){const d=eligibility(r.component,r.taxonomy).decision;counts[d]=(counts[d]||0)+1;}
- assert.deepEqual(counts,{excluded:29,included:38,reference_only:4,pending:11});
+ assert.deepEqual(counts,{excluded:30,included:39,reference_only:4,pending:11});
  const retired=eligibility({id:"state-scheduler",artifact_type:"retired"},{kind:"runtime_mod",lifecycle:"retired"});
- assert.equal(retired.decision,"excluded");assert.equal(counts.excluded+1,30);
+ assert.equal(retired.decision,"excluded");assert.equal(counts.excluded+1,31);
  for(const id of ["vllm-hust-runtime","vllm-hust-website"])assert.notEqual(eligibility(qualification.records.find(r=>r.component.id===id)?.component||{id,artifact_type:"website"},undefined).decision,"included");
 });
 test("lifecycle outranks a performance label; tool implementation does not require a speedup",()=>{
@@ -36,7 +36,7 @@ test("lifecycle outranks a performance label; tool implementation does not requi
 });
 test("real public bundle preserves reviewed comparisons, candidate/rejected decisions and unrun research",()=>{
  validateBundle(real);
- assert.equal(real.payload.mods.length,38);assert.equal(real.payload.relations.filter(r=>r.reviewStatus==="supported").length,11);
+ assert.equal(real.payload.mods.length,39);assert.equal(real.payload.relations.filter(r=>r.reviewStatus==="supported").length,11);
  assert.equal(real.payload.relations.filter(r=>r.reviewStatus==="candidate").length,2);
  assert.equal(real.payload.questions.length,9);assert.ok(real.payload.questions.every(q=>q.experimentStatus==="not_run"));
  assert.ok(real.payload.relations.every(r=>r.performanceTransfer==="not_established"));
@@ -246,7 +246,7 @@ test("public snapshot aliases reject invalid or conflicting identities",async()=
  const single={...registry,snapshots:[row]};
  await mkdir(path.join(directory,path.dirname(row.bundlePath)),{recursive:true});
  await writeFile(path.join(directory,row.bundlePath),await readFile(path.join(root,"public/group-research",row.bundlePath)));
- for(const aliases of ["invalid",["../escape"],[row.snapshotId],[row.aliases[0],row.aliases[0]]]){
+ for(const aliases of ["invalid",["../escape"],[row.snapshotId],["a".repeat(64),"a".repeat(64)]]){
   await writeFile(path.join(directory,"index.json"),JSON.stringify({...single,snapshots:[{...row,aliases}]}));
   await assert.rejects(verifyPublic(directory),/alias/i);
  }
@@ -269,4 +269,69 @@ test("retrieval profiles resolve every MOD source to its indexed bundle",async()
   assert.equal(mod.id,profile.modId);
   assert.deepEqual(mod.sourceRefs,source.officialSourceRefs);
  }
+});
+
+test("registry insertions relocate evidence and suppress repository duplicates",()=>{
+ const input=fixture();
+ input.curation.questions[0].sourceRefs=structuredClone(input.curation.relations[0].modEvidence);
+ const first=buildBundle(input);
+ input.ecosystem.components.unshift({id:"new",name:"新增",summary_zh:"待核验",repository_visibility:"private",canonical_repository:"https://example.org/new"});
+ input.taxonomy.components.new={kind:"runtime_mod",lifecycle:"qualification_pending"};
+ input.curation.repositoryCandidates=[{id:"different",preview:{repository:"https://example.org/new",source:"https://example.org/new/metadata"}}];
+ const {payload}=buildBundle({...input,previous:first});
+ assert.equal(payload.relations[0].modEvidence[0].jsonPointer,"/components/1/summary_zh");
+ assert.equal(payload.questions[0].sourceRefs[0].jsonPointer,"/components/1/summary_zh");
+ assert.equal(payload.audit.find(a=>a.id==="new").preview.repository,null);
+ assert.ok(!payload.audit.some(a=>a.id==="different"));
+ assert.equal(payload.mods.length,2);
+});
+
+test("all implemented and preview MODs link to live topics in both directions",async()=>{
+ const {topics}=JSON.parse(await readFile(path.join(root,"public/word-reports/topics.json"),"utf8"));
+ const titles=new Map(topics.map(t=>[t.id,t.title]));
+ const check=(contexts,indexRow,id)=>{
+  assert.ok(contexts?.length,id);
+  assert.equal(new Set(contexts.map(c=>c.topicId)).size,contexts.length,id);
+  for(const item of contexts){
+   assert.ok(titles.has(item.topicId),id);
+   assert.equal(item.title,titles.get(item.topicId),id);
+   assert.ok(item.basis.trim(),id);
+  }
+  assert.deepEqual(indexRow.topicIds,contexts.map(c=>c.topicId),id);
+ };
+ for(const mod of real.payload.mods){
+  check(real.payload.coverage.find(c=>c.modId===mod.id).topicContexts,
+   registry.modSearchIndex.find(m=>m.componentId===mod.componentId),mod.id);
+ }
+ for(const row of real.payload.audit.filter(a=>a.preview)){
+  check(row.preview.topicContexts,registry.previewTopics.find(m=>m.componentId===row.id),row.id);
+ }
+});
+
+test("reviewed public descriptions fall back independently when a source field changes",()=>{
+ const input=fixture(), original=input.ecosystem.components[0];
+ input.curation.publicDescriptions={one:{
+  summary_zh:{sha256:fieldHash(original.summary_zh),text:"核对后的摘要"},
+  public_effect_zh:{sha256:fieldHash(original.public_effect_zh),text:"核对后的结果"}
+ }};
+ assert.equal(buildBundle(input).payload.mods[0].facts.effect,"核对后的结果");
+ original.public_effect_zh="修订后的来源原文";
+ const {facts}=buildBundle(input).payload.mods[0];
+ assert.equal(facts.effect,original.public_effect_zh);
+ assert.equal(facts.displaySummary,"核对后的摘要");
+});
+
+test("rejects invalid repository preview URLs and duplicate topic mappings without mutating inputs",()=>{
+ const input=fixture(),preview={repository:"https://example.org/fia",source:"https://example.org/fia/metadata"};
+ input.curation.repositoryCandidates=[{id:"fia",name:"FIA",preview}];
+ for(const [field,value] of [["repository","not a URL"],["source","file:///tmp/metadata"],["source","https://name@example.org/"]]){
+  const bad=structuredClone(input);
+  bad.curation.repositoryCandidates[0].preview[field]=value;
+  assert.throws(()=>buildBundle(bad),/Unsafe repository candidate/);
+ }
+ const topic={topicId:"aclgraph",title:"ACLGraph",basis:"图回放"};
+ input.curation.projectCoverage=input.ecosystem.components.map(c=>({modId:"mod:vllm-hust:"+c.id,topicContexts:[topic]}));
+ input.curation.previewTopics={fia:[topic,topic]};
+ assert.throws(()=>buildBundle(input),/duplicate MOD topic/);
+ assert.ok(!Object.hasOwn(preview,"topicContexts"));
 });

@@ -63,8 +63,8 @@ function ResearchSources() {
   return <div className="gm-profile">
     <section className="gm-panel">
       <h2>目录与归属</h2>
-      <p>以插件页登记的 {researchAtlas.mods.length} 项为目录。目录收录 MOD、运行时、服务组件和工程支撑，每项按主要问题归入一个研究方向。</p>
-      <p>按张书豪组和其他老师组显示。不从仓库管理、维护或集成协助单独推断项目所有权。导师、负责人或维护者按原始材料中可核实的角色显示。</p>
+      <p>目录共 {researchAtlas.mods.length} 项，其中 {researchAtlas.mods.filter(mod => mod.registryStatus === "repository_claimed").length} 项仅有仓库声明，未计入官网已实现项目。目录收录 MOD、运行时、服务组件和工程支撑，每项按主要问题归入一个研究方向。</p>
+      <p>已确认的团队分为张书豪组和其他老师组，归属未确认的项目单列。不从仓库管理、维护或集成协助单独推断项目所有权。导师、负责人或维护者按原始材料中可核实的角色显示。</p>
       <External href="https://vllm-hust.sage.org.ai/plugins.html">vLLM-HUST 插件目录</External>
     </section>
     <section className="gm-panel">

@@ -1,0 +1,112 @@
+.kv-related {
+  margin-block: 1rem;
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  line-height: 1.65;
+  color: var(--ink-primary);
+  scroll-margin-top: calc(var(--header-height) + 1rem);
+}
+.kv-related header, .kv-related-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .45rem 1rem;
+  flex-wrap: wrap;
+}
+.kv-related h2, .kv-related h3, .kv-related h4 { margin: 0; }
+.kv-related h2 { font-size: 1.25rem; }
+.kv-related h3 { font-size: 1.08rem; }
+.kv-related p { margin: .55rem 0 .85rem; color: var(--ink-secondary); }
+.kv-related a { color: var(--brand-primary); text-underline-offset: .2em; }
+.kv-related a svg { vertical-align: middle; }
+.kv-related-layout { display: grid; grid-template-columns: minmax(12rem, 1fr) 3fr; gap: 1rem; }
+.kv-related-options { display: flex; flex-direction: column; gap: .3rem; }
+.kv-related-options button {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 2.35rem;
+  padding: .4rem .65rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  text-align: left;
+  font: inherit;
+  font-size: .9rem;
+  cursor: pointer;
+}
+.kv-related-options button span { font-family: var(--font-mono); }
+.kv-related-options button:hover { background: var(--bg-hover); }
+.kv-related-options button[aria-pressed=true] {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 700;
+}
+.kv-related-reading {
+  min-width: 0;
+  padding: clamp(.8rem, 2vw, 1.3rem);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  overflow-wrap: anywhere;
+}
+.kv-related-title span { color: var(--ink-secondary); font-size: .8rem; }
+.kv-related-flow {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  margin: 1rem 0;
+  list-style: none;
+}
+.kv-related-flow li { flex: 1; display: flex; align-items: center; min-width: 0; gap: .35rem; }
+.kv-related-flow li + li { margin-left: .35rem; }
+.kv-related-flow li:last-child { flex: .85; }
+.kv-related-flow li span {
+  flex: 1;
+  padding: .45rem .25rem;
+  text-align: center;
+  font-size: .88rem;
+  font-weight: 650;
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+}
+.kv-related-flow svg { flex: none; color: var(--ink-tertiary); }
+.kv-related-compare { border-top: 1px solid var(--border-default); padding-top: .75rem; }
+.kv-related-compare h4, .kv-related-compare a, .kv-related header > a { font-size: .88rem; }
+.kv-related-compare a { display: inline-block; margin-right: 1rem; }
+.kv-related :is(a, button):focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .kv-related-layout { grid-template-columns: minmax(0, 1fr); }
+  .kv-related-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kv-related-options button { min-width: 0; }
+}
+@media (max-width: 420px) {
+  .kv-related-flow { flex-direction: column; align-items: stretch; gap: .25rem; }
+  .kv-related-flow li { flex-direction: column; }
+  .kv-related-flow li + li { margin-left: 0; }
+  .kv-related-flow li span { width: 100%; }
+  .kv-related-flow svg { transform: rotate(90deg); }
+}
+
+.kv-related-measures {
+  margin: .75rem 0;
+  padding: .7rem .85rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+.kv-related-measures figcaption { font-size: .86rem; font-weight: 650; }
+.kv-related-measures small { display: block; margin: .3rem 0; color: var(--ink-secondary); }
+.kv-related-measures dl { margin: .45rem 0 0; }
+.kv-related-measures dl > div { display: grid; grid-template-columns: 4em 1fr; align-items: center; gap: .55rem; margin: .25rem 0; }
+.kv-related-measures dt, .kv-related-measures dd { font-size: .86rem; }
+.kv-related-measures dd { display: grid; grid-template-columns: 1fr 5.7em; align-items: center; gap: .55rem; margin: 0; }
+.kv-related-measures strong { text-align: right; font-variant-numeric: tabular-nums; }
+.kv-related-rail { display: block; height: .5rem; background: var(--bg-muted); border-radius: var(--radius-pill); }
+.kv-related-rail i { display: block; height: 100%; border-radius: inherit; background: var(--brand-secondary); }
+.kv-related-measures dl > div:first-child i { background: var(--ink-tertiary); }

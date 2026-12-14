@@ -51,7 +51,7 @@ export function classifySkillRunError(error: unknown): SkillRunErrorKind {
   return kinds[error.status] ?? "unknown";
 }
 export function isSkillRunBillingPending(code: string | null | undefined): boolean {
-  return code === "unknown_pending" || code === "billing_reconciliation_required";
+  return code === "billing_unknown" || code === "unknown_pending" || code === "billing_reconciliation_required";
 }
 export function skillRunErrorMessage(error: unknown): string {
   if (error instanceof AgentApiError && isSkillRunBillingPending(error.code)) return "费用待核销，已禁止自动重跑。请等待费用核销。";
@@ -85,8 +85,35 @@ function runView(value: unknown, scope: { id?: string; sessionId?: string; proje
 // Reuse Pilot-1's cookie/CSRF/error transport, including its no-write-retry rule.
 class SkillRunTransport extends AgentHttpClient {
   send<T>(path: string, method: "GET" | "POST", body: unknown, signal: AbortSignal, parse: (value: unknown) => T): Promise<T> {
-    return this.request(path, { method, body, signal, parse });
+    const responseType = method === "GET" && path.split("?")[0].endsWith("/verification") ? "nullable-json" : undefined;
+    return this.request(path, { method, body, signal, parse, responseType });
   }
+}
+
+export interface StageVerification {
+  attempt: number; stage: string; finish: string; charsInBody: number; charsStored: number;
+  elapsedMs: number; groups: number; atoms: number; located: number; supported: number; flagged: number;
+  codes: { code: string; count: number }[];
+  issues: { blockId: string; ordinal: number; code: string; validSpanIds: string[] }[];
+  nextAction: string;
+}
+
+export const verificationMessages = new Map(Object.entries({
+  citation_syntax: "引文格式待核对", unknown_alias: "材料编号未识别", page_outside_packet: "页码不在本次摘录中",
+  ambiguous_locator: "页码或图表定位不明确", missing_citation: "缺少引文", heading_missing: "章节不完整",
+  thin_section: "章节内容不足", visual_unverified: "视觉内容未核查", empty_output: "模型未返回正文",
+  provider_error: "模型请求失败", output_length: "输出达到长度上限", transport_limit: "正文超过安全容量",
+  billing_unknown: "费用待核销，禁止重试", source_revoked: "来源已撤销", lease_lost: "执行权限已过期",
+  store_failed: "保存失败，请勿重复生成", stage_timeout: "本阶段已超时", stage_execution_failed: "阶段执行失败",
+  stage_type_invalid: "返回类型错误", stage_cost_invalid: "费用数据无效", stage_output_invalid: "正文格式无效",
+  quota_exceeded: "额度不足", stage_admission_denied: "请求未获准发送",
+}));
+
+export function verificationSummary(v: StageVerification) {
+  if (v.finish !== "stop") return verificationMessages.get(v.finish) ?? "本阶段未完成";
+  const pending = v.atoms - v.located;
+  return "正文已保存 · " + (v.atoms ? "引文核验 " + v.located + "/" + v.atoms : "无引文")
+    + (pending ? " · " + pending + " 处页码待对照原文" : "");
 }
 
 export class WorkbenchSkillRunsApi {
@@ -122,7 +149,7 @@ export class WorkbenchSkillRunsApi {
     }
   }
   private http<T>(path: string, method: "GET" | "POST", body: unknown, status: number,
-    options: SkillRunRequestOptions, parse: (value: unknown) => T, runId?: string): Promise<T> {
+    options: SkillRunRequestOptions, parse: (value: unknown) => T, runId?: string, readHeaders?: (headers: Headers) => void): Promise<T> {
     return this.scoped(options, async (signal, check) => {
       const network = new AbortController(), abortNetwork = () => network.abort();
       signal.addEventListener("abort", abortNetwork, { once: true });
@@ -135,6 +162,7 @@ export class WorkbenchSkillRunsApi {
           throw parseAgentApiError(response, body, { dispatched: true, write: method === "POST" });
         }
         if (response.ok && response.status !== status) throw invalidResponse();
+        if (response.ok) readHeaders?.(response.headers);
         return response;
       };
       try { return await new SkillRunTransport(this.auth, { ...this.options, fetchImpl }).send(path, method, body, signal, parse); }
@@ -145,7 +173,7 @@ export class WorkbenchSkillRunsApi {
             options.onInvalidated?.({ reason: "source_revoked", runId });
           else if (error.status !== 409) options.onInvalidated?.({ reason: "not_found", runId });
         }
-        if (runId && error instanceof AgentApiError && (error.status === 0 || error.status >= 500 && error.code !== "stage_executor_unavailable"))
+        if (runId && (method === "POST" || path === root(runId)) && error instanceof AgentApiError && (error.status === 0 || error.status >= 500 && error.code !== "stage_executor_unavailable"))
           options.onInvalidated?.({ reason: "not_found", runId });
         throw error;
       }
@@ -175,11 +203,35 @@ export class WorkbenchSkillRunsApi {
     if (!validCancel(payload)) return Promise.reject(new AgentApiError("Invalid cancel payload.", "invalid_request", 422, { dispatched: false }));
     return this.http(`${root(runId)}/cancel`, "POST", payload, 200, options, value => runView(value, { id: runId, projectId: options.projectId }), runId);
   }
-  getSkillArtifact(runId: string, artifactId: string, options: SkillRunRequestOptions = {}): Promise<SkillArtifact> {
+  getVerification(runId: string, artifactId: string | null, options: SkillRunRequestOptions) {
+    const query = artifactId ? "?artifactId=" + agentPathId(artifactId) : "";
+    return this.http(root(runId) + "/verification" + query, "GET", undefined, 200, options, value => {
+      if (value === null) return null;
+      const v = value as StageVerification;
+      if (!v || ![v.attempt, v.atoms, v.located, v.charsStored].every(n => Number.isSafeInteger(n) && n >= 0)
+        || v.located > v.atoms || !Array.isArray(v.codes) || !v.codes.every(c => c && Number.isSafeInteger(c.count))) throw invalidResponse();
+      return v;
+    }, runId);
+  }
+  getStageContent(runId: string, artifactId: string | null, v: StageVerification, options: SkillRunRequestOptions) {
+    const query = artifactId ? "artifactId=" + agentPathId(artifactId) : "stage=" + agentPathId(v.stage) + "&attempt=" + v.attempt;
+    return this.http(root(runId) + "/stage-content?" + query, "GET", undefined, 200, options, value => {
+      const part = value as { markdown: string; readableUntil: number };
+      if (!part || typeof part.markdown !== "string" || !Number.isFinite(part.readableUntil)) throw invalidResponse();
+      return part;
+    }, runId);
+  }
+  getSkillArtifact(runId: string, artifactId: string, options: SkillRunRequestOptions = {}): Promise<SkillArtifact & { contentLength?: number }> {
+    let contentLength: number | undefined;
     return this.http(`${root(runId)}/artifacts/${agentPathId(artifactId)}`, "GET", undefined, 200, options, value => {
       if (!validArtifact(value) || value.runId !== runId || value.id !== artifactId) throw invalidResponse();
-      return value;
-    }, runId);
+      return contentLength === undefined ? value : { ...value, contentLength };
+    }, runId, headers => {
+      const count = headers.get("X-Artifact-Chars");
+      if (count === null) return;
+      if (!/^\d{1,6}$/.test(count) || Number(count) > 400_000) throw invalidResponse();
+      contentLength = Number(count);
+    });
   }
 
   /** One authenticated connection. Reconnect with the returned cursor; never rerun a stage. */

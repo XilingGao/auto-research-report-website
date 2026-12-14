@@ -1,6 +1,6 @@
 import document from "../../../data/group-research/research-atlas.v1.json";
 
-export type ResearchTeam = "ours" | "other";
+export type ResearchTeam = "ours" | "other" | "unknown";
 export type ResearchSource = { url?: string; role: string; availability: string };
 export type ResearchMod = {
   id: string;
@@ -37,9 +37,11 @@ export const researchAtlas = document as ResearchAtlas;
 export const researchTeamLabels: Record<ResearchTeam, string> = {
   ours: "张书豪组",
   other: "其他老师组",
+  unknown: "归属未确认",
 };
 
 export const researchStatusLabels: Record<string, string> = {
+  repository_claimed: "仅仓库声明",
   implemented: "已实现并登记", implemented_restricted: "已实现，条件受限", supported: "已支持",
   qualification_pending: "待验证", pending: "待接入", experimental: "实验性",
   research: "研究中", incubating: "孵化中", external: "外部系统", retired: "已退役",

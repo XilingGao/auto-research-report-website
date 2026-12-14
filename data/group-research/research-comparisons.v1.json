@@ -337,5 +337,39 @@
         ]
       }
     ]
+  },
+  {
+    "modId": "ascend-fia-decode-replay",
+    "title": "共享前缀注意力的适用范围",
+    "question": "共享前缀时，后端要处理哪些每步变化的信息？",
+    "versions": "FIA 元数据 e4488783，vLLM #61126 变更头 26de2342。",
+    "comparisons": [
+      {
+        "title": "分页 FIA 与原级联注意力路径",
+        "conclusion": "只对照后端接口和启用限制。两份材料没有同条件对测。",
+        "rows": [
+          [
+            "执行信息",
+            "每层一次分页调用，后缀掩码随请求变化。",
+            "移除级联注意力时一并取消了调度器逐步扫描共享前缀块的逻辑。"
+          ],
+          [
+            "启用边界",
+            "默认关闭，单卡 910B2 离线解码。",
+            "原路径默认关闭，FlashInfer 等后端受限，现已移除。"
+          ]
+        ],
+        "sources": [
+          {
+            "url": "https://github.com/vLLM-HUST/vllm-ascend-fia-shared-prefix/blob/e4488783eb1150f030094058feec8feae5337082/MOD_METADATA.json",
+            "label": "固定版本 MOD_METADATA.json（仓库声明与实验范围）"
+          },
+          {
+            "label": "vLLM #61126 移除级联注意力",
+            "url": "https://github.com/vllm-project/vllm/pull/61126"
+          }
+        ]
+      }
+    ]
   }
 ]

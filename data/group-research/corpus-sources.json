@@ -28,6 +28,7 @@
       "src/pages/aclgraph-data/problems-1-2.json",
       "src/pages/aclgraph-data/problems-3-4.json",
       "src/pages/aclgraph-data/problems-5-6.json",
+      "src/pages/kv-reuse-data.json",
       "src/pages/pipeline-reordering-data.json",
       "src/pages/inference-diagnosis-data/problems.json",
       "topics/operator-optimization/problems.json",
@@ -68,15 +69,24 @@
       "path": "public/word-reports/topics.json",
       "adapter": "topic_index",
       "excludeTopicIds": [
-        "aclgraph"
+        "aclgraph",
+        "kv-reuse"
       ],
       "include": [
-        "topics[id!=aclgraph].entries; ACL Graph is served by three analysis chunks; its discovery ledger and frozen archives in topics.json are excluded",
+        "Published entries except ACL Graph and KV reuse. KV reuse PRs are sourced from the analysis cards. ACL Graph is served by three analysis chunks; its discovery ledger and frozen archives in topics.json are excluded",
         "report.references[kind=pr]",
         "report.pendingEvidence",
         "report.evidenceDetails and cited report sections/taxonomy/gaps/bottleneckMigration/conclusions"
       ],
-      "boundary": "ACL Graph uses three AclGraphAnalysis chunks. Its maintained discovery ledger and frozen archives in topics.json are excluded to avoid duplicating card identities or treating unreviewed leads as current topic evidence. Speculative-decoding current entries use the live PR and trend route; retired reports and weekly editions are outside current corpus intake. Paper/documentation references never become PR identities."
+      "boundary": "KV reuse index entries already have PR cards. ACL Graph uses three AclGraphAnalysis chunks. Its maintained discovery ledger and frozen archives in topics.json are excluded to avoid duplicating card identities or treating unreviewed leads as current topic evidence. Speculative-decoding current entries use the live PR and trend route; retired reports and weekly editions are outside current corpus intake. Paper/documentation references never become PR identities."
+    },
+    {
+      "id": "kv-reuse-analysis",
+      "path": "src/pages/kv-reuse-data.json",
+      "adapter": "aclgraph_analysis",
+      "topicId": "kv-reuse",
+      "include": ["problems[*].prs with problem/gap context"],
+      "boundary": "Only the reviewed PR cards count as topic identities. Paper references and prerequisite URLs are excluded."
     },
     {
       "id": "aclgraph-analysis-1-2",

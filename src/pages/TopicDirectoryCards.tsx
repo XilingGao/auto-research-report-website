@@ -1,3 +1,4 @@
+import { representativePaperCount, researchOrder } from "./kv-research-reading";
 import TopicDirectoryCard from "./TopicDirectoryCard";
 import type { Topic } from "./TopicPages";
 import type { DirectoryTopic } from "./topic-directory-model";
@@ -10,6 +11,15 @@ type CardTopic = Topic | DirectoryTopic;
 const sections = [{ label: "导引", search: "" }, { label: "专题剖析", search: "view=analysis" }] as const;
 type Counts = { upstreamPrs: number; ascendPrs: number };
 const repositories = (stats: Counts) => ({ vllm: stats.upstreamPrs, "vllm-ascend": stats.ascendPrs });
+
+export function KvReuseTopicCard({ topic }: { topic: CardTopic }) {
+  const labels = { vllm: "vLLM", "vllm-ascend": "昇腾", "vllm-project/router": "vLLM Router",
+    "LMCache/LMCache": "LMCache", "sgl-project/sglang": "SGLang", "NVIDIA/TensorRT-LLM": "TensorRT-LLM", "ai-dynamo/dynamo": "Dynamo" };
+  return <TopicDirectoryCard title={topic.title} description={topic.description} path="/topics/kv-reuse"
+    status="技术专题 · 问题驱动剖析" summary={researchOrder.length + " 类研究问题 · " + topic.counts.total + " 条工程 PR"}
+    detail={representativePaperCount + " 篇代表论文 · 6 个剖析案例"} repositories={topic.counts.byRepository}
+    repositoryLabels={labels} sections={sections} />;
+}
 
 export function OperatorOptimizationCard({ topic }: { topic: CardTopic }) {
   const stats = data.operator;

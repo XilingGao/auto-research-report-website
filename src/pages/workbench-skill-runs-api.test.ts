@@ -245,3 +245,16 @@ describe("project epochs", () => {
     await expect(next).rejects.toMatchObject({ name: "AbortError" });
   });
 });
+
+it("distinguishes legacy null from a failed verification and preserves artifact length", async () => {
+  const response = json(artifact);
+  response.headers.set("X-Artifact-Chars", "200003");
+  const { api } = setup(response, json(null), json({ detail: { code: "unavailable" } }, 503), json(null));
+  const onInvalidated = vi.fn();
+  const options = { projectId: "p1", onInvalidated };
+  expect((await api.getSkillArtifact(partial.id, artifact.id, options)).contentLength).toBe(200003);
+  expect(await api.getVerification(partial.id, artifact.id, options)).toBeNull();
+  await expect(api.getVerification(partial.id, artifact.id, options)).rejects.toMatchObject({ status: 503 });
+  expect(onInvalidated).not.toHaveBeenCalled();
+  await expect(api.getSkillRun(partial.id, options)).rejects.toMatchObject({ code: "invalid_response" });
+});

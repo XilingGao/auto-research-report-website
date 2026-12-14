@@ -282,3 +282,8 @@ details[open] > .wb-condition::after { content: " −"; }
 @media (max-width: 1279px) {
   .wb-agent-reader .wb-reader-preset { display: none; }
 }
+
+.wb-run-heading .wb-state[data-state=failed], .wb-stage-failure {
+  background: #ffebe8; color: #96281e; font-weight: 700;
+}
+.wb-skill-run details pre { white-space: pre-wrap; overflow-wrap: anywhere; }

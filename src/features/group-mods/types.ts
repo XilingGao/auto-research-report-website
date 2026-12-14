@@ -4,8 +4,8 @@ export type Mod = {
  id:string; componentId:string; displayName:string; sourceName:string; aliases:string[];
  eligibility:{decision:Decision;reason:string};kind:string;lifecycle:string;
  originalStatus:Record<string,string|null>;
- facts:{problem:string|null;problemBasis:string;summary:string;effect:string|null;compatibility:Record<string,unknown>};
- maintainers:{login:string;name:string}[];projectLead:null;repository:string|null;codeVisibility:string;
+ facts:{problem:string|null;problemBasis:string;displaySummary?:string;summary:string;effect:string|null;compatibility:Record<string,unknown>};
+ advisors?:string[]; maintainers:{login:string;name:string}[];projectLead:null;repository:string|null;codeVisibility:string;
  attribution:string;stages:string[];stageMapping?:StageMapping;canonicalPage:string;fieldHashes:Record<string,string>;
  sourceRefs:{sourceSnapshotId:string;locator:string;identityValue:string;valueSha256:string}[];
  unknownFields:string[];reviewScope:string;
@@ -32,14 +32,15 @@ export type Question={
 };
 export type CorpusSummary={corpusId:string;generatedAt:string;periodStart:string;periodEnd:string;counts:Record<string,number|Record<string,number>>;inputCount:number;note:string};
 export type Screening={corpusId:string;status:"screened";candidateCount:number;reviewedCount:number;pendingCount:number;note:string};
-export type Coverage={modId:string;primaryRelationId?:string;screening?:Screening;comparisonStatus:string;missingEvidenceMessage:string;searchScope:string;topicContexts:{topicId:string;relation:string;basis:string}[]};
+export type TopicContext={topicId:string;title?:string;relation:string;basis:string};
+export type Coverage={modId:string;primaryRelationId?:string;screening?:Screening;comparisonStatus:string;missingEvidenceMessage:string;searchScope:string;topicContexts:TopicContext[]};
 export type Change={id:string;kind:string;recordedOn:string;title:string;detail:string;modIds:string[];previousSnapshotId?:string;sourceId?:string;before?:Record<string,unknown>;after?:Record<string,unknown>};
 export type Bundle={schemaVersion:1;ruleVersion:string;payloadSha256:string;payload:{
  asOf:string;stageMappingVersion?:string;corpusSummary?:CorpusSummary;sourceChain:Record<string,unknown>;previousSnapshotId:string|null;mods:Mod[];relations:Relation[];questions:Question[];
  sourceSnapshots:Source[];coverage:Coverage[];reviews:{id:string;entityId:string;recordedAt:string;actor:string;action:string;rationale:string}[];
- changes:Change[];audit:{id:string;name:string;decision:Decision;reason:string;kind:string|null;lifecycle:string|null}[];
+ changes:Change[];audit:{preview?:{topicContexts?:TopicContext[];summary:string;effect:string|null;compatibility:Record<string,unknown>;maintainers:Mod["maintainers"];advisors:string[];repository:string|null;source:string};id:string;name:string;decision:Decision;reason:string;kind:string|null;lifecycle:string|null}[];
  stages:Record<string,string>;scopeNotice:string;
 }};
 export type Snapshot={snapshotId:string;previousSnapshotId:string|null;bundlePath:string|null;bundleSha256:string|null;asOf:string;isBaseline:boolean;withdrawn?:boolean;aliases?:string[];counts:{mods:number;supportedMods:number;relations:number;questions:number;reviewNeeded:number}};
 export type ModSearch={componentId:string;displayName:string;aliases:string[];problemSummary:string;maintainerNames:string[];stageIds:string[];relatedWorks?:string[];topicIds?:string[];eligibilityLabel:string;href?:string};
-export type GroupIndex={schemaVersion:1;currentSnapshotId:string;snapshots:Snapshot[];modSearchIndex:ModSearch[]};
+export type GroupIndex={previewTopics?:Pick<ModSearch,"componentId"|"displayName"|"topicIds">[];schemaVersion:1;currentSnapshotId:string;snapshots:Snapshot[];modSearchIndex:ModSearch[]};

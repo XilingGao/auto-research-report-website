@@ -1,6 +1,6 @@
 {
-  "corpusId": "33f02d8a406323ebd2cd658610413323567e58a85e74cdf99dfbcd7158e32e93",
-  "totalPRs": 1094,
+  "corpusId": "51d04b86b0a15933d4adc06a2a88480d48f94e5f470829397ebc9826f1d7fe5a",
+  "totalPRs": 1427,
   "mods": [
     {
       "id": "vllm-hust-runtime",
@@ -9,7 +9,7 @@
     },
     {
       "id": "vllm-hust-extension-manager",
-      "count": 21,
+      "count": 28,
       "candidates": [
         {
           "label": "为单令牌解码批次跳过冗余注意力掩码构建",
@@ -20,8 +20,8 @@
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19480"
         },
         {
-          "label": "跳过 MC2 解码图填充行以减轻专家热点",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20242"
+          "label": "为GQA注意力启用INT8 KV缓存以扩展上下文容量",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/21570"
         },
         {
           "label": "放宽混合注意力页整除限制以启用自动块大小",
@@ -60,23 +60,11 @@
     },
     {
       "id": "sglang-hust",
-      "count": 5,
+      "count": 2,
       "candidates": [
-        {
-          "label": "[MRV2][CUDA Graph] Guard attention metadata addresses before replay",
-          "url": "https://github.com/vllm-project/vllm/pull/52440"
-        },
         {
           "label": "[Refactor][Multimodal] Share encoder CUDA graph code: Qwen2-VL-style mixin + default budget range",
           "url": "https://github.com/vllm-project/vllm/pull/66067"
-        },
-        {
-          "label": "按实际词元数传输流水线中间张量以消除填充行不匹配",
-          "url": "https://github.com/vllm-project/vllm/pull/66465"
-        },
-        {
-          "label": "升级 DeepGEMM 子模块以修复 CUDA 图重放下的合并就绪问题",
-          "url": "https://github.com/vllm-project/vllm/pull/67181"
         },
         {
           "label": "为 Qwen3-Omni 音频塔接入编码器 CUDA 图",
@@ -125,7 +113,7 @@
     },
     {
       "id": "bidkv",
-      "count": 3,
+      "count": 4,
       "candidates": [
         {
           "label": "GLM-5.3-Flash 草稿模型可选用高效注意力与计算图",
@@ -138,32 +126,32 @@
         {
           "label": "只为滑动窗口草稿保留必要尾部",
           "url": "https://github.com/vllm-project/vllm/pull/64109"
+        },
+        {
+          "label": "发生抢占的步执行前向或加载前，等待 HF3FS 收集完成以隔离被抢占请求的块",
+          "url": "https://github.com/vllm-project/vllm/pull/69271"
         }
       ]
     },
     {
       "id": "diffspec",
-      "count": 32,
+      "count": 4,
       "candidates": [
         {
-          "label": "为 Kimi K3 目标缓存启用 DCP 分片，草稿缓存保持复制",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/15851"
+          "label": "启用前瞻块哈希以恢复混合模型前缀缓存命中",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/23957"
         },
         {
-          "label": "MRV2 捕获 DFlash2 的完整草稿图",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19512"
+          "label": "放开混合模型在解码上下文并行下的部分尾部复用",
+          "url": "https://github.com/vllm-project/vllm/pull/58619"
         },
         {
-          "label": "把每轮 GDN 执行信息一次准备好",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19954"
+          "label": "为 LFM3 模型接入 EAGLE-3 辅助隐藏状态提取",
+          "url": "https://github.com/vllm-project/vllm/pull/66323"
         },
         {
-          "label": "用一次执行图提交完成候选接受处理",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20254"
-        },
-        {
-          "label": "相同缓存组共享执行信息并批量写入状态索引",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20345"
+          "label": "按实际词元数传输流水线中间张量以消除填充行不匹配",
+          "url": "https://github.com/vllm-project/vllm/pull/66465"
         }
       ]
     },
@@ -189,12 +177,8 @@
     },
     {
       "id": "kvcompress-ascend",
-      "count": 2,
+      "count": 1,
       "candidates": [
-        {
-          "label": "相同缓存组共享执行信息并批量写入状态索引",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20345"
-        },
         {
           "label": "放行无 Mamba 模型的环形缓存组写入模式",
           "url": "https://github.com/vllm-project/vllm/pull/71056"
@@ -203,12 +187,8 @@
     },
     {
       "id": "prefix-router-migration",
-      "count": 15,
+      "count": 6,
       "candidates": [
-        {
-          "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
-        },
         {
           "label": "让多轮请求优先回到同一个预填充节点",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19708"
@@ -218,12 +198,16 @@
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19716"
         },
         {
-          "label": "把每轮 GDN 执行信息一次准备好",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19954"
+          "label": "为 GLM-5.3-Flash 在 SM90 上接入块 FP8 专家计算",
+          "url": "https://github.com/vllm-project/vllm/pull/66812"
         },
         {
-          "label": "用一次执行图提交完成候选接受处理",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20254"
+          "label": "为 GLM-5.3 未量化检查点接入 BF16 MegaMoE 内核",
+          "url": "https://github.com/vllm-project/vllm/pull/67040"
+        },
+        {
+          "label": "修复 HiSparse 与 FP8 缓存组合，让 HY4 Flash 能正常启动",
+          "url": "https://github.com/vllm-project/vllm/pull/71530"
         }
       ]
     },
@@ -239,25 +223,8 @@
     },
     {
       "id": "pyramidkv-ascend-migration",
-      "count": 4,
-      "candidates": [
-        {
-          "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
-        },
-        {
-          "label": "排除 DSpark 的隐藏态缓冲分配以释放 KV 缓存空间",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/22485"
-        },
-        {
-          "label": "释放预热KV块以消除编码图捕获显存不足",
-          "url": "https://github.com/vllm-project/vllm/pull/66523"
-        },
-        {
-          "label": "[Refactor] Move CUDA graph sizing policy into Platform",
-          "url": "https://github.com/vllm-project/vllm/pull/68552"
-        }
-      ]
+      "count": 0,
+      "candidates": []
     },
     {
       "id": "slicegpt-migration",
@@ -281,19 +248,15 @@
     },
     {
       "id": "quantized-kv-cache-migration",
-      "count": 15,
+      "count": 23,
       "candidates": [
-        {
-          "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
-        },
         {
           "label": "让注意力计算直接读取有间隔的缓存",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19869"
         },
         {
-          "label": "在分段图模式下启用静态与超级内核编译",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/21921"
+          "label": "为GQA注意力启用INT8 KV缓存以扩展上下文容量",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/21570"
         },
         {
           "label": "让 KV 写入自行加载压缩收尾算子",
@@ -302,32 +265,20 @@
         {
           "label": "复用共享专家INT8权重的NZ存储以释放KV缓存空间",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/23642"
+        },
+        {
+          "label": "唤醒时从主机副本回填C8静态V缩放缓存",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/23785"
         }
       ]
     },
     {
       "id": "simllm-migration",
-      "count": 15,
+      "count": 1,
       "candidates": [
         {
-          "label": "MRV2 捕获 DFlash2 的完整草稿图",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19512"
-        },
-        {
-          "label": "把每轮 GDN 执行信息一次准备好",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19954"
-        },
-        {
-          "label": "将采样排序按行分块以避免显存耗尽",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20006"
-        },
-        {
-          "label": "用一次执行图提交完成候选接受处理",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20254"
-        },
-        {
-          "label": "为 DFlash2 草稿复用 ACL 执行图",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20279"
+          "label": "复用上一请求生成的混合状态检查点",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/20755"
         }
       ]
     },
@@ -347,13 +298,8 @@
     },
     {
       "id": "split-batch-full-graph-migration",
-      "count": 1,
-      "candidates": [
-        {
-          "label": "为纯张量并行引入双批次重叠以隐藏全归约等待",
-          "url": "https://github.com/vllm-project/vllm/pull/63483"
-        }
-      ]
+      "count": 0,
+      "candidates": []
     },
     {
       "id": "kv-transfer-observability-migration",
@@ -411,12 +357,8 @@
     },
     {
       "id": "kv-materialization-arrival-control",
-      "count": 7,
+      "count": 6,
       "candidates": [
-        {
-          "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
-        },
         {
           "label": "截断提示哈希以省去长上下文重复计算",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/22167"
@@ -432,6 +374,10 @@
         {
           "label": "修正 Qwen3-VL 视频剪枝后的位置计数",
           "url": "https://github.com/vllm-project/vllm/pull/68270"
+        },
+        {
+          "label": "保留对称点对点查询的未命中答案以避免重复探测",
+          "url": "https://github.com/vllm-project/vllm/pull/68660"
         }
       ]
     },
@@ -457,37 +403,33 @@
     },
     {
       "id": "gdn-state-codec",
-      "count": 8,
+      "count": 2,
       "candidates": [
         {
           "label": "让 GLM 循环状态参与前缀缓存复用",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/20369"
         },
         {
-          "label": "复用设备端查询边界以消除草稿解码重复拷贝",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/21191"
-        },
-        {
           "label": "融合块表对齐算子以减少解码步启动开销",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/21196"
-        },
-        {
-          "label": "减少 310P MRV2 生成步之间的主机等待",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/21403"
-        },
-        {
-          "label": "先提交长度回读，再提交 RecoverSSM 状态",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/21430"
         }
       ]
     },
     {
       "id": "vllm-hust-opset",
-      "count": 3,
+      "count": 7,
       "candidates": [
         {
           "label": "跳过PCP空查询分片的注意力计算",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/23597"
+        },
+        {
+          "label": "融合 SwiGLU 激活与动态 MX 量化以缩短专家路径核耗时",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24799"
+        },
+        {
+          "label": "将填充行缩放清零并入融合算子以省去独立填充",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24990"
         },
         {
           "label": "把 FFN 的 MXFP8 量化融入归一化与 SwiGLU",
@@ -546,29 +488,8 @@
     },
     {
       "id": "hybrid-spec",
-      "count": 7,
-      "candidates": [
-        {
-          "label": "为 Kimi-K3 的小批量验证合并模型层执行",
-          "url": "https://github.com/vllm-project/vllm/pull/61435"
-        },
-        {
-          "label": "扩展 DeepSeek-V4.1 低延迟验证的批量范围",
-          "url": "https://github.com/vllm-project/vllm/pull/63921"
-        },
-        {
-          "label": "用逆 CDF 压缩 DSpark 的 Markov 采样步骤",
-          "url": "https://github.com/vllm-project/vllm/pull/64442"
-        },
-        {
-          "label": "将 CPU GDN 状态块保留在缓存中完成多 token 更新",
-          "url": "https://github.com/vllm-project/vllm/pull/64829"
-        },
-        {
-          "label": "为 17–256 行 Decode 增加汇编执行路径",
-          "url": "https://github.com/vllm-project/vllm/pull/65421"
-        }
-      ]
+      "count": 0,
+      "candidates": []
     },
     {
       "id": "prefill-microflow",
@@ -577,34 +498,38 @@
     },
     {
       "id": "graph-coverage",
-      "count": 12,
+      "count": 9,
       "candidates": [
-        {
-          "label": "MRV2 捕获 DFlash2 的完整草稿图",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19512"
-        },
-        {
-          "label": "把每轮 GDN 执行信息一次准备好",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19954"
-        },
         {
           "label": "跳过 MC2 解码图填充行以减轻专家热点",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/20242"
         },
         {
-          "label": "用一次执行图提交完成候选接受处理",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20254"
-        },
-        {
           "label": "在分段图模式下启用静态与超级内核编译",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/21921"
+        },
+        {
+          "label": "统一草稿请求计数以修复空闲数据并行位重放崩溃",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24770"
+        },
+        {
+          "label": "skip cudagraph/DP padding in topk",
+          "url": "https://github.com/vllm-project/vllm/pull/48979"
+        },
+        {
+          "label": "为 ROCm 低精度线性层补充 Triton 后端",
+          "url": "https://github.com/vllm-project/vllm/pull/64089"
         }
       ]
     },
     {
       "id": "prefill-admission",
-      "count": 3,
+      "count": 5,
       "candidates": [
+        {
+          "label": "复用规划器缓存布局以修正 DeepSeek-V4 准入校验",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/24074"
+        },
         {
           "label": "[Core] Reduce TTFT with concurrent partial prefills",
           "url": "https://github.com/vllm-project/vllm/pull/10235"
@@ -616,6 +541,10 @@
         {
           "label": "限制多模块 MTP 重预填读取以隔离槽位残留",
           "url": "https://github.com/vllm-project/vllm/pull/66951"
+        },
+        {
+          "label": "改用主机侧序列长度上界以消除元数据构建的阻塞拷贝",
+          "url": "https://github.com/vllm-project/vllm/pull/69378"
         }
       ]
     },
@@ -641,27 +570,27 @@
     },
     {
       "id": "sealed-serving-warmup",
-      "count": 63,
+      "count": 50,
       "candidates": [
         {
           "label": "按分配量分档 EPLB 映射瓦片并拆分负载记录",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/17579"
         },
         {
-          "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
-        },
-        {
-          "label": "为 GLM-5.3 草稿层启用设备侧 FlashAttn 并复用注意力元数据",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/18717"
-        },
-        {
-          "label": "MRV2 捕获 DFlash2 的完整草稿图",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19512"
-        },
-        {
           "label": "把 Engram WKV 投影与专家分发重叠执行",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19716"
+        },
+        {
+          "label": "给同时执行的注意力与打包任务分配合适资源",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/19909"
+        },
+        {
+          "label": "并行编译启动时需要的 Triton 内核",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/19976"
+        },
+        {
+          "label": "在图捕获预热时准备静态内核",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/21373"
         }
       ]
     },
@@ -717,11 +646,23 @@
     },
     {
       "id": "latchmoe",
-      "count": 2,
+      "count": 5,
       "candidates": [
         {
           "label": "为单卡昇腾引入精确专家卸载以容纳超显存 MoE 模型",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/18604"
+        },
+        {
+          "label": "[Performance][MoE] Pipeline prefill expert offload and reuse resident weights",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/22737"
+        },
+        {
+          "label": "[Performance][Expert Offload] Split decode routes and capture conditional ACLGraphs",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/23481"
+        },
+        {
+          "label": "以最近路由热度替换专家卸载的逐槽淘汰",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/23804"
         },
         {
           "label": "让主机驻留专家权重改走排序路径以减少重复读取",
@@ -741,60 +682,32 @@
     },
     {
       "id": "dla",
-      "count": 4,
-      "candidates": [
-        {
-          "label": "复用上一请求生成的混合状态检查点",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20755"
-        },
-        {
-          "label": "确认后续文本一致后复用最后一个缓存块",
-          "url": "https://github.com/vllm-project/vllm/pull/61589"
-        },
-        {
-          "label": "跳过后续不会使用的草稿生成",
-          "url": "https://github.com/vllm-project/vllm/pull/62784"
-        },
-        {
-          "label": "只为滑动窗口草稿保留必要尾部",
-          "url": "https://github.com/vllm-project/vllm/pull/64109"
-        }
-      ]
+      "count": 0,
+      "candidates": []
     },
     {
       "id": "stateaxis-automatic-prefix-cache",
-      "count": 13,
+      "count": 1,
       "candidates": [
         {
           "label": "把 Engram WKV 投影与专家分发重叠执行",
           "url": "https://github.com/vllm-project/vllm-ascend/pull/19716"
-        },
-        {
-          "label": "把每轮 GDN 执行信息一次准备好",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/19954"
-        },
-        {
-          "label": "用一次执行图提交完成候选接受处理",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20254"
-        },
-        {
-          "label": "复用上一请求生成的混合状态检查点",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/20755"
-        },
-        {
-          "label": "先提交长度回读，再提交 RecoverSSM 状态",
-          "url": "https://github.com/vllm-project/vllm-ascend/pull/21430"
         }
       ]
     },
     {
       "id": "stateaxis-async-kv-transfer",
-      "count": 0,
-      "candidates": []
+      "count": 1,
+      "candidates": [
+        {
+          "label": "补齐稀疏注意力分层传输钩子并允许命中后保存后缀",
+          "url": "https://github.com/vllm-project/vllm-ascend/pull/25717"
+        }
+      ]
     },
     {
       "id": "stateaxis-pipelined-weight-loading",
-      "count": 2,
+      "count": 5,
       "candidates": [
         {
           "label": "修复流水并行末段嵌入加载并跳过空缓存组件",
@@ -803,23 +716,35 @@
         {
           "label": "在后续流水线阶段跳过多模态编码塔加载",
           "url": "https://github.com/vllm-project/vllm/pull/60238"
+        },
+        {
+          "label": "统一专家过滤开关以消除无专家流水段的启动挂起",
+          "url": "https://github.com/vllm-project/vllm/pull/66013"
+        },
+        {
+          "label": "为流水线并行末段草稿模型补齐目标词嵌入共享",
+          "url": "https://github.com/vllm-project/vllm/pull/71719"
+        },
+        {
+          "label": "为快速权重加载改用临时进程组以回收通信缓冲",
+          "url": "https://github.com/vllm-project/vllm/pull/72573"
         }
       ]
     },
     {
       "id": "cuda-mtp",
-      "count": 0,
-      "candidates": []
-    },
-    {
-      "id": "memory-tracker",
       "count": 1,
       "candidates": [
         {
-          "label": "清理图捕获期缓存的 cuBLAS 工作区以修复进程内重启断言",
-          "url": "https://github.com/vllm-project/vllm/pull/67279"
+          "label": "为流水线并行末段草稿模型补齐目标词嵌入共享",
+          "url": "https://github.com/vllm-project/vllm/pull/71719"
         }
       ]
+    },
+    {
+      "id": "memory-tracker",
+      "count": 0,
+      "candidates": []
     },
     {
       "id": "ascend-mapped-kv-offload",
@@ -830,6 +755,16 @@
       "id": "scheduler-policy-lab",
       "count": 0,
       "candidates": []
+    },
+    {
+      "id": "ascend-fia-decode-replay",
+      "count": 1,
+      "candidates": [
+        {
+          "label": "[Attention] Remove cascade attention",
+          "url": "https://github.com/vllm-project/vllm/pull/61126"
+        }
+      ]
     }
   ]
 }

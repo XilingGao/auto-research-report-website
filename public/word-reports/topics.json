@@ -6053,6 +6053,95 @@
         "byRepository": {}
       },
       "entries": []
+    },
+    {
+      "counts": {
+        "byRepository": {
+          "LMCache/LMCache": 4,
+          "NVIDIA/TensorRT-LLM": 1,
+          "ai-dynamo/dynamo": 1,
+          "sgl-project/sglang": 2,
+          "vllm": 10,
+          "vllm-ascend": 2,
+          "vllm-project/router": 1
+        },
+        "total": 21
+      },
+      "coverage": {
+        "days": 36,
+        "firstDay": "2026-10-22",
+        "lastDay": "2026-11-30",
+        "prs": 922
+      },
+      "description": "两个请求读取同一份手册，第二次能省下哪些计算？沿四类研究问题，理解共享边界、取回成本与多副本调度。",
+      "entries": [
+        {
+          "day": "2026-11-11",
+          "label": "q2",
+          "method": "manual",
+          "number": "V25",
+          "reason": "为会话末端保存可精确恢复的循环状态。作者分别开关末端检查点与淘汰策略，区分两者的贡献。",
+          "repository": "vllm",
+          "stage": "resource_reclaim",
+          "summary": "关闭两项策略时为 25,471 输出 token/min，仅开末端检查点为 68,169；再加 GDS 淘汰为 69,672。",
+          "title": "在请求结束点保存 Mamba 状态并按重算成本淘汰",
+          "url": "https://github.com/vllm-project/vllm/pull/66881",
+          "version": "52ea07cd92494d40097ea0308f73407ac1a6998ab6b574700001cb50d68276ad",
+          "workId": "github:vllm-project/vllm#66881"
+        },
+        {
+          "day": "2026-11-09",
+          "label": "q5",
+          "method": "manual",
+          "number": "V8",
+          "reason": "根据实际片段大小选择已存在的加载实现，减少小片段的调度和搬运开销。",
+          "repository": "vllm",
+          "stage": "scheduling",
+          "summary": "并发 1 时 p50 TTFT 从 88.1 降至 46.4 ms，并发 8 时从 487 降至 114 ms。",
+          "title": "按实际片段大小选择前缀回载通路",
+          "url": "https://github.com/vllm-project/vllm/pull/66510",
+          "version": "9de45ccb271e6f43aada611152a196fc9edb7c4c86d50c7b7471263c322bf0f1",
+          "workId": "github:vllm-project/vllm#66510"
+        },
+        {
+          "day": "2026-11-07",
+          "label": "q1",
+          "method": "manual",
+          "number": "V4",
+          "reason": "单缓存组路径每块只做一次字典查询，保留原有的连续命中条件。",
+          "repository": "vllm",
+          "stage": "scheduling",
+          "summary": "一次接纳的 schedule() 从 1267 降至 599 µs。",
+          "title": "单组前缀查找每块只做一次字典查询",
+          "url": "https://github.com/vllm-project/vllm/pull/66176",
+          "version": "597ad9bbe3e0811b794d8b7bc71357dfc39ed4831b0cb065973dde97a185d55d",
+          "workId": "github:vllm-project/vllm#66176"
+        },
+        {
+          "day": "2026-11-05",
+          "label": "q3",
+          "method": "manual",
+          "number": "V4",
+          "reason": "在调度窗口内比较缓存收益并改变接纳顺序，窗口为零保留默认顺序。",
+          "repository": "vllm",
+          "stage": "scheduling",
+          "summary": "p90 interactivity 改善 4.95%，吞吐下降 1.01%。",
+          "title": "在有限等待窗口内先接纳前缀命中请求",
+          "url": "https://github.com/vllm-project/vllm/pull/54625",
+          "version": "880f2531c1438a6b63f45726ce69485dfb316b41472b716a8405aee2ef13a917",
+          "workId": "github:vllm-project/vllm#54625"
+        }
+      ],
+      "id": "kv-reuse",
+      "labels": {
+        "q1": "共享前缀与物理块",
+        "q2": "混合模型的恢复点",
+        "q3": "接纳顺序与淘汰",
+        "q4": "副本路由",
+        "q5": "外部缓存回载",
+        "q6": "换前文后的片段复用"
+      },
+      "title": "KV 复用"
     }
   ]
 }

@@ -7,6 +7,7 @@ until one is explicitly configured. Tests inject deterministic offline executors
 """
 
 import asyncio
+import sqlite3
 from dataclasses import dataclass, field
 from time import monotonic
 
@@ -36,6 +37,7 @@ class StageResult:
     kind: str
     markdown: str = field(repr=False)
     cost_units: int = 0
+    verification: dict | None = field(default=None, repr=False)
 
 
 class BillingUnknownError(Exception):
@@ -45,7 +47,17 @@ class BillingUnknownError(Exception):
 class StageExecutionError(Exception):
     """Closed, content-free failure from a metered adapter."""
 
-    def __init__(self, code, *, partial=False, cost_units=None, billing_unknown=False):
+    def __init__(
+        self,
+        code,
+        *,
+        partial=False,
+        cost_units=None,
+        billing_unknown=False,
+        verification=None,
+        draft="",
+    ):
+        self.verification, self.draft = verification, draft
         self.code = code
         self.partial = partial
         self.cost_units = cost_units
@@ -195,10 +207,40 @@ class WorkflowRunner:
                 result = pending.result()
                 next_stage = stages[index + 1].stageKey if index + 1 < len(stages) else None
                 if not isinstance(result, StageResult):
-                    raise ValueError("stage_output_invalid")
-                if not await asyncio.to_thread(
-                    self.store.finish_stage, identity, lease, spec, attempt, result, next_stage
-                ):
+                    raise StageExecutionError("stage_type_invalid")
+                try:
+                    committed = await asyncio.to_thread(
+                        self.store.finish_stage, identity, lease, spec, attempt, result, next_stage
+                    )
+                except sqlite3.Error:
+                    if not result.verification:
+                        raise
+                    # Never invoke the provider again to repair a failed write.
+                    try:
+                        committed = await asyncio.to_thread(
+                            self.store.finish_stage,
+                            identity,
+                            lease,
+                            spec,
+                            attempt,
+                            result,
+                            next_stage,
+                        )
+                    except sqlite3.Error:
+                        detail = result.verification
+                        diagnostic = detail | dict(
+                            finish="store_failed",
+                            nextAction="persist",
+                            flagged=detail["flagged"] + 1,
+                            codes=[*detail["codes"], dict(code="store_failed", count=1)],
+                        )
+                        raise StageExecutionError(
+                            "store_failed",
+                            cost_units=result.cost_units,
+                            verification=diagnostic,
+                            draft=result.markdown,
+                        ) from None
+                if not committed:
                     return
                 view = await asyncio.to_thread(self.store.get_run, identity, run_id)
         except asyncio.CancelledError:
@@ -233,8 +275,8 @@ class WorkflowRunner:
                 code = (
                     "billing_reconciliation_required"
                     if isinstance(error, BillingUnknownError)
-                    else "stage_output_invalid"
-                    if isinstance(error, ValueError)
+                    else "store_failed"
+                    if isinstance(error, sqlite3.Error)
                     else "stage_execution_failed"
                 )
                 if isinstance(error, StageExecutionError):
@@ -252,6 +294,10 @@ class WorkflowRunner:
                     or isinstance(error, BillingUnknownError)
                     or isinstance(error, StageExecutionError)
                     and error.billing_unknown,
+                    verification=error.verification
+                    if isinstance(error, StageExecutionError)
+                    else None,
+                    draft=error.draft if isinstance(error, StageExecutionError) else "",
                     known_cost_units=error.cost_units
                     if isinstance(error, StageExecutionError)
                     else result.cost_units

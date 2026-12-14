@@ -184,6 +184,31 @@
     },
     {
       "component": {
+        "id": "superload",
+        "artifact_type": "runtime_component",
+        "ownership": "original_contributor_maintained",
+        "repository_relationship": "organization_native",
+        "advisors": [
+          {
+            "name_en": "Shuhao Zhang",
+            "name_zh": "张书豪",
+            "relationship": "internal"
+          }
+        ],
+        "public_surface": true
+      },
+      "taxonomy": {
+        "kind": "connector_mod",
+        "capability": "kv_management",
+        "phases": [
+          "state_lifecycle"
+        ],
+        "lifecycle": "implemented_restricted",
+        "evidence": "historical_scoped_positive_current_unqualified"
+      }
+    },
+    {
+      "component": {
         "id": "bidkv",
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
@@ -366,14 +391,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "赵进",
             "name_en": "Jin Zhao",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -391,7 +416,6 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "万瑶",
@@ -403,7 +427,8 @@
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -423,14 +448,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "罗瑞坤",
             "name_en": "Ruikun Luo",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -560,14 +585,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "罗瑞坤",
             "name_en": "Ruikun Luo",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -586,14 +611,14 @@
         "artifact_type": "bridge",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "王雄",
             "name_en": "Xiong Wang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -637,14 +662,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
@@ -663,14 +688,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": false,
         "advisors": [
           {
             "name_zh": "王雄",
             "name_en": "Xiong Wang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": false
       },
       "taxonomy": {
         "kind": "retired",
@@ -688,14 +713,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": false,
         "advisors": [
           {
             "name_zh": "万瑶",
             "name_en": "Yao Wan",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": false
       },
       "taxonomy": {
         "kind": "retired",
@@ -741,14 +766,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": false,
         "advisors": [
           {
             "name_zh": "王雄",
             "name_en": "Xiong Wang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": false
       },
       "taxonomy": {
         "kind": "retired",
@@ -910,14 +935,14 @@
         "artifact_type": "runtime_component",
         "ownership": "external_contributor_maintained",
         "repository_relationship": "external_subsystem",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -955,14 +980,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -981,8 +1006,8 @@
         "artifact_type": "external_system",
         "ownership": "community_integration",
         "repository_relationship": "external_reference",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "control_plane",
@@ -1000,8 +1025,8 @@
         "artifact_type": "external_system",
         "ownership": "community_integration",
         "repository_relationship": "external_reference",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "control_plane",
@@ -1020,8 +1045,27 @@
         "artifact_type": "bridge",
         "ownership": "organization_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
+      },
+      "taxonomy": {
+        "kind": "control_plane",
+        "capability": "scheduling_routing",
+        "phases": [
+          "request_admission"
+        ],
+        "lifecycle": "implemented_restricted",
+        "evidence": "measured_beneficial"
+      }
+    },
+    {
+      "component": {
+        "id": "concur-controller-mod",
+        "artifact_type": "bridge",
+        "ownership": "organization_maintained",
+        "repository_relationship": "organization_native",
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "control_plane",
@@ -1039,14 +1083,14 @@
         "artifact_type": "runtime_component",
         "ownership": "external_contributor_maintained",
         "repository_relationship": "external_subsystem",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1065,14 +1109,14 @@
         "artifact_type": "runtime_component",
         "ownership": "organization_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "罗瑞坤",
             "name_en": "Ruikun Luo",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1091,8 +1135,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1111,8 +1155,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1132,8 +1176,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1152,14 +1196,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1177,14 +1221,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1202,8 +1246,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
@@ -1223,8 +1267,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
@@ -1243,8 +1287,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1298,8 +1342,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1317,8 +1361,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1336,8 +1380,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1357,8 +1401,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1376,8 +1420,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1397,8 +1441,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native_component",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1434,8 +1478,8 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1479,14 +1523,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
@@ -1504,14 +1548,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1530,14 +1574,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "control_plane",
@@ -1556,14 +1600,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1583,14 +1627,14 @@
         "artifact_type": "runtime_component",
         "ownership": "hust_owned_subsystem",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1608,8 +1652,8 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "external_reference",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1628,8 +1672,8 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "external_reference",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1647,8 +1691,8 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "external_reference",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1666,8 +1710,8 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
-        "advisors": []
+        "advisors": [],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1685,14 +1729,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
@@ -1710,14 +1754,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "runtime_mod",
@@ -1735,14 +1779,14 @@
         "artifact_type": "runtime_component",
         "ownership": "original_contributor_maintained",
         "repository_relationship": "organization_native",
-        "public_surface": true,
         "advisors": [
           {
             "name_zh": "张书豪",
             "name_en": "Shuhao Zhang",
             "relationship": "internal"
           }
-        ]
+        ],
+        "public_surface": true
       },
       "taxonomy": {
         "kind": "tool_mod",
